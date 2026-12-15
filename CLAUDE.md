@@ -60,15 +60,15 @@
 
 ### 架構強制規則
 
-- `Domain.csproj` 禁止 `<ProjectReference>` 指向任何其他專案；PR review 時檢查此點。
-- 介面與實作不得放在同一專案，實作一律放 `Infrastructure`。介面位置依性質決定：
+- `Domain.csproj` 禁止 `<ProjectReference>` 指向任何其他專案（由 `LayerDependencyTests` 強制，失敗訊息說明修法）。
+- 介面與實作不得放在同一專案，實作一律放 `Infrastructure`（由 `InterfaceImplementationPlacementTests` 強制）。介面位置依性質決定：
   - **有業務語意的介面放 `Domain`**：Repository，以及代表業務能力的外部服務（例如 `IPaymentGateway`、`IEmailNotificationService`、`ITicketSigningService`）。
   - **純技術性、不承載業務語意的介面放 `Application/Common/Interfaces`**：例如 `IDateTimeProvider`、`IDistributedLock`、`IQueryCache`、`ICaptchaService`、`ITokenService`、`IPasswordHasher`、`IUnitOfWork`。
   - 判準：換掉這個介面的實作時，業務規則的描述需不需要跟著改？需要就放 `Domain`，不需要就放 `Application`。新增介面時在 design.md 說明歸類理由，不需另立例外。
 - 資料存取：
   - 會員、主辦方範圍（`Member`、`RefreshToken`、`PasswordResetToken`、`Organizer`、`OrganizerMember`）沿用 `IApplicationDbContext`，Handler 可直接以 EF 查詢。這是 `membership-system` 時期依簡化條款採用的既有做法，2026-10-16 審視後決定不重構（見 `docs/archive/2026-10-16-project-review.md` 3.1）。
-  - 其餘 Entity 一律透過 `Domain` 定義的 Repository 介面存取；**禁止再擴充 `IApplicationDbContext` 的 `DbSet`**，新增 Entity 一律走 Repository。
-- Domain Entity 內部狀態一律 `private set`，外部只能透過方法修改（Rich Domain Model，禁止 Anemic Domain Model）。
+  - 其餘 Entity 一律透過 `Domain` 定義的 Repository 介面存取；**禁止再擴充 `IApplicationDbContext` 的 `DbSet`**（由 `ApplicationDbContextSurfaceTests` 強制，白名單為 2026-10-16 決議，修改需使用者核准），新增 Entity 一律走 Repository。
+- Domain Entity 內部狀態一律 `private set`，外部只能透過方法修改（Rich Domain Model，禁止 Anemic Domain Model；由 `DomainEntityEncapsulationTests` 強制 setter／欄位，集合型屬性的外部修改不在檢查範圍，仍靠 review）。
 - 跨 Entity 的判斷邏輯（需要查詢多個 Entity 或外部條件才能決定的規則）放 `Application`，單一 Entity 自己能判斷的規則放 `Domain`，不得混放。
 
 ### 何時可簡化（避免過度設計）
@@ -222,7 +222,7 @@
 | **Scoped** | 狀態綁定單一 HTTP request 生命週期 | `DbContext`、跟 request 綁定的 Unit of Work |
 | **Singleton** | 全域共用、無狀態、必須 thread-safe | 設定物件（`IOptions<T>`）、`IMemoryCache`、`IDateTimeProvider` |
 
-- 禁止將 `DbContext` 或任何持有 `DbContext` 的物件註冊為 Singleton（會導致多執行緒共用同一個 context，資料錯亂）
+- 禁止將 `DbContext` 或任何持有 `DbContext` 的物件註冊為 Singleton（會導致多執行緒共用同一個 context，資料錯亂）；建構子相依由 `DependencyInjectionValidationTests`（`ValidateOnBuild`）強制，工廠 lambda 與 open generic 檢查不到，仍靠 review
 - 若不確定該選哪個 lifetime，預設用 **Scoped**，並在 PR 說明中標注理由待確認
 
 ---
