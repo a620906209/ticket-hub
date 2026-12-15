@@ -113,6 +113,8 @@ services:
       - webapi_obj:/src/src/ProjectC.WebApi/obj
       - domain_tests_bin:/src/tests/ProjectC.Domain.Tests/bin
       - domain_tests_obj:/src/tests/ProjectC.Domain.Tests/obj
+      - architecture_tests_bin:/src/tests/ProjectC.Architecture.Tests/bin
+      - architecture_tests_obj:/src/tests/ProjectC.Architecture.Tests/obj
       - application_tests_bin:/src/tests/ProjectC.Application.Tests/bin
       - application_tests_obj:/src/tests/ProjectC.Application.Tests/obj
       - webapi_tests_bin:/src/tests/ProjectC.WebApi.Tests/bin
@@ -178,6 +180,8 @@ volumes:
   webapi_obj:
   domain_tests_bin:
   domain_tests_obj:
+  architecture_tests_bin:
+  architecture_tests_obj:
   application_tests_bin:
   application_tests_obj:
   webapi_tests_bin:
