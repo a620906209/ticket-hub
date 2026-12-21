@@ -197,13 +197,14 @@ function buildQueueStatus(overrides: Partial<QueueStatus> = {}): QueueStatus {
 }
 
 // 需要斷言焦點的測試才傳 attachTo：jsdom 只有掛在 document 上的元素能取得焦點。
-function mountPage(options: { attachTo?: HTMLElement } = {}) {
+// ElInputNumberStub 不會像真實元件在 min 大於 max 時拋例外；要驗證這類問題的測試須傳 useRealInputNumber。
+function mountPage(options: { attachTo?: HTMLElement; useRealInputNumber?: boolean } = {}) {
   return mount(EventDetailPage, {
     attachTo: options.attachTo,
     global: {
       plugins: [ElementPlus, testPinia],
       stubs: {
-        ElInputNumber: ElInputNumberStub,
+        ...(options.useRealInputNumber ? {} : { ElInputNumber: ElInputNumberStub }),
         ElSelect: ElSelectStub,
         ElOption: ElOptionStub,
         // vue-router 已整個 mock 掉，以 <a> 呈現 router-link 的目標，供斷言連結位置。
@@ -2904,6 +2905,74 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expectSelectionsKept(wrapper)
     expect(document.activeElement).toBe(nextButton(wrapper).element)
     expect(ordersApi.placeOrder).not.toHaveBeenCalled()
+  })
+
+  // 額度用完時選位區會重新掛載「區域隨選」的張數輸入；上限若低於下限 1，真實元件會拋例外使選位區整塊空白。
+  describe('限購額度用完後回到選位步驟', () => {
+    async function selectTwoSeats(wrapper: ReturnType<typeof mount>) {
+      for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+    }
+
+    async function quickPickTwoSeats(wrapper: ReturnType<typeof mount>) {
+      const input = wrapper.find('.quick-pick .el-input-number input')
+      await input.setValue('2')
+      await input.trigger('change')
+      await quickPickButton(wrapper).trigger('click')
+    }
+
+    async function enterTwoCountTickets(wrapper: ReturnType<typeof mount>) {
+      const input = wrapper.find('.count-ticket-row input')
+      await input.setValue('2')
+      await input.trigger('change')
+    }
+
+    async function mountOnConfirmStepWithLimitReached(select: (wrapper: ReturnType<typeof mount>) => Promise<void>) {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+      await select(wrapper)
+      await goToConfirmStep(wrapper)
+      return wrapper
+    }
+
+    const selections = [
+      { kind: '座位', select: selectTwoSeats, summary: '已選 2 個座位' },
+      { kind: '自動選位', select: quickPickTwoSeats, summary: '已選 2 個座位' },
+      { kind: '計數票', select: enterTwoCountTickets, summary: '2 張計數票券' },
+    ]
+    const returns = [
+      { via: '返回改選', goBack: async (wrapper: ReturnType<typeof mount>) => backToSelectionButton(wrapper).trigger('click') },
+      { via: '瀏覽器上一頁', goBack: async () => browserBack() },
+    ]
+
+    it.each(selections.flatMap((selection) => returns.map((back) => ({ ...selection, ...back }))))(
+      '[BW-CONFIRM-003] backToSelection_WhenLimitReached_KeepsSelectionStepAndSelections（$kind，$via）',
+      async ({ select, summary, goBack }) => {
+        const wrapper = await mountOnConfirmStepWithLimitReached(select)
+
+        await goBack(wrapper)
+        await flushPromises()
+
+        expect(wrapper.findAll('.seat-btn')).toHaveLength(2)
+        expect(checkoutSummary(wrapper)).toContain(summary)
+
+        // 額度已滿時「自動選位」仍須擋下並說明原因，不得因輸入上限保留為 1 而多選。
+        await quickPickButton(wrapper).trigger('click')
+        expect(actionError(wrapper).text()).toContain('最多購買 2 張')
+        expect(checkoutSummary(wrapper)).toContain(summary)
+      },
+    )
+
+    it('[BW-CONFIRM-007] confirmOrder_WhenSeatTakenAndLimitReached_ShowsErrorOnSelectionStep', async () => {
+      vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict', detail: '座位已被搶' }))
+      const wrapper = await mountOnConfirmStepWithLimitReached(selectTwoSeats)
+
+      await confirmOrder(wrapper)
+
+      expect(wrapper.findAll('.seat-btn')).toHaveLength(2)
+      expect(actionError(wrapper).text()).toContain('座位已被搶')
+      expect(checkoutSummary(wrapper)).toContain('已選 0 個座位')
+    })
   })
 
   it('[BW-CONFIRM-003] nextStep_AfterReturning_ResetsNoticeAgreement', async () => {
