@@ -502,6 +502,9 @@ const checkoutSeatPreview = computed(() =>
 const ALL_ZONES = '__ALL__'
 const quickPickZone = ref(ALL_ZONES)
 const quickPickCount = ref(1)
+// 額度用完時上限仍保留為下限 1：el-input-number 掛載時若 max 小於 min 會拋例外，使整個選位區無法顯示。
+// 實際額度由 handleQuickPick 檢查，不會因此多選。
+const quickPickMax = computed(() => Math.max(1, remainingCapacity.value))
 
 // 只列出「有座位制票種對應」的分區：座位是依座位圖建立的，票種是 Admin 另外設定的，
 // 兩者不保證同步——某分區可能還沒有對應的 RequiresSeat = true 票種。若把這種分區也
@@ -1003,7 +1006,7 @@ onUnmounted(() => {
             <el-input-number
               v-model="quickPickCount"
               :min="1"
-              :max="remainingCapacity"
+              :max="quickPickMax"
               :step="1"
               :precision="0"
               :disabled="isSalesLocked"
