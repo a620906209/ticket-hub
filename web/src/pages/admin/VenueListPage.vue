@@ -1,63 +1,87 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import type { FormInstance } from 'element-plus'
-import { createSeatMap, createVenue, getSeatMapById, getVenueById, getVenues } from '../../api/admin'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { getSeatMapById, getVenueById, getVenues } from '../../api/admin'
 import type { SeatDetail, SeatMapSummary, VenueSummary } from '../../types/apiResponses'
-import { maxLengthRule, requiredRule } from '../../utils/validators'
 import { toErrorMessage } from '../../utils/errors'
 import { buildSeatMapOptions, type SeatMapOption } from '../../utils/seatMapLabel'
+import SeatMapCreateDialog from './SeatMapCreateDialog.vue'
+import VenueCreateDialog from './VenueCreateDialog.vue'
 
 const venues = ref<VenueSummary[]>([])
 const venuesLoading = ref(false)
 const venuesError = ref('')
+const hasLoadedVenues = ref(false)
+// 建立流程會連續觸發多次重新查詢，只套用最後一次的回應
+let venuesRequestSequence = 0
 
 async function loadVenues(): Promise<void> {
+  const sequence = ++venuesRequestSequence
   venuesLoading.value = true
   venuesError.value = ''
   try {
-    venues.value = await getVenues()
+    const result = await getVenues()
+    if (sequence !== venuesRequestSequence) return
+    venues.value = result
+    hasLoadedVenues.value = true
   } catch (error) {
+    if (sequence !== venuesRequestSequence) return
     venuesError.value = toErrorMessage(error, '載入場館列表失敗')
   } finally {
-    venuesLoading.value = false
+    if (sequence === venuesRequestSequence) {
+      venuesLoading.value = false
+    }
   }
 }
 
 onMounted(loadVenues)
 
+// 查詢尚未完成或失敗時不可宣稱「還沒有場館」
+const isEmpty = computed(
+  () => hasLoadedVenues.value && !venuesLoading.value && !venuesError.value && venues.value.length === 0,
+)
+
 const selectedVenueId = ref('')
 const selectedVenueSeatMaps = ref<SeatMapOption[]>([])
+const selectedVenueDetailName = ref('')
+// 剛建立的場館在列表刷新完成前（或刷新失敗時）不在列表內，改用明細的名稱
+const selectedVenueName = computed(
+  () => venues.value.find((venue) => venue.id === selectedVenueId.value)?.name ?? selectedVenueDetailName.value,
+)
 const venueDetailLoading = ref(false)
 const venueDetailError = ref('')
-// 記錄目前這次 getVenueById 呼叫對應的場館，回應抵達時如果選定的場館已經變了（快速切換場館），
-// 就捨棄這次回應、不套用結果，避免較晚抵達的舊回應覆蓋掉使用者較新的選擇（同樣的防護見
-// EventListPage.vue 的 handleVenueChange）。
-let venueDetailRequestVenueId = ''
+// 只套用最後一次查詢的回應：快速切換場館，或同一場館在建立後重新查詢時，較舊的回應可能較晚抵達
+let venueDetailRequestSequence = 0
 
 async function loadSelectedVenueDetail(): Promise<void> {
   const venueId = selectedVenueId.value
   if (!venueId) return
-  venueDetailRequestVenueId = venueId
+  const sequence = ++venueDetailRequestSequence
   venueDetailLoading.value = true
   venueDetailError.value = ''
   try {
     const detail = await getVenueById(venueId)
-    if (venueDetailRequestVenueId !== venueId) return
+    if (sequence !== venueDetailRequestSequence) return
     selectedVenueSeatMaps.value = buildSeatMapOptions(detail.seatMaps)
+    selectedVenueDetailName.value = detail.name
   } catch (error) {
-    if (venueDetailRequestVenueId !== venueId) return
+    if (sequence !== venueDetailRequestSequence) return
     venueDetailError.value = toErrorMessage(error, '載入場館明細失敗')
   } finally {
-    if (venueDetailRequestVenueId === venueId) {
+    if (sequence === venueDetailRequestSequence) {
       venueDetailLoading.value = false
     }
   }
 }
 
+// 後端尚未提供統計欄位時顯示「—」，不可顯示成 0（AWU-VENUE-LIST-004）
+function formatCount(count: number | null | undefined): string {
+  return count == null ? '—' : count.toLocaleString('en-US')
+}
+
 function selectVenue(venueId: string): void {
   selectedVenueId.value = venueId
   selectedVenueSeatMaps.value = []
+  selectedVenueDetailName.value = ''
   loadSelectedVenueDetail()
 }
 
@@ -84,108 +108,24 @@ async function handleExpandSeatMap(seatMap: SeatMapSummary, expandedRows: SeatMa
   }
 }
 
-const venueFormRef = ref<FormInstance>()
-const venueForm = reactive({ name: '' })
-const venueRules = { name: [requiredRule('請輸入場館名稱'), maxLengthRule(200, '場館名稱長度不可超過 200 字')] }
-const venueSubmitting = ref(false)
-const venueError = ref('')
-
-async function handleCreateVenue(): Promise<void> {
-  venueError.value = ''
-  const valid = await venueFormRef.value?.validate().catch(() => false)
-  if (!valid) return
-
-  venueSubmitting.value = true
-  try {
-    await createVenue(venueForm.name)
-    ElMessage.success('場館建立成功')
-    venueForm.name = ''
-    venueFormRef.value?.resetFields()
-    await loadVenues()
-  } catch (error) {
-    venueError.value = toErrorMessage(error, '建立場館失敗')
-  } finally {
-    venueSubmitting.value = false
-  }
+// 列表與選定場館的明細一起重新查詢：建立結果不明時，使用者靠這兩者確認是否已建立
+function reload(): void {
+  loadVenues()
+  loadSelectedVenueDetail()
 }
 
-interface SeatRow {
-  zoneCode: string
-  seatNumber: string
+const isVenueDialogOpen = ref(false)
+const isSeatMapDialogOpen = ref(false)
+const seatMapDialogVenue = ref<VenueSummary | null>(null)
+
+function openSeatMapDialog(venue: VenueSummary): void {
+  seatMapDialogVenue.value = venue
+  isSeatMapDialogOpen.value = true
 }
 
-interface SeatBatch {
-  zoneCode: string
-  start: number
-  end: number
-}
-
-const seatMapVenueId = ref('')
-// 單筆手動新增，給少量、非連號的座位用。
-const seatRows = ref<SeatRow[]>([{ zoneCode: '', seatNumber: '' }])
-// 批次產生，給大量連號座位用（例如一個分區 100 個座位）——不會把每個座位都渲染成一個輸入框，
-// 只顯示「這一批」的摘要，送出時才展開成實際的座位陣列。
-const seatBatches = ref<SeatBatch[]>([])
-const batchDraft = reactive({ zoneCode: '', start: 1, end: 100 })
-const seatMapSubmitting = ref(false)
-const seatMapError = ref('')
-
-function addSeatRow(): void {
-  seatRows.value.push({ zoneCode: '', seatNumber: '' })
-}
-
-function removeSeatRow(index: number): void {
-  if (seatRows.value.length <= 1) return
-  seatRows.value.splice(index, 1)
-}
-
-function addSeatBatch(): void {
-  if (!batchDraft.zoneCode || batchDraft.start > batchDraft.end) return
-  seatBatches.value.push({ zoneCode: batchDraft.zoneCode, start: batchDraft.start, end: batchDraft.end })
-  batchDraft.zoneCode = ''
-}
-
-function removeSeatBatch(index: number): void {
-  seatBatches.value.splice(index, 1)
-}
-
-function expandBatches(): SeatRow[] {
-  const rows: SeatRow[] = []
-  for (const batch of seatBatches.value) {
-    for (let n = batch.start; n <= batch.end; n++) {
-      rows.push({ zoneCode: batch.zoneCode, seatNumber: String(n) })
-    }
-  }
-  return rows
-}
-
-async function handleCreateSeatMap(): Promise<void> {
-  seatMapError.value = ''
-  if (!seatMapVenueId.value) {
-    seatMapError.value = '請選擇場館'
-    return
-  }
-  const manualSeats = seatRows.value.filter((row) => row.zoneCode && row.seatNumber)
-  const seats = [...manualSeats, ...expandBatches()]
-  if (seats.length === 0) {
-    seatMapError.value = '請至少新增一個座位（手動新增或批次產生）'
-    return
-  }
-
-  seatMapSubmitting.value = true
-  try {
-    await createSeatMap(seatMapVenueId.value, seats)
-    ElMessage.success(`座位圖建立成功，共 ${seats.length} 個座位`)
-    seatRows.value = [{ zoneCode: '', seatNumber: '' }]
-    seatBatches.value = []
-    if (selectedVenueId.value === seatMapVenueId.value) {
-      await loadSelectedVenueDetail()
-    }
-  } catch (error) {
-    seatMapError.value = toErrorMessage(error, '建立座位圖失敗')
-  } finally {
-    seatMapSubmitting.value = false
-  }
+function handleCompleted(venueId: string): void {
+  selectVenue(venueId)
+  loadVenues()
 }
 </script>
 
@@ -193,22 +133,43 @@ async function handleCreateSeatMap(): Promise<void> {
   <div class="venue-list-page">
     <div class="header">
       <h1>場館管理</h1>
-      <el-button :loading="venuesLoading" @click="loadVenues">重新整理</el-button>
+      <div class="header-actions">
+        <el-button type="primary" @click="isVenueDialogOpen = true">建立場館</el-button>
+        <el-button :loading="venuesLoading" @click="reload">重新整理</el-button>
+      </div>
     </div>
     <el-alert v-if="venuesError" :title="venuesError" type="error" show-icon style="margin-bottom: 16px" />
     <el-table
       v-loading="venuesLoading"
+      class="venue-table"
       :data="venues"
-      empty-text="尚未建立任何場館"
       highlight-current-row
       @row-click="(row: VenueSummary) => selectVenue(row.id)"
     >
-      <el-table-column prop="name" label="場館名稱" />
-      <el-table-column prop="id" label="Id" />
+      <el-table-column prop="name" label="名稱" min-width="160" />
+      <el-table-column label="活動數（本主辦方）" min-width="150">
+        <template #default="{ row }">{{ formatCount(row.eventCount) }}</template>
+      </el-table-column>
+      <el-table-column label="座位數" min-width="100">
+        <template #default="{ row }">{{ formatCount(row.seatCount) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="130">
+        <template #default="{ row }">
+          <el-button class="add-seat-map" link type="primary" @click.stop="openSeatMapDialog(row)">新增座位圖</el-button>
+        </template>
+      </el-table-column>
+      <template #empty>
+        <div v-if="isEmpty">
+          <p>還沒有場館，建立第一個</p>
+          <el-button type="primary" @click="isVenueDialogOpen = true">建立場館</el-button>
+        </div>
+        <span v-else />
+      </template>
     </el-table>
 
     <div v-if="selectedVenueId" class="seat-map-summary">
-      <h2>座位圖（{{ venues.find((v) => v.id === selectedVenueId)?.name }}）</h2>
+      <h2>座位圖<template v-if="selectedVenueName">（{{ selectedVenueName }}）</template></h2>
+      <p class="venue-detail-id">場館 Id：{{ selectedVenueId }}</p>
       <el-alert v-if="venueDetailError" :title="venueDetailError" type="error" show-icon style="margin-bottom: 16px" />
       <el-table
         v-loading="venueDetailLoading"
@@ -238,67 +199,35 @@ async function handleCreateSeatMap(): Promise<void> {
       </el-table>
     </div>
 
-    <h2>建立場館</h2>
-    <el-alert v-if="venueError" :title="venueError" type="error" show-icon style="margin-bottom: 16px" />
-    <el-form ref="venueFormRef" :model="venueForm" :rules="venueRules" inline @submit.prevent="handleCreateVenue">
-      <el-form-item label="場館名稱" prop="name">
-        <el-input v-model="venueForm.name" maxlength="200" />
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" :loading="venueSubmitting" native-type="submit">建立</el-button>
-      </el-form-item>
-    </el-form>
-
-    <h2>建立座位圖</h2>
-    <el-alert v-if="seatMapError" :title="seatMapError" type="error" show-icon style="margin-bottom: 16px" />
-    <el-form label-width="80px" @submit.prevent="handleCreateSeatMap">
-      <el-form-item label="場館">
-        <el-select v-model="seatMapVenueId" placeholder="請選擇場館">
-          <el-option v-for="venue in venues" :key="venue.id" :label="venue.name" :value="venue.id" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="批次產生">
-        <div class="batch-draft">
-          <el-input v-model="batchDraft.zoneCode" placeholder="分區代碼" style="width: 120px" maxlength="50" />
-          <span>從</span>
-          <el-input-number v-model="batchDraft.start" :min="1" :step="1" :precision="0" controls-position="right" style="width: 110px" />
-          <span>到</span>
-          <el-input-number v-model="batchDraft.end" :min="1" :step="1" :precision="0" controls-position="right" style="width: 110px" />
-          <el-button @click="addSeatBatch">加入這批</el-button>
-        </div>
-        <p class="hint">
-          例如分區代碼 A、從 1 到 100，會產生 A 區 100 個座位（A-1 ~ A-100），大量座位建議用這個，
-          不要一個一個手動新增。
-        </p>
-        <div v-if="seatBatches.length" class="batch-list">
-          <div v-for="(batch, index) in seatBatches" :key="index" class="batch-item">
-            <span>{{ batch.zoneCode }} 區：{{ batch.start }} ~ {{ batch.end }}（{{ batch.end - batch.start + 1 }} 個）</span>
-            <el-button text type="danger" @click="removeSeatBatch(index)">移除</el-button>
-          </div>
-        </div>
-      </el-form-item>
-      <el-form-item label="手動新增">
-        <div v-for="(row, index) in seatRows" :key="index" class="seat-row">
-          <el-input v-model="row.zoneCode" placeholder="分區代碼" style="width: 140px" maxlength="50" />
-          <el-input v-model="row.seatNumber" placeholder="座位號碼" style="width: 140px" maxlength="50" />
-          <el-button text type="danger" :disabled="seatRows.length <= 1" @click="removeSeatRow(index)">
-            移除
-          </el-button>
-        </div>
-        <el-button text @click="addSeatRow">+ 新增單一座位</el-button>
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" :loading="seatMapSubmitting" native-type="submit">建立座位圖</el-button>
-      </el-form-item>
-    </el-form>
+    <VenueCreateDialog
+      v-model="isVenueDialogOpen"
+      @venue-created="loadVenues"
+      @completed="handleCompleted"
+      @needs-refresh="reload"
+    />
+    <SeatMapCreateDialog
+      v-model="isSeatMapDialogOpen"
+      :venue="seatMapDialogVenue"
+      @completed="handleCompleted"
+      @needs-refresh="reload"
+    />
   </div>
 </template>
 
 <style scoped>
 .header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 0 16px;
+}
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+.header-actions .el-button + .el-button {
+  margin-left: 0;
 }
 .seat-map-summary {
   margin: 24px 0;
@@ -313,29 +242,10 @@ async function handleCreateSeatMap(): Promise<void> {
   padding: 2px 8px;
   border-radius: 4px;
   background: var(--el-fill-color-light);
-  font-size: 12px;
+  font-size: 14px;
 }
-.hint {
-  color: var(--el-text-color-secondary);
-}
-.seat-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
-  align-items: center;
-}
-.batch-draft {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.batch-list {
-  margin-top: 8px;
-}
-.batch-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 0;
+.venue-detail-id {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
 }
 </style>

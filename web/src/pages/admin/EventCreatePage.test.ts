@@ -52,7 +52,7 @@ describe('EventCreatePage 建立活動：場館／座位圖下拉選單', () => 
   })
 
   it('選擇場館後，座位圖下拉選單顯示該場館底下的座位圖選項', async () => {
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',
@@ -76,7 +76,7 @@ describe('EventCreatePage 建立活動：場館／座位圖下拉選單', () => 
       { id: 'f0e1d2c3-0000-4000-8000-000000000002', seatCount: 120 },
       { id: '0a1b2c3d-0000-4000-8000-000000000001', seatCount: 40 },
     ]
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({ id: 'venue-a', name: 'Venue A', seatMaps })
     const wrapper = mountPage()
     await flushPromises()
@@ -107,8 +107,8 @@ describe('EventCreatePage 建立活動：場館／座位圖下拉選單', () => 
 
   it('已選座位圖後改選另一個場館，座位圖選擇值被清除、下拉選單改顯示新場館的選項', async () => {
     vi.mocked(adminApi.getVenues).mockResolvedValue([
-      { id: 'venue-a', name: 'Venue A' },
-      { id: 'venue-b', name: 'Venue B' },
+      { id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 },
+      { id: 'venue-b', name: 'Venue B', eventCount: 0, seatCount: 0 },
     ])
     vi.mocked(adminApi.getVenueById).mockImplementation(async (venueId: string) => {
       if (venueId === 'venue-a') {
@@ -134,8 +134,8 @@ describe('EventCreatePage 建立活動：場館／座位圖下拉選單', () => 
 
   it('快速連續切換兩次場館，較晚抵達但對應較舊選擇的回應不會覆蓋目前的選擇', async () => {
     vi.mocked(adminApi.getVenues).mockResolvedValue([
-      { id: 'venue-a', name: 'Venue A' },
-      { id: 'venue-b', name: 'Venue B' },
+      { id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 },
+      { id: 'venue-b', name: 'Venue B', eventCount: 0, seatCount: 0 },
     ])
     let resolveA: (value: VenueDetail) => void
     const venueAPromise = new Promise<VenueDetail>((resolve) => {
@@ -169,7 +169,7 @@ describe('EventCreatePage 建立活動：場館／座位圖下拉選單', () => 
   })
 
   it('建立活動成功後導向活動列表頁，而不是停留在原頁重置表單', async () => {
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',
@@ -198,7 +198,7 @@ describe('EventCreatePage 需實名設定（real-name-verification）', () => {
   beforeEach(() => {
     pushMock.mockReset()
     vi.mocked(adminApi.createEvent).mockReset().mockResolvedValue({ id: 'event-1' })
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',
@@ -263,7 +263,7 @@ describe('EventCreatePage 每筆訂單限購（frontend-order-limit-hints）', (
   beforeEach(() => {
     pushMock.mockReset()
     vi.mocked(adminApi.createEvent).mockReset().mockResolvedValue({ id: 'event-1' })
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',
@@ -362,7 +362,7 @@ describe('EventCreatePage 販售期間（event-sales-window-web-ui）', () => {
   beforeEach(() => {
     pushMock.mockReset()
     vi.mocked(adminApi.createEvent).mockReset().mockResolvedValue({ id: 'event-1' })
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',
@@ -544,7 +544,7 @@ describe('EventCreatePage 驗證失敗回應（validation-error-fields）', () =
   beforeEach(() => {
     pushMock.mockReset()
     vi.mocked(adminApi.createEvent).mockReset()
-    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A' }])
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
     vi.mocked(adminApi.getVenueById).mockResolvedValue({
       id: 'venue-a',
       name: 'Venue A',

@@ -51,8 +51,8 @@ function buildAdminEvent(overrides: Partial<AdminEventSummary> = {}): AdminEvent
 // 後台頁含 <router-link>；以保留 slot 的 stub 取代，避免非 Element Plus 的 resolve warning 造成誤判
 const RouterLinkStub = { props: ['to'], template: '<a><slot /></a>' }
 
-function mountWithoutElementPlus(component: typeof AdminEventListPage | typeof BuyerEventListPage): VueWrapper {
-  return mount(component, { global: { plugins: [], stubs: { RouterLink: RouterLinkStub } } })
+function mountWithoutElementPlus(component: typeof AdminEventListPage | typeof BuyerEventListPage, attachTo?: HTMLElement): VueWrapper {
+  return mount(component, { attachTo, global: { plugins: [], stubs: { RouterLink: RouterLinkStub } } })
 }
 
 function getResolveWarnings(warnSpy: MockInstance): string[] {
@@ -75,10 +75,13 @@ describe('[BS-012] 不安裝 Element Plus 全域 plugin 時頁面仍能解析所
     warnSpy.mockRestore()
   })
 
-  it('後台活動列表：載入中顯示 loading mask，載入後渲染表格、表單元件與實名標籤', async () => {
+  it('後台活動列表：載入中顯示 loading mask，載入後渲染表格與實名標籤，建立票種抽屜的表單元件可解析', async () => {
     const deferred = createDeferred<PagedResult<AdminEventSummary>>()
     vi.mocked(adminApi.getAdminEvents).mockReturnValue(deferred.promise)
-    const wrapper = mountWithoutElementPlus(AdminEventListPage)
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValue({ id: 'seatmap-1', venueId: 'venue-1', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1' }] })
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([])
+    // 抽屜內容須在整份 document 查詢，元件要掛到 document 上
+    const wrapper = mountWithoutElementPlus(AdminEventListPage, document.body)
     await flushPromises()
 
     expect.soft(wrapper.find('.el-loading-mask').exists()).toBe(true)
@@ -86,10 +89,19 @@ describe('[BS-012] 不安裝 Element Plus 全域 plugin 時頁面仍能解析所
     deferred.resolve({ items: [buildAdminEvent()], page: 1, pageSize: 20, totalCount: 1 })
     await flushPromises()
 
-    for (const selector of ['.el-table', '.el-select', '.el-switch', '.el-input', '.el-input-number', '.el-form', '.el-button', '.el-tag']) {
+    for (const selector of ['.el-table', '.el-progress', '.el-button', '.el-tag']) {
       expect.soft(wrapper.find(selector).exists(), selector).toBe(true)
     }
+
+    const openButton = wrapper.findAll('button').find((button) => button.text() === '建立票種')
+    await openButton?.trigger('click')
+    await flushPromises()
+
+    for (const selector of ['.el-drawer', '.el-form', '.el-radio-group', '.el-switch', '.el-input', '.el-input-number']) {
+      expect.soft(document.querySelector(selector), selector).not.toBeNull()
+    }
     expect(getResolveWarnings(warnSpy)).toEqual([])
+    wrapper.unmount()
   })
 
   it('後台活動列表：API 失敗時顯示 el-alert', async () => {

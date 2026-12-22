@@ -2,14 +2,21 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import AdminLayout from './AdminLayout.vue'
 import router from '../router/index'
 import { useAuthStore } from '../stores/auth'
+import * as adminApi from '../api/admin'
 import * as organizersApi from '../api/organizers'
 
 vi.mock('../api/organizers')
 // 場館頁會在 RouterView 內實際渲染並呼叫後台 API，mock 掉避免測試打出真實請求。
 vi.mock('../api/admin')
+
+// 本檔會經由 router 掛載真實頁面；automock 回傳 undefined 不符合查詢 API 的型別，須給空清單
+beforeEach(() => {
+  vi.mocked(adminApi.getVenues).mockResolvedValue([])
+})
 
 function mountLayout() {
   return mount(AdminLayout, {
@@ -51,11 +58,12 @@ describe('AdminLayout', { timeout: 30_000 }, () => {
     await menuItem!.trigger('click')
     await flushPromises()
 
-    // ElMenu 的 router 模式經由 router.push 非同步導覽（含 beforeEach 守衛），單次 flushPromises 在高負載下不保證已完成。
+    // ElMenu 的 router 模式經由 router.push 非同步導覽（含 beforeEach 守衛），單次 flushPromises 在高負載下不保證已完成；
+    // 第一次導覽還要即時載入核銷頁，全套並行時會超過 waitFor 預設的 1 秒。
     await vi.waitFor(() => {
       expect(router.currentRoute.value.path).toBe('/admin/redeem')
       expect(router.currentRoute.value.name).toBe('admin-redeem')
-    })
+    }, { timeout: 20_000 })
   })
 })
 
@@ -376,5 +384,111 @@ describe('AdminLayout 窄螢幕抽屜選單', { timeout: 30_000 }, () => {
     const indicators = document.body.querySelectorAll('.organizer-indicator')
     expect(indicators).toHaveLength(1)
     expect(indicators[0].getAttribute('title')).toBe(longName)
+  })
+})
+
+describe('AdminLayout 目前頁標示與內容寬度', { timeout: 30_000 }, () => {
+  let wrapper: ReturnType<typeof mountLayout> | null = null
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(organizersApi.getMyOrganizers).mockReset()
+    vi.mocked(organizersApi.getMyOrganizers).mockResolvedValue([])
+    const authStore = useAuthStore()
+    authStore.accessToken = fakeAccessTokenWithOrganizerId('org-1')
+    authStore.member = { id: '1', email: 'admin@example.com', displayName: 'Admin', role: 'Admin', isActive: true, hasRegisteredRealName: false, realName: null, nationalIdLast4Masked: null }
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    document.body.innerHTML = ''
+  })
+
+  // RouterView 以 stub 取代，避免同一份 AdminLayout 在內層再渲染一次
+  async function mountAt(path: string, useRouterInstance: Router = router): Promise<void> {
+    await useRouterInstance.push(path)
+    wrapper = mount(AdminLayout, {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus, useRouterInstance], stubs: { transition: false, RouterView: true } },
+    })
+    await flushPromises()
+  }
+
+  // 實際路由沒有「不屬於任何選單」的後台頁，也沒有相似前綴路徑，另建路由表
+  async function buildProbeRouter(): Promise<Router> {
+    const empty = { render: () => null }
+    const probe = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/admin/eventsx', name: 'similar-prefix', component: empty },
+        { path: '/admin/profile', name: 'outside-menu', component: empty },
+        { path: '/admin/events', name: 'other-name', component: empty },
+        { path: '/my-organizers', name: 'my-organizers', component: empty },
+      ],
+    })
+    return probe
+  }
+
+  const currentLabels = (container: string) =>
+    [...document.body.querySelectorAll(`${container} .el-menu-item[aria-current="page"]`)].map((item) => item.textContent?.trim())
+
+  async function openDrawer(): Promise<void> {
+    document.body.querySelector<HTMLElement>('[aria-label="開啟後台選單"]')!.click()
+    await vi.waitFor(() => expect(document.body.querySelectorAll('.admin-nav-drawer-menu .el-menu-item')).toHaveLength(4))
+  }
+
+  it('[AWU-NAV-CURRENT-001] 場館頁只有「場館管理」帶 aria-current="page"', async () => {
+    await mountAt('/admin/venues')
+
+    expect(currentLabels('.admin-nav-menu')).toEqual(['場館管理'])
+    expect(document.body.querySelectorAll('.admin-nav-menu [aria-current]')).toHaveLength(1)
+  })
+
+  it('[AWU-NAV-CURRENT-002] 建立活動頁在水平導覽列與抽屜都只標示「活動管理」', async () => {
+    await mountAt('/admin/events/new')
+    await openDrawer()
+
+    expect(currentLabels('.admin-nav-menu')).toEqual(['活動管理'])
+    expect(currentLabels('.admin-nav-drawer-menu')).toEqual(['活動管理'])
+    expect(document.body.querySelector('.admin-nav-drawer-menu .el-menu-item.is-active')?.textContent?.trim()).toBe('活動管理')
+  })
+
+  it('[AWU-NAV-CURRENT-002] 導覽到另一個區段後標示跟著改變', async () => {
+    await mountAt('/admin/venues')
+
+    await router.push('/admin/orders/order-1')
+    await flushPromises()
+
+    expect(currentLabels('.admin-nav-menu')).toEqual(['訂單管理'])
+  })
+
+  it.each(['/admin/profile', '/admin/eventsx'])('[AWU-NAV-CURRENT-003] %s 不屬於任何選單項目，沒有項目被標示', async (path) => {
+    await mountAt(path, await buildProbeRouter())
+    await openDrawer()
+
+    expect(document.body.querySelectorAll('.el-menu-item')).toHaveLength(8)
+    expect(document.body.querySelectorAll('[aria-current]')).toHaveLength(0)
+  })
+
+  it.each([
+    ['/admin/venues', true],
+    ['/admin/events', true],
+    ['/admin/events/new', false],
+    ['/admin/events/event-1/sales-report', false],
+    ['/admin/orders', false],
+    ['/admin/orders/order-1', false],
+    ['/admin/redeem', false],
+  ])('[AWU-ADMIN-LAYOUT-001] %s 是否使用寬版內容區：%s', async (path, isWide) => {
+    await mountAt(path)
+
+    expect(document.body.querySelector('.admin-content')!.classList.contains('admin-content--wide')).toBe(isWide)
+  })
+
+  // 以路由名稱而非路徑判定（design.md 決策 9）
+  it('[AWU-ADMIN-LAYOUT-001] 路徑相同但路由名稱不在寬版清單時不套用寬版', async () => {
+    await mountAt('/admin/events', await buildProbeRouter())
+
+    expect(document.body.querySelector('.admin-content')!.classList.contains('admin-content--wide')).toBe(false)
   })
 })

@@ -11,14 +11,14 @@ public sealed class GetVenuesHandler
         _venueRepository = venueRepository;
     }
 
-    public async Task<IReadOnlyList<VenueSummaryDto>> HandleAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<VenueSummaryDto>> HandleAsync(Guid organizerId, CancellationToken cancellationToken)
     {
-        var venues = await _venueRepository.GetAllAsync(cancellationToken);
+        var venues = await _venueRepository.GetOverviewsAsync(organizerId, cancellationToken);
 
         return venues
             .OrderBy(v => v.Name, StringComparer.Ordinal)
             .ThenBy(v => v.Id)
-            .Select(v => new VenueSummaryDto(v.Id, v.Name))
+            .Select(v => new VenueSummaryDto(v.Id, v.Name, v.EventCount, v.SeatCount))
             .ToList();
     }
 }

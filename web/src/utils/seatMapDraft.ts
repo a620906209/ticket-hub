@@ -1,0 +1,114 @@
+// 與後端 SeatMapLimits.MaxSeats、SeatRequestValidator 的長度上限一致；前端只為提早提示
+const MAX_SEATS = 50_000
+const MAX_CODE_LENGTH = 50
+const TOO_MANY_SEATS = '座位總數超過上限 50,000 席'
+
+export interface SeatBatch {
+  zoneCode: string
+  start: number
+  end: number
+}
+
+export interface SeatRow {
+  zoneCode: string
+  seatNumber: string
+}
+
+export interface BatchDraft {
+  zoneCode: string
+  start: number | undefined
+  end: number | undefined
+}
+
+// 超出安全整數時席數計算失真，展開迴圈也不會結束
+function toBatch({ zoneCode, start, end }: BatchDraft): SeatBatch | undefined {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return undefined
+  return { zoneCode: zoneCode.trim(), start: start!, end: end! }
+}
+
+const countBatch = (batch: SeatBatch): number => batch.end - batch.start + 1
+
+const isBlank = (value: string): boolean => !value.trim()
+
+const isCompleteRow = (row: SeatRow): boolean => !isBlank(row.zoneCode) && !isBlank(row.seatNumber)
+
+// 後端以字串比對座號，「05」與「5」是不同座位，只有正規的整數字串才可能與批次重複
+function isSeatInBatch(row: SeatRow, batch: SeatBatch): boolean {
+  const seatNumber = Number(row.seatNumber)
+  return (
+    row.zoneCode === batch.zoneCode &&
+    String(seatNumber) === row.seatNumber &&
+    seatNumber >= batch.start &&
+    seatNumber <= batch.end
+  )
+}
+
+export function formatBatchPreview(draft: BatchDraft): string {
+  const batch = toBatch(draft)
+  if (!batch || !batch.zoneCode || batch.start > batch.end) return ''
+  const { zoneCode, start, end } = batch
+  return `將產生 ${zoneCode}${start}~${zoneCode}${end}，共 ${countBatch(batch).toLocaleString('en-US')} 席`
+}
+
+function getBatchError(batch: SeatBatch, batches: SeatBatch[], rows: SeatRow[]): string {
+  if (batch.start > batch.end) return '起始號碼不可大於結束號碼'
+  const isOverlapping =
+    batches.some((added) => added.zoneCode === batch.zoneCode && batch.start <= added.end && added.start <= batch.end) ||
+    rows.some((row) => isSeatInBatch(row, batch))
+  if (isOverlapping) return '與已加入的座位範圍重複'
+  return countSeats(batches, rows) + countBatch(batch) > MAX_SEATS ? TOO_MANY_SEATS : ''
+}
+
+export function addBatch(draft: BatchDraft, batches: SeatBatch[], rows: SeatRow[]): { batch: SeatBatch | undefined; error: string } {
+  const fail = (error: string) => ({ batch: undefined, error })
+  const zoneCode = draft.zoneCode.trim()
+  if (!zoneCode) return fail('請輸入分區代碼')
+  if (zoneCode.length > MAX_CODE_LENGTH) return fail('分區代碼長度不可超過 50 字')
+
+  const batch = toBatch(draft)
+  if (!batch) return fail('請輸入起始號碼與結束號碼')
+  const error = getBatchError(batch, batches, rows)
+  return error ? fail(error) : { batch, error: '' }
+}
+
+export function countSeats(batches: SeatBatch[], rows: SeatRow[]): number {
+  return batches.reduce((total, batch) => total + countBatch(batch), rows.filter(isCompleteRow).length)
+}
+
+function findDuplicate(batches: SeatBatch[], rows: SeatRow[]): SeatRow | undefined {
+  const seen = new Set<string>()
+  return rows.find((row) => {
+    const key = JSON.stringify([row.zoneCode, row.seatNumber])
+    if (seen.has(key) || batches.some((batch) => isSeatInBatch(row, batch))) return true
+    seen.add(key)
+    return false
+  })
+}
+
+function getDraftError(batchZoneCode: string, batches: SeatBatch[], rows: SeatRow[]): string {
+  if (!isBlank(batchZoneCode)) return '批次產生的分區尚未加入，請先點「加入」或清除分區代碼'
+  if (rows.some((row) => row.zoneCode.length > MAX_CODE_LENGTH || row.seatNumber.length > MAX_CODE_LENGTH)) {
+    return '分區代碼與座位號碼長度不可超過 50 字'
+  }
+  const total = countSeats(batches, rows)
+  if (total === 0) return '請至少加入一個座位'
+  if (total > MAX_SEATS) return TOO_MANY_SEATS
+  const duplicate = findDuplicate(batches, rows)
+  return duplicate ? `座位重複：${duplicate.zoneCode} 區 ${duplicate.seatNumber} 號` : ''
+}
+
+export function validateDraft(batchZoneCode: string, batches: SeatBatch[], rows: SeatRow[]): { error: string; incompleteRowIndexes: number[] } {
+  const incompleteRowIndexes = rows.flatMap((row, index) => (isBlank(row.zoneCode) === isBlank(row.seatNumber) ? [] : [index]))
+  if (incompleteRowIndexes.length > 0) return { error: '手動新增的座位未填完整', incompleteRowIndexes }
+  return { error: getDraftError(batchZoneCode, batches, rows.filter(isCompleteRow)), incompleteRowIndexes }
+}
+
+export function expandSeats(batches: SeatBatch[], rows: SeatRow[]): SeatRow[] {
+  const seats = rows.filter(isCompleteRow).map(({ zoneCode, seatNumber }) => ({ zoneCode, seatNumber }))
+  for (const { zoneCode, start, end } of batches) {
+    for (let seatNumber = start; seatNumber <= end; seatNumber++) {
+      seats.push({ zoneCode, seatNumber: String(seatNumber) })
+    }
+  }
+  return seats
+}

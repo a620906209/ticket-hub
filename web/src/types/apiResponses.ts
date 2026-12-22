@@ -130,6 +130,8 @@ export interface MyOrderDetail {
 export interface VenueSummary {
   id: string
   name: string
+  eventCount: number
+  seatCount: number
 }
 
 export interface SeatMapSummary {
