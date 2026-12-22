@@ -1,6 +1,6 @@
 # 後台活動／場館管理 UX 調整待辦（2026-12-22）
 
-> 狀態：已由 `openspec/changes/archive/2026-12-22-admin-venue-event-ux/` 完成並合併 master（`4df59a8`）；下方勾選框未逐項更新，完成紀錄以該提案的 `tasks.md` 為準。未修的座位圖空白訊息見 `docs/todo/2026-12-22-venue-seat-map-empty-text-todo.md`。
+> 狀態：已由 `openspec/changes/archive/2026-12-22-admin-venue-event-ux/` 完成並合併 master（`4df59a8`）；下方勾選框未逐項更新，完成紀錄以該提案的 `tasks.md` 為準。未修的座位圖空白訊息見 `docs/archive/2026-12-22-venue-seat-map-empty-text-todo.md`。
 
 ## 背景
 
