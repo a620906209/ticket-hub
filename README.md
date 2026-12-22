@@ -166,10 +166,12 @@ docker compose exec api dotnet ef database update --project src/ProjectC.Infrast
    ![主辦方上架流程：建立場館與座位圖、建立活動、為活動建立票種](docs/images/ticket-hub-demo-organizer.gif)
 2. **買家購票**（買家帳號）
    - 首頁活動列表 → 活動明細 → 選座位（或數量）→「下一步」→ 勾選注意事項後「確認訂單」，訂單進入待付款，保留 10 分鐘
-   - 點提示中的「前往付款」進入訂單明細，按「確認付款」（Mock 金流）後出票；明細的每張票會顯示 Ticket ID 與「查看 QR Code」
+   - 訂單成立後直接進入訂單明細，顯示付款期限與剩餘時間；按「確認付款」（Mock 金流）後出票，明細的每張票會顯示 Ticket ID 與「查看 QR Code」
    - 若活動設定需實名，下單前需先在會員選單的「實名資料」登記一次
 
    ![買家購票流程：選座位、確認訂單、付款後出票並顯示 QR Code](docs/images/ticket-hub-demo-buyer.gif)
+
+   （此動畫錄製於改版前：下單後先回到活動列表、再由提示前往付款，現在會直接進入訂單明細。）
 3. **現場核銷**（Admin 帳號）
    - 主辦方後台「票券核銷」：進入後會啟用相機掃描 QR Code；沒有第二台裝置時按「改用手動輸入」，貼上訂單明細的 Ticket ID。同一張票再次送出會顯示「此票券已核銷過」
 4. **報表與訂單**（Admin 帳號）

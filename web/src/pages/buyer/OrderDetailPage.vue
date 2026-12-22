@@ -18,6 +18,8 @@ const {
   activeAction,
   canAct,
   canShowHeldUntil,
+  holdRemainingText,
+  isHoldExpired,
   confirmPayment,
   cancelPendingOrder,
   refreshOrder,
@@ -82,7 +84,14 @@ onBeforeUnmount(discardQrCode)
       <p>訂單 Id：{{ order.id }}</p>
       <p>活動：{{ order.eventTitle }}</p>
       <p>狀態：<OrderStatusTag :status="order.status" /></p>
-      <p v-if="canShowHeldUntil">保留至 {{ new Date(order.heldUntilUtc).toLocaleString() }}</p>
+      <!-- 不用 el-alert：它帶 role="alert"，內容每秒改變會讓螢幕閱讀器反覆朗讀 -->
+      <div v-if="canShowHeldUntil" class="payment-reminder">
+        <p class="payment-reminder-title">{{ isHoldExpired ? '付款期限已到' : '請在期限內完成付款' }}</p>
+        <p v-if="!isHoldExpired">
+          剩餘時間 <span role="timer" class="payment-reminder-remaining">{{ holdRemainingText }}</span>
+        </p>
+        <p>保留至 {{ new Date(order.heldUntilUtc).toLocaleString() }}</p>
+      </div>
 
       <el-alert v-if="actionErrorMessage" :title="actionErrorMessage" type="error" show-icon class="page-alert" />
       <el-alert v-if="qrErrorMessage" :title="qrErrorMessage" type="error" show-icon class="page-alert" />
@@ -148,6 +157,30 @@ onBeforeUnmount(discardQrCode)
 
 .page-alert {
   margin-bottom: 16px;
+}
+
+.payment-reminder {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 4px;
+  background-color: var(--el-color-warning-light-9);
+  color: var(--color-text);
+}
+
+.payment-reminder p {
+  margin: 4px 0;
+}
+
+.payment-reminder-title {
+  font-weight: 600;
+}
+
+/* 等寬數字：每秒更新時文字寬度不跳動 */
+.payment-reminder-remaining {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .order-actions {

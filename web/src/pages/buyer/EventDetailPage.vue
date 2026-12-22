@@ -11,13 +11,13 @@ import { getMyQueueStatus, joinQueue } from '../../api/queue'
 import { getMyProfile } from '../../api/members'
 import { ApiError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
-import { usePlacedOrderNoticeStore } from '../../stores/placedOrderNotice'
 import { useCaptcha } from '../../composables/useCaptcha'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
 import type { SelectedSeat } from '../../types/ui'
 import { toErrorMessage } from '../../utils/errors'
 import { formatCurrency } from '../../utils/currency'
 import { ORDER_HOLD_MINUTES } from '../../utils/orderHold'
+import { SEAT_PREVIEW_LIMIT, buildInvalidSelectionMessage, findInvalidSelections } from '../../utils/invalidSelections'
 import { SYSTEM_MAX_TICKETS_PER_ORDER } from '../../utils/orderLimits'
 import { getEffectiveSalesEndAtUtc, getSalesStatus } from '../../utils/salesWindow'
 import type { SalesStatus } from '../../utils/salesWindow'
@@ -31,7 +31,6 @@ const SALES_CLOCK_INTERVAL_MS = 1000
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const placedOrderNoticeStore = usePlacedOrderNoticeStore()
 const eventId = route.params.id as string
 
 const event = ref<EventSummary | null>(null)
@@ -386,7 +385,7 @@ const confirmHeadingRef = ref<HTMLElement | null>(null)
 const nextStepButtonRef = ref<ButtonInstance | null>(null)
 // 錯誤導致的退回不移動焦點，由 role="alert" 公告訊息（design.md 決策 7）；只有買家自己返回時才把焦點交回「下一步」。
 let isReturningByError = false
-// 離開導覽一開始就視為已離頁，不等卸載：換頁尚未完成時回來的下單回應也不能把買家拉回列表或登入頁。
+// 離開導覽一開始就視為已離頁，不等卸載：換頁尚未完成時回來的下單回應也不能把買家拉到訂單明細或登入頁。
 let hasLeftPage = false
 let latestLeavingTarget: RouteLocationNormalized | null = null
 // 離頁途中訂單已成立：座位與票種餘量已變，離頁若失敗、買家留在本頁，須重新載入。
@@ -488,10 +487,9 @@ async function returnToSelectionStep(): Promise<void> {
 }
 
 // 結帳列依選取順序列出前幾個座位，太多時只顯示總數，避免結帳列高到擋住座位（design.md 決策 2）。
-const CHECKOUT_SEAT_PREVIEW_LIMIT = 6
 const checkoutSeatPreview = computed(() =>
   selectedSeats.value
-    .slice(0, CHECKOUT_SEAT_PREVIEW_LIMIT)
+    .slice(0, SEAT_PREVIEW_LIMIT)
     .map((s) => `${s.zoneCode}-${s.seatNumber}`)
     .join('、'),
 )
@@ -670,7 +668,9 @@ function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-async function loadData(): Promise<void> {
+// 回傳座位與票種是否已更新為最新結果；下單失敗後據此決定能否判斷哪些選擇失效。
+async function loadData(): Promise<boolean> {
+  let isRefreshed = false
   loading.value = true
   errorMessage.value = ''
   try {
@@ -694,6 +694,7 @@ async function loadData(): Promise<void> {
       seats.value = (seatsResult as PromiseFulfilledResult<EventSeat[]>).value
       ticketTypes.value = (ticketTypesResult as PromiseFulfilledResult<TicketType[]>).value
     }
+    isRefreshed = true
 
     if (authStore.isAuthenticated && event.value?.isRealNameRequired) {
       void loadRealNameStatus()
@@ -710,6 +711,7 @@ async function loadData(): Promise<void> {
   } finally {
     loading.value = false
   }
+  return isRefreshed
 }
 
 function buildCountSelections(): PlaceOrderSelection[] {
@@ -723,6 +725,32 @@ function clearSelections(): void {
   for (const ticketTypeId of Object.keys(countQuantities)) {
     countQuantities[ticketTypeId] = 0
   }
+}
+
+// 移除最新資料中已無法購買的選擇，回傳給買家看的說明；沒有失效項目時回傳空字串。
+function removeInvalidSelections(ticketTypeNames: Map<string, string>): string {
+  const invalid = findInvalidSelections(
+    { seats: selectedSeats.value, countQuantities },
+    { seats: seats.value, ticketTypes: ticketTypes.value },
+  )
+  if (invalid.seats.length === 0 && invalid.counts.length === 0) return ''
+
+  selectedSeats.value = selectedSeats.value.filter((seat) => !invalid.seats.includes(seat))
+  for (const { ticketTypeId, keptQuantity } of invalid.counts) {
+    countQuantities[ticketTypeId] = keptQuantity
+  }
+  // 買家可能在重新查詢期間回到確認步驟先勾選，那次同意是針對移除前的內容。
+  isNoticeAgreed.value = false
+  return buildInvalidSelectionMessage(invalid, ticketTypeNames)
+}
+
+function buildOrderFailureMessage(error: unknown, invalidSelectionMessage: string): string {
+  // 衝突的 detail 是英文加 GUID，且只報第一個失效項目，不顯示給買家。
+  if (error instanceof ApiError && error.status === 409 && error.problem?.title === 'Conflict') {
+    return invalidSelectionMessage || KEPT_AFTER_CONFLICT_MESSAGE
+  }
+  const message = toErrorMessage(error, '下單失敗，可能有座位已被搶先鎖定或售出，請重新選擇')
+  return invalidSelectionMessage ? `${message} ${invalidSelectionMessage}` : message
 }
 
 // 送出前重新加總，不只依賴各輸入元件的 max 屬性把關（design.md 決策 3 風險緩解）。
@@ -750,22 +778,21 @@ function handleBackToSelection(): void {
   router.back()
 }
 
+const KEPT_AFTER_CONFLICT_MESSAGE = '下單失敗，部分座位或票券可能已無法購買；你的選擇已保留，請稍後再試一次'
 const ORDER_PLACED_MESSAGE = '訂單已建立，請到「我的訂單」完成付款'
 
-async function returnToEventListAfterOrderPlaced(orderId: string): Promise<void> {
-  placedOrderNoticeStore.setPlacedOrder(orderId)
+async function openOrderDetailAfterOrderPlaced(orderId: string): Promise<void> {
   // 導頁失敗有兩種形式：檔案載入失敗等錯誤會 reject，被守衛取消則 resolve 成 NavigationFailure。
   let isNavigated: boolean
   try {
     // replace 取代確認步驟這筆紀錄，上一頁回到選位步驟，不回到已送出的確認畫面。
-    isNavigated = !(await router.replace({ name: 'events' }))
+    isNavigated = !(await router.replace({ name: 'order-detail', params: { id: orderId } }))
   } catch {
     isNavigated = false
   }
   if (!isNavigated) {
-    // 訂單已建立，不能落入下單失敗處理讓買家以為要重下。提示改以訊息告知、不留在 store；
+    // 訂單已建立，不能落入下單失敗處理讓買家以為要重下。改以訊息告知，
     // 退回選位並重新載入，已下單的座位顯示為不可選，避免再按一次重複下單。
-    placedOrderNoticeStore.clearPlacedOrder()
     ElMessage.success(ORDER_PLACED_MESSAGE)
     // 買家另點連結取代了這次導頁：頁面正在離開，不再改步驟或重新載入（避免取消買家的導覽、卸載後重啟輪詢）。
     clearSelections()
@@ -792,28 +819,27 @@ async function handleConfirmOrder(): Promise<void> {
       ...selectedSeats.value.map((s) => ({ eventSeatId: s.eventSeatId, ticketTypeId: s.ticketTypeId })),
       ...countSelections,
     ])
-    // 買家已離開本頁時不導頁、不記錄提示：延後到下次進入列表才顯示時「保留 10 分鐘」可能已過期，
-    // store 為全域也可能在換帳號後露出前一人的訂單連結（design.md 決策 4）。
+    // 買家已離開本頁時不導頁：不能把買家從他選擇的頁面拉走，只告知訂單已建立。
     if (hasLeftPage) {
       ElMessage.success(ORDER_PLACED_MESSAGE)
       clearSelections()
       isReloadNeededAfterFailedLeave = true
       return
     }
-    await returnToEventListAfterOrderPlaced(id)
+    await openOrderDetailAfterOrderPlaced(id)
   } catch (error) {
     // 401（換發也失敗）不能指望 App.vue 的全域 watcher 導頁——那個 watcher 只在目前路由
     // 的 meta 標示 requiresAuth/requiresAdmin 時才會導向登入頁，而活動詳情頁是公開頁
     // （未登入也能瀏覽選位，見 buyer-web-ui spec），route meta 沒有這個標記，watcher 不會
     // 處理這裡的登入失效。必須在這個元件自己攔截 401，直接導向登入頁，不落入下面「下單
-    // 失敗」的一般錯誤處理，否則會顯示誤導訊息、還把使用者的選購狀態清空。
+    // 失敗」的一般錯誤處理，否則會顯示誤導訊息。
     // redirect 用不含 query 的 path：登入後回到選位步驟，而不是會被正規化掉的確認步驟（BW-CONFIRM-009）。
     if (error instanceof ApiError && error.status === 401) {
       if (hasLeftPage) return
       router.push({ path: '/login', query: { redirect: route.path } })
       return
     }
-    // 以下分流的訊息、清空、刷新行為不變，只補上停在哪一步：照原樣重試就可能成功的錯誤（429、SalesNotOpen）
+    // 以下分流都保留已選內容、不重新載入座位與票種，差別在停在哪一步：照原樣重試就可能成功的錯誤（429、SalesNotOpen）
     // 停在確認步驟，其他退回選位（design.md 決策 3）。
     // 排隊資格不足（未入場或已逾時）：導回排隊等待畫面重新查詢狀態，不清空已選內容、不刷新座位/
     // 票種資料——這不代表座位或庫存資料有變動（buyer-web-ui spec BW-QUEUE-004，MUST 同時檢查
@@ -849,16 +875,14 @@ async function handleConfirmOrder(): Promise<void> {
       actionErrorMessage.value = SALES_NOT_OPEN_MESSAGE
       return
     }
-    // 其餘失敗（座位被搶、計數庫存於送出當下已變動、後端其他驗證失敗）一律清空並刷新，
-    // 不依錯誤類型分流（design.md 決策 8）。
-    // 下單失敗訊息顯示在結帳列，loadData() 只清頁面層級的 errorMessage，維持「先 loadData()、
-    // 再設定訊息」的順序是為了不依賴這個細節。若 loadData() 本身也失敗，它的載入錯誤顯示在頂端、
-    // 下單失敗顯示在結帳列，兩則並存，買家兩件事都看得到（purchase-flow-ux BW-FLOW-007）。
-    const message = toErrorMessage(error, '下單失敗，可能有座位已被搶先鎖定或售出，請重新選擇')
+    // 其餘失敗（座位被搶、計數庫存於送出當下已變動、後端其他驗證失敗）：重新載入後只移除已無法購買的選擇。
+    // 若 loadData() 本身也失敗就無從判斷，全部保留；它的載入錯誤顯示在頂端、下單失敗顯示在結帳列，
+    // 兩則並存，買家兩件事都看得到（BW-FLOW-007）。
+    // 名稱須在重新載入前記下：載入後該票種可能已不存在。
+    const ticketTypeNames = new Map(ticketTypes.value.map((ticketType) => [ticketType.id, ticketType.zoneCode]))
     await returnToSelectionStep()
-    await loadData()
-    actionErrorMessage.value = message
-    clearSelections()
+    const isRefreshed = await loadData()
+    actionErrorMessage.value = buildOrderFailureMessage(error, isRefreshed ? removeInvalidSelections(ticketTypeNames) : '')
   } finally {
     submitting.value = false
   }
@@ -1085,7 +1109,7 @@ onUnmounted(() => {
             />
             <p v-if="selectedSeats.length > 0" class="checkout-seat-list">
               {{ checkoutSeatPreview }}
-              <template v-if="selectedSeats.length > CHECKOUT_SEAT_PREVIEW_LIMIT">等 {{ selectedSeats.length }} 個座位</template>
+              <template v-if="selectedSeats.length > SEAT_PREVIEW_LIMIT">等 {{ selectedSeats.length }} 個座位</template>
             </p>
             <p aria-live="polite">已選 {{ selectedSeats.length }} 個座位、{{ countTotal }} 張計數票券，總金額 {{ formatCurrency(totalPrice) }}</p>
             <el-button
