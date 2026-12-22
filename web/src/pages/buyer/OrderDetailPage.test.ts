@@ -19,6 +19,12 @@ vi.mock('../../api/orders')
 
 const HELD_UNTIL_TEXT = `保留至 ${new Date(HELD_UNTIL_UTC).toLocaleString()}`
 
+const NOW = new Date('2030-01-01T00:00:00Z')
+
+function heldUntilAfter(milliseconds: number): string {
+  return new Date(NOW.getTime() + milliseconds).toISOString()
+}
+
 function mountDetailPage(path = '/orders/order-1') {
   return mountOrderPageAt(path, '/orders/:id', OrderDetailPage)
 }
@@ -633,6 +639,407 @@ describe('OrderDetailPage 訂單明細', () => {
   })
 
   // design.md 決策 2：卸載後才回來的回應不得寫入狀態或觸發提示，取消確認對話框不得殘留到下一頁。
+  describe('待付款訂單的付款提示與倒數', () => {
+    const NINE_AND_A_HALF_MINUTES_MS = 9 * 60_000 + 30_000
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(NOW)
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('[BW-PAY-REMINDER-001] pendingOrder_ShowsPaymentReminderWithCountdown', async () => {
+      const heldUntilUtc = heldUntilAfter(NINE_AND_A_HALF_MINUTES_MS)
+      vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(buildPendingOrder({ heldUntilUtc }))
+      const { wrapper } = await mountDetailPage()
+
+      const reminder = wrapper.find('.payment-reminder')
+      expect(reminder.exists()).toBe(true)
+      expect(reminder.text()).toContain('請在期限內完成付款')
+      expect(reminder.text()).toContain(`保留至 ${new Date(heldUntilUtc).toLocaleString()}`)
+      expect(reminder.find('[role="timer"]').text()).toBe('09:30')
+      expect(isButtonDisabled(wrapper, '確認付款')).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(reminder.find('[role="timer"]').text()).toBe('09:29')
+
+      // 剩餘時間每秒改變：提示區若是會主動公告的區域，螢幕閱讀器會每秒朗讀。
+      const announcingSelector = '[role="alert"], [role="status"], [aria-live="polite"], [aria-live="assertive"]'
+      expect(reminder.element.closest(announcingSelector)).toBeNull()
+      expect(reminder.find(announcingSelector).exists()).toBe(false)
+    })
+
+    it('[BW-PAY-REMINDER-002] pendingOrder_WhenRemounted_ShowsRemainingFromHeldUntil', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(
+        buildPendingOrder({ heldUntilUtc: heldUntilAfter(NINE_AND_A_HALF_MINUTES_MS) }),
+      )
+      const first = await mountDetailPage()
+      first.wrapper.unmount()
+      await vi.advanceTimersByTimeAsync(3 * 60_000)
+
+      const { wrapper } = await mountDetailPage()
+
+      expect(wrapper.find('.payment-reminder').exists()).toBe(true)
+      expect(wrapper.find('.payment-reminder [role="timer"]').text()).toBe('06:30')
+    })
+
+    it.each(['Paid', 'Cancelled', 'Expired'])(
+      '[BW-PAY-REMINDER-003] nonPendingOrStaleOrder_DoesNotShowPaymentReminder：操作後變為 %s',
+      async (status) => {
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildPendingOrder())
+          .mockResolvedValueOnce(buildPendingOrder({ status }))
+        vi.mocked(ordersApi.confirmOrder).mockResolvedValue()
+        const { wrapper } = await mountDetailPage()
+        expect(wrapper.find('.payment-reminder').exists()).toBe(true)
+
+        await findButton(wrapper, '確認付款')!.trigger('click')
+        await flushPromises()
+
+        expect(wrapper.find('.payment-reminder').exists()).toBe(false)
+        expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+      },
+    )
+
+    it('[BW-PAY-REMINDER-003] nonPendingOrStaleOrder_DoesNotShowPaymentReminder：操作後重新查詢失敗', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildPendingOrder())
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      vi.mocked(ordersApi.confirmOrder).mockResolvedValue()
+      const { wrapper } = await mountDetailPage()
+      expect(wrapper.find('.payment-reminder').exists()).toBe(true)
+
+      await findButton(wrapper, '確認付款')!.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('.payment-reminder').exists()).toBe(false)
+      expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+    })
+
+    it('[BW-PAY-REMINDER-005] switchOrder_CountsDownNewOrderOnly', async () => {
+      const detailB = createDeferred<MyOrderDetail>()
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation((id) =>
+        id === 'order-a'
+          ? Promise.resolve(buildPendingOrder({ id, heldUntilUtc: heldUntilAfter(60_000) }))
+          : detailB.promise,
+      )
+      const { wrapper, router } = await mountDetailPage('/orders/order-a')
+      expect(wrapper.find('.payment-reminder').exists()).toBe(true)
+      expect(wrapper.find('[role="timer"]').text()).toBe('01:00')
+
+      await router.push('/orders/order-b')
+      await flushPromises()
+      expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+
+      detailB.resolve(buildPendingOrder({ id: 'order-b', heldUntilUtc: heldUntilAfter(5 * 60_000) }))
+      await flushPromises()
+      expect(wrapper.find('[role="timer"]').text()).toBe('05:00')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(wrapper.find('[role="timer"]').text()).toBe('04:59')
+    })
+
+    it('[BW-HOLD-EXPIRY-002] countdownExpired_ReplacesReminderTextAndRemainingTime', async () => {
+      const heldUntilUtc = heldUntilAfter(1000)
+      vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(buildPendingOrder({ heldUntilUtc }))
+      const { wrapper } = await mountDetailPage()
+      expect(wrapper.find('.payment-reminder').exists()).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(1000)
+
+      const reminderText = wrapper.find('.payment-reminder').text()
+      expect(reminderText).toContain('付款期限已到')
+      expect(reminderText).not.toContain('請在期限內完成付款')
+      expect(reminderText).toContain(`保留至 ${new Date(heldUntilUtc).toLocaleString()}`)
+      expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+    })
+  })
+
+  // 規格要求歸零後 3 秒內查詢一次、且不由前端自行改狀態；以下一律以明細 API 的呼叫次數判斷。
+  describe('付款期限到達時由伺服器決定狀態', () => {
+    const HELD_MS = 5000
+    const WITHIN_SPEC_LIMIT_MS = 3000
+
+    function buildExpiringOrder(overrides: Partial<MyOrderDetail> = {}): MyOrderDetail {
+      return buildPendingOrder({ heldUntilUtc: heldUntilAfter(HELD_MS), ...overrides })
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(NOW)
+    })
+
+    afterEach(() => {
+      ElMessageBox.close()
+      vi.useRealTimers()
+      document.body.innerHTML = ''
+    })
+
+    it('[BW-HOLD-EXPIRY-001] countdownExpired_WhenServerReturnsExpired_ShowsExpired', async () => {
+      const refetch = createDeferred<MyOrderDetail>()
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildExpiringOrder())
+        .mockReturnValueOnce(refetch.promise)
+      const { wrapper } = await mountDetailPage()
+
+      await vi.advanceTimersByTimeAsync(HELD_MS - 1)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(1 + WITHIN_SPEC_LIMIT_MS)
+      expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([['order-1'], ['order-1']])
+      expect(wrapper.text()).toContain('待付款')
+      expect(wrapper.text()).not.toContain('已逾時')
+
+      refetch.resolve(buildExpiringOrder({ status: 'Expired' }))
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('已逾時')
+      expect(wrapper.find('.payment-reminder').exists()).toBe(false)
+      expectNoPendingActions(wrapper)
+    })
+
+    it('[BW-HOLD-EXPIRY-002] countdownExpired_WhenServerStillPending_RefetchesOnlyOnce', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('付款期限已到')
+      expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+      expect(isButtonDisabled(wrapper, '確認付款')).toBe(false)
+      expect(isButtonDisabled(wrapper, '取消訂單')).toBe(false)
+    })
+
+    it('[BW-HOLD-EXPIRY-002] countdownExpired_WhenActionFailsAfterAutoRefetch_DoesNotAutoRefetchAgain', async () => {
+      vi.mocked(ordersApi.confirmOrder).mockRejectedValue(new ApiError(409, { detail: '付款被拒' }))
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+
+      await findButton(wrapper, '確認付款')!.trigger('click')
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      // 多出的一次是操作後的重新查詢。
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(3)
+    })
+
+    it('[BW-HOLD-EXPIRY-003] initialLoad_WhenAlreadyExpiredButPending_RefetchesOnce', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () =>
+        buildPendingOrder({ heldUntilUtc: heldUntilAfter(-60_000) }),
+      )
+      const { wrapper } = await mountDetailPage()
+      expect(wrapper.text()).toContain('付款期限已到')
+
+      await vi.advanceTimersByTimeAsync(WITHIN_SPEC_LIMIT_MS)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+    })
+
+    const actionCases = [
+      { button: '確認付款', api: 'confirmOrder', finalStatus: 'Paid' },
+      { button: '取消訂單', api: 'cancelOrder', finalStatus: 'Cancelled' },
+    ] as const
+
+    it.each(actionCases)(
+      '[BW-HOLD-EXPIRY-004] countdownExpired_WhileConfirming_WaitsForActionToFinish：$button 成功後不再自動查詢',
+      async ({ button, api, finalStatus }) => {
+        const actionCall = createDeferred<void>()
+        vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+        vi.mocked(ordersApi[api]).mockReturnValue(actionCall.promise)
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildExpiringOrder())
+          .mockImplementation(async () => buildExpiringOrder({ status: finalStatus }))
+        const { wrapper } = await mountDetailPage()
+        await findButton(wrapper, button)!.trigger('click')
+
+        await vi.advanceTimersByTimeAsync(HELD_MS + 10_000)
+        expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+
+        actionCall.resolve()
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+        expect(wrapper.find('.payment-reminder').exists()).toBe(false)
+      },
+    )
+
+    it.each(actionCases)(
+      '[BW-HOLD-EXPIRY-004] countdownExpired_WhileConfirming_WaitsForActionToFinish：$button 失敗且仍待付款時查詢一次並保留失敗訊息',
+      async ({ button, api }) => {
+        const actionCall = createDeferred<void>()
+        vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+        vi.mocked(ordersApi[api]).mockReturnValue(actionCall.promise)
+        vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+        const { wrapper } = await mountDetailPage()
+        await findButton(wrapper, button)!.trigger('click')
+
+        await vi.advanceTimersByTimeAsync(HELD_MS + 10_000)
+        expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+
+        actionCall.reject(new ApiError(409, { detail: '操作被拒' }))
+        await vi.advanceTimersByTimeAsync(60_000)
+
+        // 初次載入、操作後的重新查詢、到期自動查詢各一次。
+        expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(3)
+        expect(wrapper.text()).toContain('操作被拒')
+      },
+    )
+
+    // 歸零到自動查詢之間有 2 秒延遲，買家可能剛好在這段時間按下付款；這次操作不能把唯一一次自動查詢用掉。
+    it('[BW-HOLD-EXPIRY-004] countdownExpired_WhenActionFailsDuringDelay_StillRefetchesOnce', async () => {
+      const actionCall = createDeferred<void>()
+      vi.mocked(ordersApi.confirmOrder).mockReturnValue(actionCall.promise)
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + 500)
+      await findButton(wrapper, '確認付款')!.trigger('click')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+
+      actionCall.reject(new ApiError(409, { detail: '付款被拒' }))
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(3)
+      expect(wrapper.text()).toContain('付款被拒')
+    })
+
+    it('[BW-HOLD-EXPIRY-004] countdownExpired_WhileRefreshing_WaitsForRefresh', async () => {
+      const manualRefresh = createDeferred<MyOrderDetail>()
+      vi.mocked(ordersApi.confirmOrder).mockResolvedValue()
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildExpiringOrder())
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockReturnValueOnce(manualRefresh.promise)
+        .mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+      await findButton(wrapper, '確認付款')!.trigger('click')
+      await flushPromises()
+      await findButton(wrapper, '重新整理')!.trigger('click')
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + 10_000)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(3)
+
+      manualRefresh.resolve(buildExpiringOrder())
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(4)
+    })
+
+    // 用真實的 ElMessageBox：要驗證的正是「程式關閉對話框」不會被當成買家按了確認。
+    it('[BW-HOLD-EXPIRY-005] countdownExpired_WhileCancelDialogOpen_ClosesDialogWithoutCancelling', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildExpiringOrder())
+        .mockImplementation(async () => buildExpiringOrder({ status: 'Expired' }))
+      const { wrapper } = await mountDetailPage()
+      await findButton(wrapper, '取消訂單')!.trigger('click')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(document.body.querySelector<HTMLElement>('.el-overlay')?.style.display).not.toBe('none')
+      expect(document.body.textContent).toContain('取消後座位將釋出，且無法復原。')
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+      expect(wrapper.text()).toContain('已逾時')
+      const overlay = document.body.querySelector<HTMLElement>('.el-overlay')
+      expect(overlay === null || overlay.style.display === 'none').toBe(true)
+      expect(ordersApi.cancelOrder).not.toHaveBeenCalled()
+    })
+
+    // 按下對話框的確認到收到結果之間有關閉動畫；這段時間訂單若已逾時，就不能再送出取消。
+    it('[BW-HOLD-EXPIRY-005] cancelConfirmed_AfterOrderExpired_DoesNotCallCancelApi', async () => {
+      const dialog = createDeferred<unknown>()
+      vi.spyOn(ElMessageBox, 'confirm').mockReturnValue(dialog.promise as never)
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildExpiringOrder())
+        .mockImplementation(async () => buildExpiringOrder({ status: 'Expired' }))
+      const { wrapper } = await mountDetailPage()
+      await findButton(wrapper, '取消訂單')!.trigger('click')
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+      expect(wrapper.text()).toContain('已逾時')
+
+      dialog.resolve('confirm')
+      await flushPromises()
+
+      expect(ordersApi.cancelOrder).not.toHaveBeenCalled()
+    })
+
+    it('[BW-HOLD-EXPIRY-006] countdownExpired_WhenRefetchFails_ShowsErrorAndRefreshAction', async () => {
+      const closeSpy = vi.spyOn(ElMessageBox, 'close')
+      vi.mocked(ordersApi.getMyOrderDetail)
+        .mockResolvedValueOnce(buildExpiringOrder())
+        .mockRejectedValue(new TypeError('Failed to fetch'))
+      const { wrapper } = await mountDetailPage()
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+      expect(wrapper.text()).toContain('載入訂單明細失敗')
+      expect(findButton(wrapper, '重新整理')).toBeDefined()
+      expect(wrapper.find('.payment-reminder').exists()).toBe(false)
+      expectNoPendingActions(wrapper)
+      // 操作按鈕已因資料可能過時而隱藏，開啟中的取消對話框也不能留著讓買家送出。
+      expect(closeSpy).toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
+    })
+
+    it('[BW-PAY-REMINDER-005] unmount_BeforeExpiry_DoesNotRefetch', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+
+      wrapper.unmount()
+      await vi.advanceTimersByTimeAsync(HELD_MS + 60_000)
+
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+    })
+
+    it('[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async () => buildExpiringOrder())
+      const { wrapper } = await mountDetailPage()
+      await vi.advanceTimersByTimeAsync(HELD_MS + 500)
+      expect(wrapper.text()).toContain('付款期限已到')
+
+      wrapper.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(1)
+    })
+
+    // 兩筆期限相同：只看期限或到期旗標的變化，會漏掉切換後的新訂單。
+    it('switchOrder_AfterFirstOrderAutoRefetched_NewOrderStillRefetchesOnce', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async (id) => buildExpiringOrder({ id }))
+      const { router } = await mountDetailPage('/orders/order-a')
+      await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+      expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([['order-a'], ['order-a']])
+
+      await router.push('/orders/order-b')
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls.slice(2)).toEqual([['order-b'], ['order-b']])
+    })
+
+    it('switchOrder_DuringRefetchDelay_DoesNotRefetchOldOrder', async () => {
+      vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async (id) =>
+        buildPendingOrder({ id, heldUntilUtc: heldUntilAfter(id === 'order-a' ? HELD_MS : 10 * 60_000) }),
+      )
+      const { wrapper, router } = await mountDetailPage('/orders/order-a')
+      await vi.advanceTimersByTimeAsync(HELD_MS + 500)
+      expect(wrapper.text()).toContain('付款期限已到')
+
+      await router.push('/orders/order-b')
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([['order-a'], ['order-b']])
+      expect(wrapper.text()).not.toContain('付款期限已到')
+    })
+  })
+
   describe('卸載', () => {
     it('確認付款未回應時卸載，之後回應不拋錯也不顯示成功提示', async () => {
       const confirmCall = createDeferred<void>()

@@ -17,7 +17,8 @@ export function createDeferred<T>() {
   return { promise, resolve, reject }
 }
 
-export const HELD_UNTIL_UTC = '2026-12-31T12:00:00Z'
+// 用很遠的未來：期限一過，頁面會顯示已到期並自動重新查詢，讓不相關的測試失敗。
+export const HELD_UNTIL_UTC = '2099-12-31T12:00:00Z'
 
 export function buildPendingOrder(overrides: Partial<MyOrderDetail> = {}): MyOrderDetail {
   return {

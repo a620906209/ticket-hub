@@ -5,7 +5,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Pinia } from 'pinia'
 import ElementPlus, { ElMessage } from 'element-plus'
 import EventDetailPage from './EventDetailPage.vue'
-import { usePlacedOrderNoticeStore } from '../../stores/placedOrderNotice'
 import * as eventsApi from '../../api/events'
 import * as ordersApi from '../../api/orders'
 import * as queueApi from '../../api/queue'
@@ -23,7 +22,7 @@ vi.mock('../../api/members')
 
 // 確認步驟以 `step` query 區分（order-confirmation-page design.md 決策 1），route 必須可反應，
 // push／replace／back 也要真的改 query，元件的 watch 與正規化才會被觸發。
-// 只有「同頁、只帶 query」的導覽會改 route；導向登入頁、活動列表等跨頁導覽只記錄呼叫。
+// 只有「同頁、只帶 query」的導覽會改 route；導向登入頁、訂單明細等跨頁導覽只記錄呼叫。
 type RouteQuery = Record<string, string>
 const EVENT_PATH = '/events/event-1'
 const mockRoute = reactive({ params: { id: 'event-1' }, query: {} as RouteQuery, path: EVENT_PATH, fullPath: EVENT_PATH })
@@ -263,13 +262,16 @@ async function submitOrder(wrapper: ReturnType<typeof mount>) {
   await confirmOrder(wrapper)
 }
 
-// 成功下單只以取代紀錄的方式回到活動列表，並把 API 回應的 Id 交給列表的付款提示（BW-CONFIRM-015）。
-function expectOrderPlacedAndReturnedToEventList(orderId: string) {
+function orderDetailLocation(orderId: string) {
+  return { name: 'order-detail', params: { id: orderId } }
+}
+
+// 成功下單只以取代紀錄的方式開啟該筆訂單的明細頁（BW-CONFIRM-015）。
+function expectOrderPlacedAndOpenedOrderDetail(orderId: string) {
   expect(replaceMock).toHaveBeenCalledTimes(1)
-  expect(replaceMock).toHaveBeenCalledWith({ name: 'events' })
+  expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation(orderId))
   // 唯一的 push 是進入確認步驟；成功後不得再 push 任何頁面。
   expect(pushMock.mock.calls).toEqual([[{ query: { step: 'confirm' } }]])
-  expect(usePlacedOrderNoticeStore().placedOrderId).toBe(orderId)
 }
 
 // 退回選位步驟一律以 replace 移除 step（BW-CONFIRM-007、008）。
@@ -330,12 +332,12 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
 
     expect(ordersApi.placeOrder).toHaveBeenCalledOnce()
     expect(ordersApi.placeOrder).toHaveBeenCalledWith([{ eventSeatId: 'seat-1', ticketTypeId: 'tt-seat-a' }])
-    expectOrderPlacedAndReturnedToEventList('order-seat-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-seat-1')
   })
 
-  it('[BW-DETAIL-004] 下單時座位已被搶先鎖定：顯示錯誤、清空已選座位、重新整理資料', async () => {
+  it('[BW-DETAIL-004] 下單時座位已被搶先鎖定：顯示錯誤、移除該座位、重新整理資料', async () => {
     vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
-    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValueOnce([buildSeat()]).mockResolvedValue([buildSeat({ status: 'Held' })])
     vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
     vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('座位已被搶'))
     const wrapper = mountPage()
@@ -465,7 +467,7 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
     expect(ordersApi.placeOrder).toHaveBeenCalledOnce()
     const selections = vi.mocked(ordersApi.placeOrder).mock.calls[0][0]
     expect(selections.map((s) => s.eventSeatId)).toEqual([seatIdByLabel[pickedLabel]])
-    expectOrderPlacedAndReturnedToEventList('order-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-1')
   })
 
   it('[BW-QUICK-003] 自動選位後手動取消其中一個座位，送出的請求不包含該座位', async () => {
@@ -533,7 +535,7 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
     const selections = vi.mocked(ordersApi.placeOrder).mock.calls[0][0]
     expect(selections).toHaveLength(2)
     expect(selections.every((s) => s.eventSeatId === 'seat-a1' || s.eventSeatId === 'seat-a2')).toBe(true)
-    expectOrderPlacedAndReturnedToEventList('order-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-1')
   })
 
   it('區域隨選：分區有可售座位但沒有對應的座位制票種時，不出現在分區選單與抽選池中，也不會縮減數量後下單', async () => {
@@ -718,7 +720,7 @@ describe('EventDetailPage 純計數票種購買（本次新增）', () => {
 
     expect(ordersApi.placeOrder).toHaveBeenCalledOnce()
     expect(ordersApi.placeOrder).toHaveBeenCalledWith([{ eventSeatId: null, ticketTypeId: 'tt-count-1', quantity: 3 }])
-    expectOrderPlacedAndReturnedToEventList('order-count-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-count-1')
   })
 
   it('混合座位選購與純計數購買並成功下單', async () => {
@@ -738,7 +740,7 @@ describe('EventDetailPage 純計數票種購買（本次新增）', () => {
       { eventSeatId: 'seat-1', ticketTypeId: 'tt-seat-a' },
       { eventSeatId: null, ticketTypeId: 'tt-count-1', quantity: 2 },
     ])
-    expectOrderPlacedAndReturnedToEventList('order-mixed-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-mixed-1')
   })
 
   it('純計數購買數量達到每筆訂單限購張數：輸入元件限制上限，不顯示提示訊息（限制型，與可售總量的互動模式一致）', async () => {
@@ -767,23 +769,6 @@ describe('EventDetailPage 純計數票種購買（本次新增）', () => {
 
     expect((input.element as HTMLInputElement).value).toBe('3')
     expect(wrapper.find('.el-form-item__error').exists()).toBe(false)
-  })
-
-  it('送出時因庫存已變動被後端拒絕：清空已選座位與計數輸入、重新整理資料', async () => {
-    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
-    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildCountTicketType()])
-    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('庫存已變動'))
-    const wrapper = mountPage()
-    await flushPromises()
-
-    const input = countInputFor(wrapper, '站立區')
-    await input.setValue(3)
-    await submitOrder(wrapper)
-
-    expectReplacedToSelectionStep()
-    expect(wrapper.text()).toContain('下單失敗')
-    expect((countInputFor(wrapper, '站立區').element as HTMLInputElement).value).toBe('0')
-    expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(2)
   })
 
   it('純計數票種可售總量為 0：輸入框上限為 0，顯示「已售完」', async () => {
@@ -938,7 +923,7 @@ describe('EventDetailPage 純計數票種購買（本次新增）', () => {
       { eventSeatId: 'seat-1', ticketTypeId: 'tt-seat-a' },
       { eventSeatId: null, ticketTypeId: 'tt-count-1', quantity: 2 },
     ])
-    expectOrderPlacedAndReturnedToEventList('order-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-1')
   })
 
   it('已手動選取座位佔用額度後，計數購買輸入上限隨之減少', async () => {
@@ -1373,9 +1358,10 @@ describe('EventDetailPage 熱門搶購模式排隊（本次新增）', () => {
     await submitOrder(wrapper)
 
     expectReplacedToSelectionStep()
-    // 沿用一般失敗處理：顯示錯誤（訊息內容取自 ApiError 本身，不是排隊專屬文案）、清空已選座位、重新整理資料。
+    // 沿用一般失敗處理：顯示錯誤（訊息內容取自 ApiError 本身，不是排隊專屬文案）、重新整理資料並保留仍可購買的座位。
     expect(wrapper.text()).toContain('非本人操作')
-    expect(wrapper.text()).toContain('已選 0 個座位')
+    expect(wrapper.text()).toContain('已選 1 個座位')
+    expect(wrapper.findComponent(QueueWaitingPanel).exists()).toBe(false)
     expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
   })
 
@@ -1554,7 +1540,7 @@ describe('EventDetailPage 需實名活動的標示與登記引導（real-name-ve
     await submitOrder(wrapper)
 
     expect(ordersApi.placeOrder).toHaveBeenCalledTimes(1)
-    expectOrderPlacedAndReturnedToEventList('order-1')
+    expectOrderPlacedAndOpenedOrderDetail('order-1')
   })
 
   it('未登記者仍可送出訂單，前端不自行擋下（以後端判斷為準）', async () => {
@@ -2381,6 +2367,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
 
   it('[BW-FLOW-003] (k) 沒有已選內容：「下一步」停用，兩處錯誤都不清除', async () => {
     const wrapper = await mountWithPageAndActionErrors()
+    await wrapper.find('.seat-btn').trigger('click')
 
     expect(wrapper.text()).toContain('已選 0 個座位')
     expect(nextButton(wrapper).attributes('disabled')).toBeDefined()
@@ -2392,10 +2379,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
 
   it('[BW-FLOW-007] 一般失敗且重新載入也失敗時兩處錯誤並存，按「下一步」後兩處舊錯誤都清除並進入確認步驟', async () => {
     const wrapper = await mountWithPageAndActionErrors()
-    expect(wrapper.text()).toContain('已選 0 個座位')
-
-    await wrapper.find('.seat-btn').trigger('click')
-    expectBothErrorsRemain(wrapper)
+    expect(wrapper.text()).toContain('已選 1 個座位')
 
     await nextButton(wrapper).trigger('click')
     await flushPromises()
@@ -2768,6 +2752,40 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     await countInputFor(wrapper, '站立區').setValue(2)
   }
 
+  // 後端衝突的真實形狀：detail 是英文加 GUID，不可直接給買家看。
+  const CONFLICT_DETAIL = 'EventSeat 3f2504e0-4f89-11d3-9a0c-0305e82c3301 is not available.'
+  function buildConflictError() {
+    return new ApiError(409, { status: 409, title: 'Conflict', detail: CONFLICT_DETAIL })
+  }
+
+  // 設定「下單失敗後重新查詢」會拿到的座位；未列出的座位維持可售。
+  function mockLatestSeats(statuses: Record<string, EventSeat['status']>, seatCount = 2) {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats(seatCount, statuses))
+  }
+
+  function buildSeats(seatCount: number, statuses: Record<string, EventSeat['status']> = {}) {
+    return Array.from({ length: seatCount }, (_, index) => {
+      const eventSeatId = `seat-${index + 1}`
+      return buildSeat({ eventSeatId, seatNumber: String(index + 1), status: statuses[eventSeatId] ?? 'Available' })
+    })
+  }
+
+  function mockLatestCountStock(availableQuantity: number) {
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType(), buildCountTicketType({ availableQuantity })])
+  }
+
+  async function mountWithSeatsAndCountOnConfirmStep(seatCount: number) {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats(seatCount))
+    const wrapper = mountPage()
+    await flushPromises()
+    for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+    await countInputFor(wrapper, '站立區').setValue(2)
+    await goToConfirmStep(wrapper)
+    return wrapper
+  }
+
+  const KEPT_AFTER_CONFLICT_MESSAGE = '下單失敗，部分座位或票券可能已無法購買；你的選擇已保留，請稍後再試一次'
+
   function expectSelectionsKept(wrapper: ReturnType<typeof mount>) {
     expect(confirmStep(wrapper).exists()).toBe(false)
     expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、2 張計數票券')
@@ -2964,14 +2982,15 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     )
 
     it('[BW-CONFIRM-007] confirmOrder_WhenSeatTakenAndLimitReached_ShowsErrorOnSelectionStep', async () => {
-      vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict', detail: '座位已被搶' }))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
       const wrapper = await mountOnConfirmStepWithLimitReached(selectTwoSeats)
+      mockLatestSeats({ 'seat-1': 'Held' })
 
       await confirmOrder(wrapper)
 
       expect(wrapper.findAll('.seat-btn')).toHaveLength(2)
-      expect(actionError(wrapper).text()).toContain('座位已被搶')
-      expect(checkoutSummary(wrapper)).toContain('已選 0 個座位')
+      expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留')
+      expect(checkoutSummary(wrapper)).toContain('已選 1 個座位')
     })
   })
 
@@ -3104,18 +3123,233 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(isDisabled(confirmButton(wrapper))).toBe(false)
   })
 
-  it('[BW-CONFIRM-007] confirmOrder_WhenGenericFailure_ReturnsToSelectionClearsAndReloads', async () => {
-    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new Error('座位已被搶'))
+  it('[BW-CONFIRM-007] confirmOrder_WhenGenericFailure_ReturnsToSelectionAndReloads', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
     const wrapper = await mountWithSelectionsOnConfirmStep()
 
     await confirmOrder(wrapper)
 
     expectReplacedToSelectionStep()
-    expect(confirmStep(wrapper).exists()).toBe(false)
+    expectSelectionsKept(wrapper)
     expect(actionError(wrapper).text()).toContain('下單失敗')
-    expect(checkoutSummary(wrapper)).toContain('已選 0 個座位、0 張計數票券')
     expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
     expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(2)
+
+    await nextButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(isChecked(wrapper)).toBe(false)
+  })
+
+  it('[BW-ORDER-002] confirmOrder_WhenOneSeatTaken_RemovesOnlyThatSeat', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSeatsAndCountOnConfirmStep(2)
+    mockLatestSeats({ 'seat-1': 'Held' })
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留')
+    expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、2 張計數票券')
+    expect(wrapper.text()).not.toContain(CONFLICT_DETAIL)
+    expect(pushMock).toHaveBeenCalledTimes(1)
+    expectReplacedToSelectionStep()
+    expect(replaceMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('[BW-ORDER-011] confirmOrder_WhenCountStockDropped_ReducesQuantityAndKeepsSeat', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    mockLatestCountStock(1)
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe('「站立區」數量已降為 1 張，其餘選擇已保留')
+    expect((countInputFor(wrapper, '站立區').element as HTMLInputElement).value).toBe('1')
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、1 張計數票券')
+  })
+
+  it('[BW-KEEP-001] confirmOrder_WhenMultipleSeatsTaken_RemovesAllOfThem', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSeatsAndCountOnConfirmStep(3)
+    mockLatestSeats({ 'seat-1': 'Held', 'seat-3': 'Sold' }, 3)
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe('A 區 1 號、A 區 3 號已無法購買，已從選擇中移除，其餘選擇已保留')
+    expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、2 張計數票券，總金額 NT$2,000')
+  })
+
+  it('[BW-KEEP-002] confirmOrder_WhenCountSoldOut_ResetsQuantityAndKeepsSeat', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    mockLatestCountStock(0)
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe('「站立區」已售完，已從選擇中移除，其餘選擇已保留')
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、0 張計數票券')
+  })
+
+  it('[BW-KEEP-003] confirmOrder_WhenNothingInvalid_KeepsAllSelectionsAndCanContinue', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+
+    await confirmOrder(wrapper)
+    expectSelectionsKept(wrapper)
+    await submitOrder(wrapper)
+
+    expect(ordersApi.placeOrder).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(ordersApi.placeOrder).mock.calls[1]).toEqual(vi.mocked(ordersApi.placeOrder).mock.calls[0])
+    expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation('order-1'))
+  })
+
+  it.each([
+    { kind: '活動', failReload: () => vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network')) },
+    { kind: '座位', failReload: () => vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(new Error('network')) },
+    { kind: '票種', failReload: () => vi.mocked(eventsApi.getTicketTypes).mockRejectedValueOnce(new Error('network')) },
+  ])('[BW-KEEP-004][BW-KEEP-MSG-004] confirmOrder_WhenReloadFails_KeepsAllSelectionsAndShowsBothErrors（$kind）', async ({ failReload }) => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    // 其他查詢回報已失效：任一項失敗就不得拿部分結果判斷。
+    mockLatestSeats({ 'seat-1': 'Held' })
+    mockLatestCountStock(0)
+    failReload()
+
+    await confirmOrder(wrapper)
+
+    expectSelectionsKept(wrapper)
+    expect(pageError(wrapper).text()).toContain('載入活動資訊失敗')
+    expect(actionError(wrapper).text()).toBe(KEPT_AFTER_CONFLICT_MESSAGE)
+  })
+
+  it('[BW-KEEP-MSG-004] confirmOrder_WhenConflictWithoutInvalidSelection_ShowsKeptMessage', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe(KEPT_AFTER_CONFLICT_MESSAGE)
+    expect(wrapper.text()).not.toContain(CONFLICT_DETAIL)
+    expect(pageError(wrapper).exists()).toBe(false)
+  })
+
+  it.each([
+    { kind: '500', error: () => new ApiError(500, null) },
+    { kind: '連線失敗', error: () => new TypeError('Failed to fetch') },
+  ])('[BW-KEEP-005] confirmOrder_WhenServerOrNetworkError_RemovesOnlyInvalidSeat（$kind）', async ({ error }) => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(error())
+    const wrapper = await mountWithSeatsAndCountOnConfirmStep(2)
+    mockLatestSeats({ 'seat-2': 'Sold' })
+
+    await confirmOrder(wrapper)
+
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、2 張計數票券')
+    expect(checkoutSeatList(wrapper).text()).toBe('A-1')
+  })
+
+  it('[BW-KEEP-MSG-001] confirmOrder_WhenAllSelectionsInvalid_AsksToReselect', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    mockLatestSeats({ 'seat-1': 'Sold' })
+    mockLatestCountStock(0)
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe(
+      'A 區 1 號已無法購買，已從選擇中移除；「站立區」已售完，已從選擇中移除，請重新選擇',
+    )
+    expect(checkoutSummary(wrapper)).toContain('已選 0 個座位、0 張計數票券')
+    expect(isDisabled(nextButton(wrapper))).toBe(true)
+  })
+
+  it.each([
+    { kind: '400 有失效', status: 400, title: 'Validation', isSeatTaken: true },
+    { kind: '400 無失效', status: 400, title: 'Validation', isSeatTaken: false },
+    { kind: '409 但 title 不是 Conflict', status: 409, title: 'Other', isSeatTaken: false },
+    { kind: 'title 為 Conflict 但不是 409', status: 400, title: 'Conflict', isSeatTaken: false },
+  ])('[BW-KEEP-MSG-005] confirmOrder_WhenOtherError_AppendsInvalidSelectionsToOriginalMessage（$kind）', async ({ status, title, isSeatTaken }) => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(status, { status, title, detail: '原本的錯誤訊息。' }))
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    if (isSeatTaken) mockLatestSeats({ 'seat-1': 'Held' })
+
+    await confirmOrder(wrapper)
+
+    expect(actionError(wrapper).text()).toBe(
+      isSeatTaken ? '原本的錯誤訊息。 A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留' : '原本的錯誤訊息。',
+    )
+    expect(checkoutSummary(wrapper)).toContain(isSeatTaken ? '已選 0 個座位、2 張計數票券' : '已選 1 個座位、2 張計數票券')
+  })
+
+  it('[BW-KEEP-006] confirmOrder_WhileReloadingAfterFailure_CannotSubmitAgain', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSeatsAndCountOnConfirmStep(3)
+    const latestSeats = deferred<EventSeat[]>()
+    vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(latestSeats.promise)
+    await confirmOrder(wrapper)
+
+    expect(isDisabled(nextButton(wrapper))).toBe(true)
+    // 查詢期間買家自己取消 A-2：之後不得依舊內容加回。
+    await wrapper.findAll('.seat-btn')[1].trigger('click')
+    // 錯誤退回以 replace 移除 step，用 push 模擬買家自行回到確認步驟。
+    await pushMock({ query: { step: 'confirm' } })
+    await flushPromises()
+    await noticeCheckbox(wrapper).setValue(true)
+    // 按鈕為 loading 時 trigger 會被 test-utils 略過，改以元件事件驗證處理函式本身的防護。
+    wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '確認訂單')?.vm.$emit('click')
+    await flushPromises()
+    expect(ordersApi.placeOrder).toHaveBeenCalledTimes(1)
+
+    latestSeats.resolve(buildSeats(3, { 'seat-1': 'Held' }))
+    await flushPromises()
+
+    expect(confirmStep(wrapper).exists()).toBe(true)
+    // 勾選是針對移除前的內容，內容變動後須重新同意。
+    expect(isChecked(wrapper)).toBe(false)
+    browserBack()
+    await flushPromises()
+    expect(checkoutSeatList(wrapper).text()).toBe('A-3')
+    expect(isDisabled(nextButton(wrapper))).toBe(false)
+  })
+
+  it('[BW-DETAIL-002] confirmOrder_WhenEventNoLongerExists_ShowsNotFound', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(404, { status: 404, title: 'NotFound' }))
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new ApiError(404, { status: 404, title: 'NotFound' }))
+
+    await confirmOrder(wrapper)
+
+    expect(wrapper.text()).toContain('找不到這個活動')
+    expect(wrapper.find('.checkout-bar').exists()).toBe(false)
+    expect(mockRoute.query.step).toBeUndefined()
+  })
+
+  it('confirmOrder_WhenUnmountedDuringReload_IgnoresLateResponse', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    const latestSeats = deferred<EventSeat[]>()
+    vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(latestSeats.promise)
+    await confirmOrder(wrapper)
+    const navigationCount = replaceMock.mock.calls.length + pushMock.mock.calls.length
+
+    wrapper.unmount()
+    latestSeats.resolve(buildSeats(2, { 'seat-1': 'Held' }))
+    await flushPromises()
+
+    expect(replaceMock.mock.calls.length + pushMock.mock.calls.length).toBe(navigationCount)
+    expect(ordersApi.placeOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('[BW-ORDER-014] confirmOrder_WithZeroQuantityCountType_OmitsItFromRequest', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.find('.seat-btn').trigger('click')
+    await countInputFor(wrapper, '站立區').setValue(2)
+    await countInputFor(wrapper, '站立區').setValue(0)
+
+    await submitOrder(wrapper)
+
+    expect(ordersApi.placeOrder).toHaveBeenCalledWith([{ eventSeatId: 'seat-1', ticketTypeId: 'tt-seat-a' }])
   })
 
   // 三種錯誤都退回選位、保留內容；各自的提示沿用原 Requirement 的位置（design.md 決策 3）。
@@ -3178,12 +3412,11 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(pushMock).toHaveBeenLastCalledWith({ path: '/login', query: { redirect: '/events/event-1' } })
   })
 
-  // 已離開頁面時不能把買家拉回活動列表，也不能留下延後顯示的付款提示（design.md 決策 4）。
-  // 換頁尚未完成（守衛已觸發、元件還在）與已卸載都算已離開：兩者都不能把買家拉回列表。
+  // 換頁尚未完成（守衛已觸發、元件還在）與已卸載都算已離開：兩者都不能把買家拉到訂單明細頁。
   it.each([
     { when: '已卸載', leave: (wrapper: ReturnType<typeof mount>) => wrapper.unmount() },
     { when: '離開導覽進行中', leave: () => startLeavingPage() },
-  ])('[BW-CONFIRM-014] confirmOrder_WhenPageLeftBeforeSuccess_ShowsMessageWithoutNavigatingOrRecordingNotice（$when）', async ({ leave }) => {
+  ])('[BW-CONFIRM-014] confirmOrder_WhenPageLeftBeforeSuccess_ShowsMessageWithoutNavigating（$when）', async ({ leave }) => {
     const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
     const pending = deferred<PlaceOrderResult>()
     vi.mocked(ordersApi.placeOrder).mockReturnValue(pending.promise)
@@ -3198,7 +3431,6 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
 
     expect(replaceMock).not.toHaveBeenCalled()
     expect(pushMock).not.toHaveBeenCalled()
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBeNull()
     expect(successSpy).toHaveBeenCalledWith('訂單已建立，請到「我的訂單」完成付款')
     successSpy.mockRestore()
   })
@@ -3219,15 +3451,14 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(replaceMock).not.toHaveBeenCalled()
   })
 
-  it('[BW-CONFIRM-015] confirmOrder_WhenSucceeded_RecordsNoticeAndReplacesToEventList', async () => {
+  it('[BW-CONFIRM-015] confirmOrder_WhenSucceeded_ReplacesToOrderDetail', async () => {
     vi.mocked(ordersApi.placeOrder).mockResolvedValueOnce({ id: 'order-123' } as PlaceOrderResult)
     const wrapper = await mountWithSelectionsOnConfirmStep()
 
     await confirmOrder(wrapper)
 
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBe('order-123')
     expect(replaceMock).toHaveBeenCalledTimes(1)
-    expect(replaceMock).toHaveBeenCalledWith({ name: 'events' })
+    expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation('order-123'))
     // 唯一一次 push 是進入確認步驟；成功後不新增瀏覽紀錄。
     expect(pushMock).toHaveBeenCalledTimes(1)
     expect(pushMock).toHaveBeenCalledWith({ query: { step: 'confirm' } })
@@ -3251,8 +3482,7 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
       pending.resolve({ id: 'order-back-1' } as PlaceOrderResult)
       await flushPromises()
 
-      expect(usePlacedOrderNoticeStore().placedOrderId).toBe('order-back-1')
-      expect(replaceMock).toHaveBeenCalledWith({ name: 'events' })
+      expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation('order-back-1'))
     })
 
     it('429', async () => {
@@ -3304,19 +3534,18 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(document.activeElement).not.toBe(nextButton(wrapper).element)
   })
 
-  // 離開導覽失敗（目標頁載入失敗或被取消）時買家仍在本頁：確認訂單成功必須照常回到列表，不能停在可再按一次的確認步驟。
+  // 離開導覽失敗（目標頁載入失敗或被取消）時買家仍在本頁：確認訂單成功必須照常開啟訂單明細，不能停在可再按一次的確認步驟。
   it.each([
     { via: '導覽被取消', failLeaving: (to: object) => afterEachHook?.(to, {}, { type: 4 }) },
     { via: '目標頁載入失敗', failLeaving: (to: object) => navigationErrorHook?.(new Error('chunk load failed'), to) },
-  ])('[BW-CONFIRM-015] confirmOrder_AfterLeavingNavigationFailed_ReturnsToEventList（$via）', async ({ failLeaving }) => {
+  ])('[BW-CONFIRM-015][BW-CONFIRM-019] confirmOrder_AfterLeavingNavigationFailed_ReplacesToOrderDetail（$via）', async ({ failLeaving }) => {
     vi.mocked(ordersApi.placeOrder).mockResolvedValueOnce({ id: 'order-after-failed-leave' } as PlaceOrderResult)
     const wrapper = await mountWithSelectionsOnConfirmStep()
 
     failLeaving(startLeavingPage())
     await confirmOrder(wrapper)
 
-    expect(replaceMock).toHaveBeenCalledWith({ name: 'events' })
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBe('order-after-failed-leave')
+    expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation('order-after-failed-leave'))
   })
 
   // 訂單已建立後導頁失敗，不能顯示「下單失敗」讓買家重下；也不能停在確認步驟讓買家再按一次（design.md 決策 4）。
@@ -3336,21 +3565,20 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
         return failure
       },
     },
-  ])('[BW-CONFIRM-015][BW-DETAIL-004] confirmOrder_WhenNavigationToEventListFails_ShowsSuccessAndReturnsToRefreshedSelection（$via）', async ({ failNavigation }) => {
+  ])('[BW-CONFIRM-018][BW-DETAIL-004] confirmOrder_WhenNavigationToOrderDetailFails_ShowsSuccessAndReturnsToRefreshedSelection（$via）', async ({ failNavigation }) => {
     const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
     vi.mocked(ordersApi.placeOrder).mockResolvedValueOnce({ id: 'order-nav-failed' } as PlaceOrderResult)
     const wrapper = await mountWithSelectionsOnConfirmStep()
     const applyReplace = replaceMock.getMockImplementation()
     replaceMock.mockImplementation(async (location: unknown) => {
-      if ((location as { name?: string }).name !== 'events') return applyReplace?.(location as never)
+      if ((location as { name?: string }).name !== 'order-detail') return applyReplace?.(location as never)
       // replaceMock 宣告回傳 Promise<void>；真實 router.replace 被取消時會 resolve 成 NavigationFailure。
-      return failNavigation(startLeavingPage({ name: 'events' })) as Promise<never>
+      return failNavigation(startLeavingPage({ name: 'order-detail' })) as Promise<never>
     })
 
     await confirmOrder(wrapper)
 
     expect(successSpy).toHaveBeenCalledWith('訂單已建立，請到「我的訂單」完成付款')
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBeNull()
     expect(mockRoute.query.step).toBeUndefined()
     expect(confirmStep(wrapper).exists()).toBe(false)
     expect(checkoutSummary(wrapper)).toContain('已選 0 個座位、0 張計數票券')
@@ -3361,7 +3589,7 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     successSpy.mockRestore()
   })
 
-  // 連點離頁連結：前一個導覽被後一個取代而回報失敗，買家仍在離開途中，成功回應不能把他拉回列表（design.md 決策 4）。
+  // 連點離頁連結：前一個導覽被後一個取代而回報失敗，買家仍在離開途中，成功回應不能把他拉到訂單明細（design.md 決策 4）。
   it('[BW-CONFIRM-014] confirmOrder_WhenEarlierLeavingNavigationSuperseded_StillTreatsPageAsLeft', async () => {
     const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
     const pending = deferred<PlaceOrderResult>()
@@ -3377,30 +3605,28 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     await flushPromises()
 
     expect(replaceMock).not.toHaveBeenCalled()
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBeNull()
     expect(successSpy).toHaveBeenCalledWith('訂單已建立，請到「我的訂單」完成付款')
     successSpy.mockRestore()
   })
 
-  // 導回列表途中買家另點連結取代了這次導頁：只告知成功，不能再改步驟（會取消買家的導覽）或重新載入。
-  it('[BW-CONFIRM-018] confirmOrder_WhenNavigationToEventListSupersededByBuyer_OnlyShowsSuccess', async () => {
+  // 導向訂單明細途中買家另點連結取代了這次導頁：只告知成功，不能再改步驟（會取消買家的導覽）或重新載入。
+  it('[BW-CONFIRM-018] confirmOrder_WhenNavigationToOrderDetailSupersededByBuyer_OnlyShowsSuccess', async () => {
     const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
     vi.mocked(ordersApi.placeOrder).mockResolvedValueOnce({ id: 'order-superseded-nav' } as PlaceOrderResult)
     const wrapper = await mountWithSelectionsOnConfirmStep()
     const applyReplace = replaceMock.getMockImplementation()
     replaceMock.mockImplementation(async (location: unknown) => {
-      if ((location as { name?: string }).name !== 'events') return applyReplace?.(location as never)
-      const toEventList = startLeavingPage({ name: 'events' })
+      if ((location as { name?: string }).name !== 'order-detail') return applyReplace?.(location as never)
+      const toOrderDetail = startLeavingPage({ name: 'order-detail' })
       startLeavingPage({ path: '/orders' })
       const failure = { type: 8 }
-      afterEachHook?.(toEventList, {}, failure)
+      afterEachHook?.(toOrderDetail, {}, failure)
       return failure as never
     })
 
     await confirmOrder(wrapper)
 
     expect(successSpy).toHaveBeenCalledWith('訂單已建立，請到「我的訂單」完成付款')
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBeNull()
     expect(replaceMock).toHaveBeenCalledTimes(1)
     expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(1)
     successSpy.mockRestore()
@@ -3424,7 +3650,6 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     await flushPromises()
 
     expect(successSpy).toHaveBeenCalledWith('訂單已建立，請到「我的訂單」完成付款')
-    expect(usePlacedOrderNoticeStore().placedOrderId).toBeNull()
     expect(mockRoute.query.step).toBeUndefined()
     expect(confirmStep(wrapper).exists()).toBe(false)
     expect(checkoutSummary(wrapper)).toContain('已選 0 個座位、0 張計數票券')
@@ -3529,19 +3754,19 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     }
   })
 
-  // 導回列表被買家的連結取代、買家的導覽又失敗：同樣要退回選位並重新載入。
-  it('[BW-CONFIRM-020] confirmOrder_WhenBuyerLinkFailsAfterSupersedingEventList_ReturnsToRefreshedSelection', async () => {
+  // 導向訂單明細被買家的連結取代、買家的導覽又失敗：同樣要退回選位並重新載入。
+  it('[BW-CONFIRM-020] confirmOrder_WhenBuyerLinkFailsAfterSupersedingOrderDetail_ReturnsToRefreshedSelection', async () => {
     vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
     vi.mocked(ordersApi.placeOrder).mockResolvedValueOnce({ id: 'order-superseded-then-failed' } as PlaceOrderResult)
     const wrapper = await mountWithSelectionsOnConfirmStep()
     const applyReplace = replaceMock.getMockImplementation()
     let buyerTarget: object = {}
     replaceMock.mockImplementation(async (location: unknown) => {
-      if ((location as { name?: string }).name !== 'events') return applyReplace?.(location as never)
-      const toEventList = startLeavingPage({ name: 'events' })
+      if ((location as { name?: string }).name !== 'order-detail') return applyReplace?.(location as never)
+      const toOrderDetail = startLeavingPage({ name: 'order-detail' })
       buyerTarget = startLeavingPage({ path: '/orders' })
       const failure = { type: 8 }
-      afterEachHook?.(toEventList, {}, failure)
+      afterEachHook?.(toOrderDetail, {}, failure)
       return failure as never
     })
     await confirmOrder(wrapper)
@@ -3555,13 +3780,14 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     vi.mocked(ElMessage.success).mockRestore()
   })
 
-  // 離頁途中下單失敗：退回選位被略過；離頁失敗後網址不能留著 step=confirm，否則再選就跳過「下一步」直接進確認步驟。
-  it('[BW-CONFIRM-020] confirmOrder_WhenLeavingFailsAfterError_RemovesConfirmStepFromUrl', async () => {
+  // 離頁途中下單失敗：退回選位被略過；離頁失敗後網址不能留著 step=confirm，否則會跳過「下一步」直接留在確認步驟。
+  it('[BW-CONFIRM-020] confirmOrder_WhenLeavingFailsAfterGenericFailure_ReturnsToSelectionKeepingSelections', async () => {
     const pending = deferred<PlaceOrderResult>()
     vi.mocked(ordersApi.placeOrder).mockReturnValue(pending.promise)
     const wrapper = await mountWithSelectionsOnConfirmStep()
     await confirmButton(wrapper).trigger('click')
     const leavingTarget = startLeavingPage()
+    mockLatestCountStock(1)
     pending.reject(new ApiError(500, null))
     await flushPromises()
     expect(mockRoute.query.step).toBe('confirm')
@@ -3571,6 +3797,7 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
 
     expect(mockRoute.query.step).toBeUndefined()
     expect(confirmStep(wrapper).exists()).toBe(false)
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、1 張計數票券')
   })
 
   // 送出中上一頁又下一頁回到確認步驟後，先前等送出結束才移焦點的動作必須取消，錯誤退回時不搶焦點（design.md 決策 7）。

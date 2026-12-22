@@ -1,16 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, reactive } from 'vue'
-import { createPinia, setActivePinia } from 'pinia'
-import type { Pinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { defineComponent } from 'vue'
+import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import EventDetailPage from './EventDetailPage.vue'
-import EventListPage from './EventListPage.vue'
-import { usePlacedOrderNoticeStore } from '../../stores/placedOrderNotice'
+import OrderDetailPage from './OrderDetailPage.vue'
 import * as eventsApi from '../../api/events'
 import * as ordersApi from '../../api/orders'
 import type { PlaceOrderSelection } from '../../api/orders'
 import type { EventSeat, EventSummary, TicketType } from '../../types/apiResponses'
+import { buildPendingOrder } from './orderPageTestSupport'
 
 vi.mock('../../api/events')
 vi.mock('../../api/orders')
@@ -22,35 +22,7 @@ vi.mock('../../stores/auth', () => ({
   useAuthStore: () => ({ isAuthenticated: true }),
 }))
 
-// 只有「同頁、只帶 query」的導覽會改 route（進出確認步驟）；回到活動列表等跨頁導覽只記錄呼叫，
-// 由測試自己卸載詳情頁、掛載列表頁來模擬換頁。
-const mockRoute = reactive({
-  params: { id: 'event-1' },
-  query: {} as Record<string, string>,
-  path: '/events/event-1',
-  fullPath: '/events/event-1',
-})
-
-function applyInPageQuery(location: unknown) {
-  if (typeof location !== 'object' || location === null) return
-  const { path, name, query } = location as { path?: string; name?: string; query?: Record<string, string> }
-  if (path === undefined && name === undefined && query) mockRoute.query = { ...query }
-}
-
-const pushMock = vi.fn(async (location: unknown) => applyInPageQuery(location))
-const replaceMock = vi.fn(async (location: unknown) => applyInPageQuery(location))
-
-vi.mock('vue-router', () => ({
-  useRoute: () => mockRoute,
-  useRouter: () => ({
-    push: pushMock,
-    replace: replaceMock,
-    back: vi.fn(),
-    afterEach: () => () => {},
-    onError: () => () => {},
-  }),
-  onBeforeRouteLeave: vi.fn(),
-}))
+enableAutoUnmount(afterEach)
 
 // 與 EventDetailPage.test.ts 相同的取捨：以原生 number input 取代 ElInputNumber。
 const ElInputNumberStub = defineComponent({
@@ -65,9 +37,6 @@ const ElInputNumberStub = defineComponent({
     },
   },
 })
-
-// 輸出真實 href，才能斷言「前往付款」指向的訂單 Id。
-const RouterLinkStub = { props: ['to'], template: '<a :href="to"><slot /></a>' }
 
 const EVENT: EventSummary = {
   id: 'event-1',
@@ -137,90 +106,87 @@ const flowCases: FlowCase[] = [
   },
 ]
 
-let testPinia: Pinia
-
-function mountWithSharedPinia<T>(component: T) {
-  return mount(component as never, {
-    global: {
-      plugins: [ElementPlus, testPinia],
-      stubs: { ElInputNumber: ElInputNumberStub, RouterLink: RouterLinkStub },
-    },
+// 用真實記憶體路由與兩個真實頁面：單頁測試各自只驗一半，這裡確認買家看到的正是本次下單回應的那筆訂單，
+// 且瀏覽紀錄沒有留下已送出的確認步驟。
+async function mountAtEventDetail() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', name: 'events', component: { render: () => null } },
+      { path: '/events/:id', name: 'event-detail', component: EventDetailPage },
+      { path: '/orders', name: 'my-orders', component: { render: () => null } },
+      { path: '/orders/:id', name: 'order-detail', component: OrderDetailPage },
+    ],
   })
+  await router.push('/events/event-1')
+  const wrapper = mount(RouterView, {
+    global: { plugins: [ElementPlus, createPinia(), router], stubs: { ElInputNumber: ElInputNumberStub } },
+  })
+  await flushPromises()
+  return { wrapper, router }
 }
 
-function findButtonByText(wrapper: ReturnType<typeof mount>, text: string) {
+type FlowWrapper = Awaited<ReturnType<typeof mountAtEventDetail>>['wrapper']
+
+async function clickButton(wrapper: FlowWrapper, text: string) {
   const button = wrapper.findAll('button').find((b) => b.text() === text)
   if (!button) throw new Error(`找不到「${text}」按鈕`)
-  return button
+  await button.trigger('click')
+  await flushPromises()
 }
 
-function findPayLink(wrapper: ReturnType<typeof mount>) {
-  return wrapper.find('.placed-order-notice').findAll('a').find((link) => link.text() === '前往付款')
+async function placeOrderFromPage(wrapper: FlowWrapper, { selectsSeat, countQuantity }: FlowCase) {
+  if (selectsSeat) await wrapper.find('.seat-btn').trigger('click')
+  if (countQuantity > 0) {
+    const row = wrapper.findAll('.count-ticket-row').find((r) => r.text().includes('站立區'))
+    if (!row) throw new Error('找不到計數票種列')
+    await row.find('input[type="number"]').setValue(countQuantity)
+  }
+  await clickButton(wrapper, '下一步')
+  if (!wrapper.find('.confirm-step').exists()) throw new Error('沒有進入確認步驟')
+  await wrapper.find('.confirm-step input[type="checkbox"]').setValue(true)
+  await clickButton(wrapper, '確認訂單')
 }
 
-describe('下單成功通知鏈：活動詳情頁確認訂單 → 活動列表付款提示（order-confirmation-page）', () => {
+describe('下單成功銜接：活動詳情頁確認訂單 → 訂單明細頁（order-placement-result-ux）', () => {
+  function mockApis({ seats, ticketTypes, orderId }: FlowCase) {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(EVENT)
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats)
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue(ticketTypes)
+    vi.mocked(ordersApi.placeOrder).mockResolvedValue({ id: orderId })
+    vi.mocked(ordersApi.getMyOrderDetail).mockImplementation(async (id) => buildPendingOrder({ id }))
+  }
+
   beforeEach(() => {
-    mockRoute.query = {}
-    pushMock.mockClear()
-    replaceMock.mockClear()
-    vi.mocked(eventsApi.getEvents).mockReset()
-    vi.mocked(eventsApi.getEventById).mockReset()
-    vi.mocked(eventsApi.getEventSeats).mockReset()
-    vi.mocked(eventsApi.getTicketTypes).mockReset()
     vi.mocked(ordersApi.placeOrder).mockReset()
-    // 兩頁共用同一個 Pinia：詳情頁寫入、列表頁消費的必須是同一份 store，不 mock store。
-    testPinia = createPinia()
-    setActivePinia(testPinia)
+    vi.mocked(ordersApi.getMyOrderDetail).mockReset()
   })
 
-  // 單頁測試各自只驗一半：詳情頁寫進 store、列表頁讀 store。這裡串起來，確保買家看到的付款連結
-  // 正是本次下單 API 回應的那筆訂單，而不是空值、別筆或沒被傳到。
-  it.each(flowCases)(
-    'confirmOrder_WhenSucceeded_EventListShowsNoticeLinkingToSameOrderId：$name',
-    async ({ seats, ticketTypes, selectsSeat, countQuantity, expectedSelections, orderId }) => {
-      vi.mocked(eventsApi.getEventById).mockResolvedValue(EVENT)
-      vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats)
-      vi.mocked(eventsApi.getTicketTypes).mockResolvedValue(ticketTypes)
-      vi.mocked(ordersApi.placeOrder).mockResolvedValue({ id: orderId })
+  it.each(flowCases)('confirmOrder_WhenSucceeded_OpensDetailPageOfSameOrder：$name', async (flowCase) => {
+    mockApis(flowCase)
+    const { wrapper, router } = await mountAtEventDetail()
 
-      const detailPage = mountWithSharedPinia(EventDetailPage)
-      await flushPromises()
-      if (selectsSeat) await detailPage.find('.seat-btn').trigger('click')
-      if (countQuantity > 0) {
-        const row = detailPage.findAll('.count-ticket-row').find((r) => r.text().includes('站立區'))
-        if (!row) throw new Error('找不到計數票種列')
-        await row.find('input[type="number"]').setValue(countQuantity)
-      }
-      await findButtonByText(detailPage, '下一步').trigger('click')
-      await flushPromises()
-      if (!detailPage.find('.confirm-step').exists()) throw new Error('沒有進入確認步驟')
-      await detailPage.find('.confirm-step input[type="checkbox"]').setValue(true)
-      await findButtonByText(detailPage, '確認訂單').trigger('click')
-      await flushPromises()
+    await placeOrderFromPage(wrapper, flowCase)
 
-      expect(ordersApi.placeOrder).toHaveBeenCalledOnce()
-      expect(vi.mocked(ordersApi.placeOrder).mock.calls[0]).toStrictEqual([expectedSelections])
-      const store = usePlacedOrderNoticeStore()
-      expect(store.placedOrderId).toBe(orderId)
-      expect(replaceMock).toHaveBeenCalledOnce()
-      expect(replaceMock).toHaveBeenCalledWith({ name: 'events' })
-      // 唯一的 push 是進入確認步驟的同頁 query 導覽；成功後不得再 push 任何頁面。
-      expect(pushMock.mock.calls).toEqual([[{ query: { step: 'confirm' } }]])
+    expect(vi.mocked(ordersApi.placeOrder).mock.calls).toStrictEqual([[flowCase.expectedSelections]])
+    expect(router.currentRoute.value.fullPath).toBe(`/orders/${flowCase.orderId}`)
+    expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([[flowCase.orderId]])
+    expect(wrapper.text()).toContain(`訂單 Id：${flowCase.orderId}`)
+    expect(wrapper.text()).toContain('請在期限內完成付款')
+  })
 
-      detailPage.unmount()
-      vi.mocked(eventsApi.getEvents).mockResolvedValue({ items: [], page: 1, pageSize: 20, totalCount: 0 })
-      const listPage = mountWithSharedPinia(EventListPage)
-      await flushPromises()
+  it('[BW-CONFIRM-015] back_AfterOrderPlaced_ReturnsToSelectionStep', async () => {
+    mockApis(flowCases[0])
+    const { wrapper, router } = await mountAtEventDetail()
+    await placeOrderFromPage(wrapper, flowCases[0])
 
-      expect(listPage.find('.placed-order-notice').exists()).toBe(true)
-      expect(findPayLink(listPage)?.attributes('href')).toBe(`/orders/${orderId}`)
-      expect(store.placedOrderId).toBeNull()
+    router.back()
+    // 記憶體路由的 back 不回傳 Promise，等到網址真的改變才斷言。
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/events/event-1'))
+    await flushPromises()
 
-      listPage.unmount()
-      const listPageAgain = mountWithSharedPinia(EventListPage)
-      await flushPromises()
-      expect(listPageAgain.find('.placed-order-notice').exists()).toBe(false)
-      listPageAgain.unmount()
-    },
-  )
+    expect(wrapper.find('.confirm-step').exists()).toBe(false)
+    expect(wrapper.find('.seat-btn').exists()).toBe(true)
+    expect(ordersApi.placeOrder).toHaveBeenCalledOnce()
+  })
 })

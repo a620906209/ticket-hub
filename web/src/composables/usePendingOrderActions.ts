@@ -5,9 +5,12 @@ import { cancelOrder, confirmOrder, getMyOrderDetail } from '../api/orders'
 import { ApiError } from '../api/httpClient'
 import type { MyOrderDetail } from '../types/apiResponses'
 import { toErrorMessage } from '../utils/errors'
+import { useHoldCountdown } from './useHoldCountdown'
 
 type PendingOrderAction = 'confirm' | 'cancel'
 
+// 本機時鐘略快時，一歸零就查會得到仍為 Pending，而每筆訂單只自動查一次；規格上限為 3 秒。
+const EXPIRY_REFETCH_DELAY_MS = 2000
 const RATE_LIMITED_MESSAGE = '請求過於頻繁，請稍後再試'
 
 function toDetailErrorMessage(error: unknown): string {
@@ -47,12 +50,19 @@ export function usePendingOrderActions() {
   // detailRequestVersion：每次明細請求遞增，只採用最新一次回應（沿用 OrderDetailPage 的 qrRequestVersion 模式）。
   let contextVersion = 0
   let detailRequestVersion = 0
+  let expiryRefetchTimer: number | null = null
+  let hasRefetchedAfterExpiry = false
 
   // 重新查詢失敗時畫面可能已過時：不讓使用者依過時狀態再次送出，也不顯示可能已失效的保留時間，
   // 避免訂單其實已付款或已取消時仍讓買家以為在保留中。
   const isCurrentPending = computed(() => order.value?.status === 'Pending' && !hasRefreshFailed.value)
   const canAct = isCurrentPending
   const canShowHeldUntil = isCurrentPending
+  const { remainingText: holdRemainingText, isExpired: isHoldExpired } = useHoldCountdown(() =>
+    canShowHeldUntil.value && order.value ? order.value.heldUntilUtc : null,
+  )
+
+  const isExpiryDelayOver = ref(false)
 
   async function fetchDetail(mode: 'initial' | 'refresh'): Promise<void> {
     const requestVersion = ++detailRequestVersion
@@ -124,7 +134,8 @@ export function usePendingOrderActions() {
       if (isUserDismissal(reason)) return
       throw reason
     }
-    if (actionContextVersion !== contextVersion) return
+    // 對話框關閉動畫期間訂單可能已轉為不可操作。
+    if (actionContextVersion !== contextVersion || !canAct.value) return
     await runAction('cancel', cancelOrder, '訂單已取消', '取消訂單失敗')
   }
 
@@ -133,7 +144,14 @@ export function usePendingOrderActions() {
     return fetchDetail('refresh')
   }
 
+  function cancelExpiryRefetch(): void {
+    if (expiryRefetchTimer !== null) window.clearTimeout(expiryRefetchTimer)
+    expiryRefetchTimer = null
+    isExpiryDelayOver.value = false
+  }
+
   function discardInFlightWork(): void {
+    cancelExpiryRefetch()
     contextVersion += 1
     detailRequestVersion += 1
     ElMessageBox.close()
@@ -146,6 +164,7 @@ export function usePendingOrderActions() {
       discardInFlightWork()
       orderId.value = id
       activeAction.value = null
+      hasRefetchedAfterExpiry = false
       hasRefreshFailed.value = false
       isRefreshing.value = false
       loadErrorMessage.value = ''
@@ -153,6 +172,31 @@ export function usePendingOrderActions() {
       void fetchDetail('initial')
     },
   )
+
+  // 條件含訂單 Id：兩筆訂單期限相同時也要重新起算，不依賴「切換時明細先清空」讓到期旗標先回到 false。
+  watch([orderId, isHoldExpired], ([, isExpired]) => {
+    cancelExpiryRefetch()
+    if (!isExpired || hasRefetchedAfterExpiry) return
+    expiryRefetchTimer = window.setTimeout(() => {
+      isExpiryDelayOver.value = true
+    }, EXPIRY_REFETCH_DELAY_MS)
+  })
+
+  // 送出查詢時才記為已查：延遲期間買家開始操作時，要等操作結束後仍能查這一次。
+  // 手動重新整理只在 canAct 為 false 時出現，不需另外判斷 isRefreshing。
+  watch(
+    () => isExpiryDelayOver.value && canAct.value && activeAction.value === null,
+    (canRefetch) => {
+      if (!canRefetch || hasRefetchedAfterExpiry) return
+      hasRefetchedAfterExpiry = true
+      void fetchDetail('refresh')
+    },
+  )
+
+  // 訂單已不能操作時，開啟中的取消對話框不能留著讓買家依過時狀態送出。
+  watch(canAct, (isActionable) => {
+    if (!isActionable) ElMessageBox.close()
+  })
 
   onBeforeUnmount(discardInFlightWork)
 
@@ -169,6 +213,8 @@ export function usePendingOrderActions() {
     activeAction,
     canAct,
     canShowHeldUntil,
+    holdRemainingText,
+    isHoldExpired,
     confirmPayment,
     cancelPendingOrder,
     refreshOrder,
