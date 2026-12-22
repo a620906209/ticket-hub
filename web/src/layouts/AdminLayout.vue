@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { getMyOrganizers } from '../api/organizers'
@@ -17,6 +17,17 @@ const menuItems = [
   { index: '/admin/orders', label: '訂單管理' },
   { index: '/admin/redeem', label: '票券核銷' },
 ]
+
+// 子頁標示父項目；以「路徑 + /」比對，避免相似前綴誤標。水平導覽與抽屜共用（design.md 決策 9）。
+const currentMenuIndex = computed(() =>
+  menuItems
+    .filter((item) => route.path === item.index || route.path.startsWith(`${item.index}/`))
+    .sort((a, b) => b.index.length - a.index.length)[0]?.index ?? '',
+)
+
+// 以路由名稱判定而非路由 meta：BS-014 比對路由定義，加 meta 會改變它（design.md 決策 9）
+const WIDE_ROUTE_NAMES: ReadonlySet<unknown> = new Set(['admin-venues', 'admin-events'])
+const isWideContent = computed(() => WIDE_ROUTE_NAMES.has(route.name))
 
 const isDrawerOpen = ref(false)
 const menuButton = ref<{ $el: HTMLElement } | null>(null)
@@ -74,8 +85,13 @@ async function handleDrawerLogout(): Promise<void> {
           <path d="M3 5h14M3 10h14M3 15h14" />
         </svg>
       </el-button>
-      <el-menu mode="horizontal" router :ellipsis="false" class="admin-nav-menu">
-        <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">{{ item.label }}</el-menu-item>
+      <el-menu mode="horizontal" router :ellipsis="false" class="admin-nav-menu" :default-active="currentMenuIndex">
+        <el-menu-item
+          v-for="item in menuItems"
+          :key="item.index"
+          :index="item.index"
+          :aria-current="item.index === currentMenuIndex ? 'page' : undefined"
+        >{{ item.label }}</el-menu-item>
       </el-menu>
       <router-link :to="{ name: 'my-organizers' }" class="organizer-indicator" :title="currentOrganizerName ?? undefined">
         {{ currentOrganizerName ?? '尚未切換主辦方' }}
@@ -91,12 +107,17 @@ async function handleDrawerLogout(): Promise<void> {
       title="後台選單"
       @closed="focusMenuButton"
     >
-      <el-menu router class="admin-nav-drawer-menu" :default-active="route.path" @select="isDrawerOpen = false">
-        <el-menu-item v-for="item in menuItems" :key="item.index" :index="item.index">{{ item.label }}</el-menu-item>
+      <el-menu router class="admin-nav-drawer-menu" :default-active="currentMenuIndex" @select="isDrawerOpen = false">
+        <el-menu-item
+          v-for="item in menuItems"
+          :key="item.index"
+          :index="item.index"
+          :aria-current="item.index === currentMenuIndex ? 'page' : undefined"
+        >{{ item.label }}</el-menu-item>
       </el-menu>
       <el-button text class="admin-nav-drawer-logout" @click="handleDrawerLogout">登出</el-button>
     </el-drawer>
-    <div class="admin-content">
+    <div class="admin-content" :class="{ 'admin-content--wide': isWideContent }">
       <router-view />
     </div>
   </div>
@@ -124,6 +145,11 @@ async function handleDrawerLogout(): Promise<void> {
   flex-grow: 1;
   border-bottom: none;
 }
+/* 目前頁不只靠顏色：底線加粗體（AWU-NAV-CURRENT-001） */
+.admin-nav-menu .el-menu-item[aria-current='page'] {
+  border-bottom: 2px solid var(--el-menu-active-color);
+  font-weight: 700;
+}
 .admin-nav-menu-button {
   display: none;
   min-width: 44px;
@@ -134,6 +160,9 @@ async function handleDrawerLogout(): Promise<void> {
   max-width: 1080px;
   margin: 24px auto;
   padding: 0 16px;
+}
+.admin-content--wide {
+  max-width: 1280px;
 }
 .organizer-indicator {
   min-width: 0;

@@ -1715,6 +1715,16 @@ describe('EventDetailPage 販售期間（event-sales-window-web-ui）', () => {
     expect(salesPrompt(wrapper).text()).toContain(promptText)
   })
 
+  it('[AWU-EVENT-STATUS-003] 已停售標籤維持淺灰外觀', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(closedEvent())
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const tag = wrapper.find('.sales-status .el-tag')
+    expect(tag.text()).toBe('已停售')
+    expect(tag.classes()).toContain('el-tag--light')
+  })
+
   it('[BW-SALES-006] 尚未開賣的熱門搶購活動不顯示加入排隊畫面、不呼叫驗證碼 API', async () => {
     vi.mocked(eventsApi.getEventById).mockResolvedValue(notOpenEvent({ isQueueModeEnabled: true }))
     vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))

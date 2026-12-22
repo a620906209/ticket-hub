@@ -71,6 +71,17 @@ describe('EventListPage（買家）販售狀態', () => {
     expect(cards.map((card) => card.find('h2').text())).toEqual(['NotOpen Event', 'Open Event', 'Closed Event'])
     expect(cards.map((card) => card.find('.el-tag').text())).toEqual(['尚未開賣', '販售中', '已停售'])
   })
+
+  it('[AWU-EVENT-STATUS-003] 已停售標籤維持淺灰外觀', async () => {
+    vi.mocked(eventsApi.getEvents).mockResolvedValue(buildPage([buildEvent({ salesEndAtUtc: '2029-12-31T00:00:00Z' })]))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const tag = wrapper.find('.event-card .el-tag')
+    expect(tag.text()).toBe('已停售')
+    expect(tag.classes()).toContain('el-tag--light')
+  })
 })
 
 describe('EventListPage（買家）分頁（public-event-list-pagination）', () => {

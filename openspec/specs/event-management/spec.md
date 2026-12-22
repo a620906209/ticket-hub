@@ -68,11 +68,11 @@ TBD - created by archiving change ticketing-event-management. Update Purpose aft
 - **THEN** 系統回傳 400，`detail` 包含 `Seats must not contain null items.`，不回傳 500，不建立座位圖與任何座位
 
 ### Requirement: 透過管理 API 查詢場地與座位圖
-系統 SHALL 提供查詢場地（`Venue`）列表、單一場地明細（含其下座位圖摘要）、單一座位圖明細（含完整座位清單）的端點，沿用既有「後台管理 API 需要已切換至一個 Approved Organizer」的權限規則。場地列表 SHALL 依場地名稱排序，名稱相同時 SHALL 依場地 Id 排序，確保重複查詢時順序完全穩定（場地名稱目前沒有唯一性約束，只依名稱排序不足以保證順序）。場地明細回傳的座位圖摘要、座位圖明細回傳的座位清單皆不保證順序，呼叫端不得依賴其回傳順序。場地明細回傳的座位圖摘要 SHALL 僅含座位圖 Id 與座位總數，不含每個座位的明細；場地下有多張座位圖時，每張座位圖摘要的座位總數 MUST 各自對應該座位圖實際的座位數。座位圖明細 SHALL 回傳該座位圖下每個座位的分區代碼與座位編號；座位圖目前沒有任何座位時（`Seats` 為空集合）MUST 視為成功，回傳空的座位清單，不得視同找不到。查詢不存在的場地或座位圖 MUST 回報找不到，不得回傳空物件或造成例外。查詢座位圖明細時，若指定的座位圖存在但不屬於指定的場地，MUST 視同找不到，不得回傳該座位圖的資料。
+系統 SHALL 提供查詢場地（`Venue`）列表、單一場地明細（含其下座位圖摘要）、單一座位圖明細（含完整座位清單）的端點，沿用既有「後台管理 API 需要已切換至一個 Approved Organizer」的權限規則。場地列表 SHALL 依場地名稱排序，名稱相同時 SHALL 依場地 Id 排序，確保重複查詢時順序完全穩定（場地名稱目前沒有唯一性約束，只依名稱排序不足以保證順序）。場地列表的每筆場地 SHALL 包含活動數與座位總數：活動數只計目前 Organizer 在該場地的全部活動（不論活動是否已結束），MUST NOT 計入其他 Organizer 的活動；座位總數為該場地全部座位圖的座位數合計；沒有活動或座位時 SHALL 為 0。場地明細回傳的座位圖摘要、座位圖明細回傳的座位清單皆不保證順序，呼叫端不得依賴其回傳順序。場地明細回傳的座位圖摘要 SHALL 僅含座位圖 Id 與座位總數，不含每個座位的明細；場地下有多張座位圖時，每張座位圖摘要的座位總數 MUST 各自對應該座位圖實際的座位數。座位圖明細 SHALL 回傳該座位圖下每個座位的分區代碼與座位編號；座位圖目前沒有任何座位時（`Seats` 為空集合）MUST 視為成功，回傳空的座位清單，不得視同找不到。查詢不存在的場地或座位圖 MUST 回報找不到，不得回傳空物件或造成例外。查詢座位圖明細時，若指定的座位圖存在但不屬於指定的場地，MUST 視同找不到，不得回傳該座位圖的資料。
 
 #### Scenario: EVT-VENUE-QUERY-001 查詢場地列表
 - **WHEN** 已切換至一個 Approved Organizer 的使用者呼叫場地列表查詢端點
-- **THEN** 系統回傳目前所有場地的基本資訊，依名稱排序
+- **THEN** 系統回傳目前所有場地的基本資訊、活動數與座位總數，依名稱排序
 
 #### Scenario: EVT-VENUE-QUERY-002 場地列表中有多個同名場地
 - **WHEN** 已切換至一個 Approved Organizer 的使用者呼叫場地列表查詢端點，資料庫中有兩個以上名稱相同的場地
@@ -105,6 +105,18 @@ TBD - created by archiving change ticketing-event-management. Update Purpose aft
 #### Scenario: EVT-VENUE-QUERY-009 座位圖目前沒有任何座位
 - **WHEN** 已切換至一個 Approved Organizer 的使用者對存在、但目前沒有任何座位的座位圖呼叫座位圖明細查詢端點
 - **THEN** 系統 MUST 回傳成功，座位清單為空陣列，不得視同找不到
+
+#### Scenario: EVT-VENUE-QUERY-010 活動數只計目前 Organizer
+- **WHEN** 某場地有 Organizer A 的 2 筆活動（其中 1 筆已結束）與 Organizer B 的 3 筆活動，已切換至 Organizer A 的使用者查詢場地列表
+- **THEN** 該場地的活動數為 2
+
+#### Scenario: EVT-VENUE-QUERY-011 座位總數合計多張座位圖
+- **WHEN** 某場地有座位數為 100 與 50 的兩張座位圖，且有 2 筆活動，使用者查詢場地列表
+- **THEN** 該場地的座位總數為 150，不因活動數或座位圖數而重複計算
+
+#### Scenario: EVT-VENUE-QUERY-012 沒有活動與座位圖的場地
+- **WHEN** 某場地沒有任何活動與座位圖，使用者查詢場地列表
+- **THEN** 該場地仍在列表中，活動數與座位總數皆為 0
 
 ### Requirement: 透過管理 API 建立活動與票種
 系統 SHALL 提供已切換至一個 Approved Organizer 的使用者建立 `Event`（指定場地與座位圖）與 `TicketType`（指定分區代碼與票價，並指定是否綁座位 `RequiresSeat`）的端點，建立規則遵循既有 `event-catalog` 能力的規範（包含活動建立時自動產生對應 `EventSeat` 等）。建立前 MUST 先確認引用的場地／座位圖／活動存在，不存在時 MUST 拒絕並回報找不到對應資源。建立活動時，若指定的座位圖存在但不屬於指定的場地，MUST 視同找不到座位圖，拒絕建立（不得建立場地與座位圖不對應的活動）。建立活動成功時，系統 SHALL 記錄呼叫端當下的登入身份（建立者）、當下時間（建立時間），以及呼叫端 Access Token 中的 `OrganizerId`（該活動所屬的主辦方）；建立者、建立時間、`OrganizerId` 三者皆由後端依 JWT 解析取得，不接受前端在建立活動的請求內容中指定或覆寫。建立票種時，該票種歸屬的 Organizer MUST 與其所屬 Event 的 `OrganizerId` 一致（票種透過 Event 間接歸戶，不需另外指定）；系統 SHALL 在確認活動存在後，額外核對該活動的 `OrganizerId` 是否等於呼叫端 Access Token 中的 `OrganizerId`，不一致時 MUST 視同活動不存在（找不到），不得回傳 403、不得建立任何票種——避免已核准的 Organizer 成員透過猜測或枚舉活動 Id，對其他 Organizer 名下的既有活動新增票種。

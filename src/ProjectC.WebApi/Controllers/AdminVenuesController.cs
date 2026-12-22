@@ -54,7 +54,13 @@ public class AdminVenuesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetVenues(CancellationToken cancellationToken)
     {
-        var venues = await _getVenuesHandler.HandleAsync(cancellationToken);
+        // fail-closed，理由同 AdminEventsController：不讓缺少組織 Claim 的請求以預設值進到查詢
+        if (!User.TryGetOrganizerId(out var organizerId))
+        {
+            return Forbid();
+        }
+
+        var venues = await _getVenuesHandler.HandleAsync(organizerId, cancellationToken);
         return Ok(venues);
     }
 

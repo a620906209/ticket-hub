@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
+using ProjectC.Application.Events.CreateEvent;
 using ProjectC.Application.Venues.CreateSeatMap;
 using ProjectC.Application.Venues.CreateVenue;
 using ProjectC.Application.Venues.GetSeatMapById;
@@ -169,6 +170,55 @@ public class AdminVenuesControllerTests : IClassFixture<CustomWebApplicationFact
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var venues = await response.Content.ReadFromJsonAsync<List<VenueSummaryDto>>();
         venues.Should().Contain(v => v.Id == venueId && v.Name == "GetVenues Test Venue");
+    }
+
+    // 用自己的型別而非 VenueSummaryDto 反序列化：欄位缺漏時要得到 null，不能默默變成 0
+    private sealed record VenueStatsResponse(Guid Id, string Name, int? EventCount, int? SeatCount);
+
+    private static async Task<VenueStatsResponse> GetVenueStatsAsync(HttpClient client, Guid venueId)
+    {
+        var venues = await client.GetFromJsonAsync<List<VenueStatsResponse>>("/api/admin/venues");
+        return venues!.Single(v => v.Id == venueId);
+    }
+
+    [Fact]
+    public async Task GetVenues_WithSeatMapAndEvents_ReturnsSeatCountAndOwnEventCountPerOrganizer()
+    {
+        var (firstClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(_factory);
+        var (secondClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(_factory);
+        var venueId = await CreateVenueAsync(firstClient, "Venue Stats Test Venue");
+        var seatMapResponse = await firstClient.PostAsJsonAsync(
+            $"/api/admin/venues/{venueId}/seat-maps",
+            new CreateSeatMapRequest([new SeatRequest("A", "1"), new SeatRequest("A", "2"), new SeatRequest("B", "1")]));
+        var seatMapId = (await seatMapResponse.Content.ReadFromJsonAsync<CreatedResponse>())!.Id;
+        foreach (var client in new[] { firstClient, firstClient, secondClient })
+        {
+            var eventResponse = await client.PostAsJsonAsync(
+                "/api/admin/events", new CreateEventRequest("Venue Stats Event", DateTime.UtcNow.AddDays(30), venueId, seatMapId));
+            eventResponse.EnsureSuccessStatusCode();
+        }
+
+        var firstStats = await GetVenueStatsAsync(firstClient, venueId);
+        var secondStats = await GetVenueStatsAsync(secondClient, venueId);
+
+        firstStats.EventCount.Should().Be(2);
+        firstStats.SeatCount.Should().Be(3);
+        secondStats.EventCount.Should().Be(1);
+        secondStats.SeatCount.Should().Be(3);
+    }
+
+    // 既有 Policy 行為的回歸：統計依 organizer_id 過濾，無效的 Claim 不得進到查詢
+    [Fact]
+    public async Task GetVenues_WithEmptyOrganizerIdClaim_Returns403()
+    {
+        var token = SignedAccessTokenFactory.CreateSignedAccessToken(
+            _factory.Services, Guid.NewGuid(), AuthTestHelper.NewEmail(), Guid.Empty, DateTime.UtcNow.AddMinutes(5));
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var response = await client.GetAsync("/api/admin/venues");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

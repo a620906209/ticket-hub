@@ -42,6 +42,7 @@ const TAG_TO_COMPONENT_DIR: Record<string, string> = {
   'el-button': 'button',
   'el-checkbox': 'checkbox',
   'el-date-picker': 'date-picker',
+  'el-dialog': 'dialog',
   'el-drawer': 'drawer',
   'el-dropdown': 'dropdown',
   'el-dropdown-item': 'dropdown',
@@ -54,6 +55,10 @@ const TAG_TO_COMPONENT_DIR: Record<string, string> = {
   'el-menu': 'menu',
   'el-menu-item': 'menu',
   'el-option': 'select',
+  'el-pagination': 'pagination',
+  'el-progress': 'progress',
+  'el-radio': 'radio',
+  'el-radio-group': 'radio',
   'el-select': 'select',
   'el-skeleton': 'skeleton',
   'el-switch': 'switch',
@@ -474,14 +479,14 @@ describe('首屏 chunk 組成（BS-001～BS-003）', () => {
 })
 
 describe('路由延遲載入（BS-004）', () => {
-  it('BS-004 20 個動態 import 的元件各自是獨立 dynamic entry chunk，且不在 entry 靜態閉包內', () => {
+  it('BS-004 19 個動態 import 的元件各自是獨立 dynamic entry chunk，且不在 entry 靜態閉包內', () => {
     const report = getReport()
     const routerDir = path.resolve(srcDir, 'router')
     const routerSource = fs.readFileSync(path.join(routerDir, 'index.ts'), 'utf8')
     const lazyModules = [...routerSource.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((match) =>
       normalizeModuleId(path.resolve(routerDir, match[1])),
     )
-    expect(lazyModules).toHaveLength(20)
+    expect(lazyModules).toHaveLength(19)
     expect(lazyModules).toContain(ADMIN_LAYOUT_MODULE)
     expect(lazyModules).toContain(PLATFORM_LAYOUT_MODULE)
     const entryClosure = collectStaticClosure(report, [getEntryChunk(report)])
@@ -493,7 +498,7 @@ describe('路由延遲載入（BS-004）', () => {
       expect(entryClosure, `${moduleId} 不得在 entry 靜態閉包內`).not.toContain(chunk)
       chunkFileNames.add(chunk.fileName)
     }
-    expect(chunkFileNames.size).toBe(20)
+    expect(chunkFileNames.size).toBe(19)
   })
 })
 
