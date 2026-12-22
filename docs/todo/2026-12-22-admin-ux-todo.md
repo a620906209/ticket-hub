@@ -4,7 +4,7 @@
 
 「活動管理」與「場館管理」的建立表單都放在頁面最下方，要捲過整個列表才找得到，也看不出跟哪一列有關。建立票種時還要自己記得並手動輸入分區代碼。
 
-對應規格：`openspec/specs/admin-web-ui/spec.md` 的「Admin 可透過介面管理場館與座位圖」與「Admin 可透過介面管理活動與票種」。這是既有行為的調整，提案見 `openspec/changes/admin-venue-event-ux/`，細節以提案為準。
+對應規格：`openspec/specs/admin-web-ui/spec.md` 的「Admin 可透過介面管理場館與座位圖」與「Admin 可透過介面管理活動與票種」。這是既有行為的調整，提案見 `openspec/changes/archive/2026-12-22-admin-venue-event-ux/`，細節以提案為準。
 
 ## 待辦
 
