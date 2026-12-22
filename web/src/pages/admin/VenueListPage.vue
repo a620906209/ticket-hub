@@ -49,6 +49,10 @@ const selectedVenueName = computed(
 )
 const venueDetailLoading = ref(false)
 const venueDetailError = ref('')
+// 查詢中或失敗時清單也是空的，不可宣稱沒有座位圖；回傳空字串而非 undefined，否則表格會改顯示預設的空白文字
+const seatMapEmptyText = computed(() =>
+  venueDetailLoading.value || venueDetailError.value ? '' : '這個場館還沒有任何座位圖',
+)
 // 只套用最後一次查詢的回應：快速切換場館，或同一場館在建立後重新查詢時，較舊的回應可能較晚抵達
 let venueDetailRequestSequence = 0
 
@@ -174,7 +178,7 @@ function handleCompleted(venueId: string): void {
       <el-table
         v-loading="venueDetailLoading"
         :data="selectedVenueSeatMaps"
-        empty-text="這個場館還沒有任何座位圖"
+        :empty-text="seatMapEmptyText"
         @expand-change="handleExpandSeatMap"
       >
         <el-table-column type="expand">

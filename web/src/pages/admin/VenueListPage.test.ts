@@ -40,6 +40,137 @@ describe('VenueListPage 座位圖摘要', () => {
   })
 })
 
+describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
+  const emptyMessage = '這個場館還沒有任何座位圖'
+  const seatMap = { id: 'map-1', seatCount: 2 }
+  const detailWith = (...seatMaps: VenueDetail['seatMaps']): VenueDetail => ({ id: 'venue-a', name: 'Venue A', seatMaps })
+  const pendingDetail = () => new Promise<VenueDetail>(() => {})
+
+  beforeEach(() => {
+    vi.mocked(adminApi.getVenues).mockReset()
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
+    vi.mocked(adminApi.getVenueById).mockReset()
+    vi.mocked(adminApi.getSeatMapById).mockReset()
+  })
+
+  async function mountAndSelectVenue(): Promise<VueWrapper> {
+    const wrapper: VueWrapper = mount(VenueListPage, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await wrapper.find('.venue-table .el-table__row').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  // 區塊不存在時否定斷言會誤通過，因此先確認區塊已渲染
+  function summaryOf(wrapper: VueWrapper): DOMWrapper<Element> {
+    const summary = wrapper.find('.seat-map-summary')
+    expect(summary.exists()).toBe(true)
+    return summary
+  }
+
+  function expectErrorWithoutEmptyMessage(wrapper: VueWrapper): void {
+    const summary = summaryOf(wrapper)
+    expect(summary.find('.el-alert').text()).toContain('載入場館明細失敗')
+    expect(summary.text()).not.toContain(emptyMessage)
+    expect(summary.text()).not.toContain('No Data')
+  }
+
+  it('展開座位圖時以選定場館與座位圖 Id 查詢，並顯示每個座位的分區代碼與座位號碼', async () => {
+    vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith(seatMap))
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValue({
+      id: 'map-1',
+      venueId: 'venue-a',
+      seats: [
+        { id: 'seat-1', zoneCode: 'A', seatNumber: '1' },
+        { id: 'seat-2', zoneCode: 'B', seatNumber: '12' },
+      ],
+    })
+    const wrapper = await mountAndSelectVenue()
+
+    await summaryOf(wrapper).find('.el-table__expand-icon').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(adminApi.getSeatMapById).mock.calls).toEqual([['venue-a', 'map-1']])
+    expect(summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())).toEqual(['A-1', 'B-12'])
+  })
+
+  it('[AWU-SEATMAP-EMPTY-001] 明細查詢成功且沒有座位圖時顯示空白訊息', async () => {
+    vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith())
+    const summary = summaryOf(await mountAndSelectVenue())
+
+    expect(summary.text()).toContain(emptyMessage)
+    expect(summary.find('.el-alert').exists()).toBe(false)
+  })
+
+  it('[AWU-SEATMAP-EMPTY-002] 點選場館後明細尚未回應時不顯示空白訊息', async () => {
+    vi.mocked(adminApi.getVenueById).mockImplementation(pendingDetail)
+    const wrapper = await mountAndSelectVenue()
+
+    expect(summaryOf(wrapper).text()).not.toContain(emptyMessage)
+    expect(summaryOf(wrapper).text()).not.toContain('No Data')
+  })
+
+  it('[AWU-SEATMAP-EMPTY-002] 已顯示空白訊息後重新整理，明細尚未回應時不顯示', async () => {
+    vi.mocked(adminApi.getVenueById).mockResolvedValueOnce(detailWith()).mockImplementation(pendingDetail)
+    const wrapper = await mountAndSelectVenue()
+    expect(summaryOf(wrapper).text()).toContain(emptyMessage)
+
+    await clickButton(wrapper, '重新整理')
+
+    expect(summaryOf(wrapper).text()).not.toContain(emptyMessage)
+    expect(summaryOf(wrapper).text()).not.toContain('No Data')
+  })
+
+  it('[AWU-SEATMAP-EMPTY-003] 點選場館後明細查詢失敗時只顯示錯誤', async () => {
+    vi.mocked(adminApi.getVenueById).mockRejectedValue(new TypeError('Failed to fetch'))
+    const wrapper = await mountAndSelectVenue()
+
+    expectErrorWithoutEmptyMessage(wrapper)
+  })
+
+  it('[AWU-SEATMAP-EMPTY-003] 已顯示空白訊息後重新整理失敗時只顯示錯誤', async () => {
+    vi.mocked(adminApi.getVenueById)
+      .mockResolvedValueOnce(detailWith())
+      .mockRejectedValue(new TypeError('Failed to fetch'))
+    const wrapper = await mountAndSelectVenue()
+    expect(summaryOf(wrapper).text()).toContain(emptyMessage)
+
+    await clickButton(wrapper, '重新整理')
+
+    expectErrorWithoutEmptyMessage(wrapper)
+  })
+
+  it('已有座位圖時重新整理失敗，顯示錯誤並保留先前查到的清單', async () => {
+    vi.mocked(adminApi.getVenueById)
+      .mockResolvedValueOnce(detailWith(seatMap))
+      .mockRejectedValue(new TypeError('Failed to fetch'))
+    const wrapper = await mountAndSelectVenue()
+
+    await clickButton(wrapper, '重新整理')
+
+    expectErrorWithoutEmptyMessage(wrapper)
+    expect(summaryOf(wrapper).findAll('.el-table__body tr.el-table__row')).toHaveLength(1)
+  })
+
+  it.each([
+    { result: '有座位圖時顯示清單', seatMaps: [seatMap], expectedRows: 1 },
+    { result: '沒有座位圖時顯示空白訊息', seatMaps: [], expectedRows: 0 },
+  ])('[AWU-SEATMAP-EMPTY-004] 失敗後重新整理成功，錯誤消失且$result', async ({ seatMaps, expectedRows }) => {
+    vi.mocked(adminApi.getVenueById)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(detailWith(...seatMaps))
+    const wrapper = await mountAndSelectVenue()
+    expectErrorWithoutEmptyMessage(wrapper)
+
+    await clickButton(wrapper, '重新整理')
+
+    const summary = summaryOf(wrapper)
+    expect(summary.find('.el-alert').exists()).toBe(false)
+    expect(summary.findAll('.el-table__body tr.el-table__row')).toHaveLength(expectedRows)
+    expect(summary.text().includes(emptyMessage)).toBe(expectedRows === 0)
+  })
+})
+
 describe('VenueListPage 場館列表欄位', () => {
   const venueId = '5d3f0c2a-9b1e-4f6a-8c7d-2e4b6a8c0d1f'
 
