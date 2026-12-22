@@ -11,6 +11,9 @@ vi.mock('../api/organizers')
 // 會員前台首頁與「我的主辦方」頁可能在導覽後被載入，mock 掉避免打出真實請求
 vi.mock('../api/events')
 
+// 頁面延遲載入，第一次導覽要即時轉換並載入目標頁，全套並行時會超過 waitFor 預設的 1 秒
+const lazyPageWait = { timeout: 20_000 }
+
 let wrapper: VueWrapper | null = null
 
 // 刻意不帶 OrganizerId claim：平台管理不要求已切換 Organizer，且 AWU-AREA-SWITCH-003 要驗證未切換時的導向
@@ -101,7 +104,7 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
 
     await wrapper!.find('.platform-nav-menu .el-menu-item').trigger('click')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/platform/organizers'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/platform/organizers'), lazyPageWait)
   })
 
   it('[AWU-PLATFORM-NAV-001] 點選登出後執行登出並導向 /login', async () => {
@@ -113,7 +116,7 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
     await flushPromises()
 
     expect(logoutSpy).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'), lazyPageWait)
   })
 
   // 使用真實 router，主辦方後台的守衛實際執行：未切換 Organizer 時應被導到「選擇主辦方」（AWU-GUARD-002）
@@ -123,7 +126,7 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
 
     await selectSwitcherItem('主辦方後台')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('my-organizers'))
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('my-organizers'), lazyPageWait)
   })
 
   it('[AWU-AREA-SWITCH-003] 在平台管理點會員前台，路徑為 /', async () => {
@@ -132,6 +135,6 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
 
     await selectSwitcherItem('會員前台')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'), lazyPageWait)
   })
 })
