@@ -369,6 +369,18 @@
 - 有不確定的地方，明確標注「我不確定，需要你確認」
 - 不要重複確認已經決定的技術選擇
 
+## Remote Control 任務
+
+適用範圍：訊息開頭是 [remote]，或任務來自 Remote Control。我在終端機直接操作、且訊息沒有 [remote] 前綴時不受此限。
+
+- 子代理一律前景執行，不用背景模式；執行順序仍依「開發流程總覽」（例如第 6 步依序跑，不平行）。
+- 使用 `apply-in-pane`、`cross-review` 等把工作交給其他 herdr pane 或 Devin 時，主 session 須持續確認 `agent_status` 並等到收回結果，才結束這一輪。
+- 只在以下情況結束這一輪：整件任務完成、到了流程中需要我審查或決定的停點（例如第 3 步兩個審查都 PASS 後）、或遇到 blocking 需要我處理。
+- 最後一則訊息完整回報：做了什麼、各審查的 verdict、commit hash（如果有）、下一步需要我決定什麼。
+理由：Remote Control 只在一輪結束時通知 Claude Duet，背景執行或交給其他 pane 會讓一輪提早結束，最終結果就收不到。
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
@@ -380,13 +392,3 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - graphify-out/ is git-ignored in this repo (`.gitignore`), so graph.json never appears in a diff; it is rebuilt whole on every `graphify update`. Do not suggest skipping the graph rebuild or its hooks.
-
-### Remote Control 任務
-
-適用範圍：訊息開頭是 [remote]，或任務來自 Remote Control。我在終端機直接操作、且訊息沒有 [remote] 前綴時不受此限。
-
-- 子代理一律前景執行，不用背景模式；執行順序仍依「開發流程總覽」（例如第 6 步依序跑，不平行）。
-- 使用 `apply-in-pane`、`cross-review` 等把工作交給其他 herdr pane 或 Devin 時，主 session 須持續確認 `agent_status` 並等到收回結果，才結束這一輪。
-- 只在以下情況結束這一輪：整件任務完成、到了流程中需要我審查或決定的停點（例如第 3 步兩個審查都 PASS 後）、或遇到 blocking 需要我處理。
-- 最後一則訊息完整回報：做了什麼、各審查的 verdict、commit hash（如果有）、下一步需要我決定什麼。
-理由：Remote Control 只在一輪結束時通知 Claude Duet，背景執行或交給其他 pane 會讓一輪提早結束，最終結果就收不到。
