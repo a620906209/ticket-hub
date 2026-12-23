@@ -4,6 +4,7 @@ import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import EventListPage from './EventListPage.vue'
 import * as eventsApi from '../../api/events'
+import { ApiError } from '../../api/httpClient'
 import type { EventSummary, PagedResult } from '../../types/apiResponses'
 
 vi.mock('../../api/events')
@@ -229,6 +230,81 @@ describe('EventListPage（買家）分頁（public-event-list-pagination）', ()
     expect(wrapper.find('.event-grid').exists()).toBe(false)
     expect(wrapper.find('.el-pagination').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('目前沒有活動')
+  })
+
+  function retryButton(wrapper: ReturnType<typeof mountPage>) {
+    return wrapper.findAll('button').find((button) => button.text() === '重試')
+  }
+
+  async function clickRetry(wrapper: ReturnType<typeof mountPage>) {
+    const button = retryButton(wrapper)
+    if (!button) throw new Error('找不到「重試」按鈕')
+    await button.trigger('click')
+    await flushPromises()
+  }
+
+  it('[BW-LIST-RETRY-001] retry_AfterFirstLoadFails_ShowsEventsAndClearsError', async () => {
+    vi.mocked(eventsApi.getEvents).mockRejectedValueOnce(new Error('network down')).mockResolvedValueOnce(pageOf(1, 20, 20))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickRetry(wrapper)
+
+    expect(vi.mocked(eventsApi.getEvents).mock.calls.map((call) => call[0])).toEqual([1, 1])
+    expect(wrapper.findAll('.event-card')).toHaveLength(20)
+    expect(wrapper.text()).not.toContain('載入活動列表失敗')
+    expect(retryButton(wrapper)).toBeUndefined()
+  })
+
+  // 失敗後頁碼已退回原頁；重試若查詢原頁，買家要看的那一頁仍然沒有載入。
+  it('[BW-LIST-RETRY-002] retry_AfterPageChangeFails_RequestsTheFailedPage', async () => {
+    vi.mocked(eventsApi.getEvents)
+      .mockResolvedValueOnce(pageOf(1, 20, 45))
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(pageOf(2, 20, 45))
+    const wrapper = mountPage()
+    await flushPromises()
+    await changePage(wrapper, 2)
+
+    await clickRetry(wrapper)
+
+    expect(vi.mocked(eventsApi.getEvents).mock.calls.map((call) => call[0])).toEqual([1, 2, 2])
+    expect(titles(wrapper)[0]).toBe('Event p2-0')
+    expect(wrapper.findComponent({ name: 'ElPagination' }).props('currentPage')).toBe(2)
+  })
+
+  it('[BW-LIST-RETRY-003] retry_WhenRequestFailsAgain_ShowsLatestErrorAndAllowsRetry', async () => {
+    vi.mocked(eventsApi.getEvents)
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockRejectedValueOnce(new ApiError(503, { detail: '服務暫時無法使用' }))
+      .mockResolvedValueOnce(pageOf(1, 20, 20))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickRetry(wrapper)
+    expect(wrapper.text()).toContain('服務暫時無法使用')
+    expect(wrapper.text()).not.toContain('載入活動列表失敗')
+
+    await clickRetry(wrapper)
+    expect(wrapper.findAll('.event-card')).toHaveLength(20)
+  })
+
+  // 按鈕要等畫面更新才消失，同一輪的第二次點擊不可再送出請求。
+  it('[BW-LIST-RETRY-004] retry_WhenClickedTwice_SendsOneRequest', async () => {
+    const pending = createDeferred<PagedResult<EventSummary>>()
+    vi.mocked(eventsApi.getEvents).mockRejectedValueOnce(new Error('network down')).mockReturnValue(pending.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+    const button = retryButton(wrapper)?.element as HTMLButtonElement
+
+    button.click()
+    button.click()
+    await flushPromises()
+
+    expect(eventsApi.getEvents).toHaveBeenCalledTimes(2)
+    expect(retryButton(wrapper)).toBeUndefined()
+    pending.resolve(pageOf(1, 20, 20))
+    await flushPromises()
   })
 
   // 快速連點兩頁時，較慢回來的舊請求若覆蓋新結果，買家會看到與頁碼不符的內容。
