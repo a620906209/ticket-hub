@@ -7,7 +7,7 @@ using ProjectC.Domain.Events;
 
 namespace ProjectC.Application.Tests.Events.GetEvents;
 
-// query-caching spec QC-EVT-001／002／003、QC-EVT-VER-005；event-catalog spec EVT-LIST-001～005、EVT-LIST-ORDER-001～004。
+// query-caching spec QC-EVT-001～004、QC-EVT-VER-005；event-catalog spec EVT-LIST-001～005、EVT-LIST-ORDER-001～005。
 public class GetEventsHandlerTests
 {
     // 以字面值鎖定 v3 契約，不引用 GetEventsHandler.CacheKey：常數被改回舊值時測試必須失敗（event-sales-window tasks 5.5）。
@@ -17,12 +17,13 @@ public class GetEventsHandlerTests
 
     private readonly FakeEventRepository _eventRepository = new();
     private readonly FakeQueryCache _queryCache = new();
+    private readonly FakeDateTimeProvider _clock = new();
     private readonly QueryCacheOptions _options = new() { EventListTtlSeconds = 30, TicketTypesTtlSeconds = 10 };
     private readonly GetEventsHandler _handler;
 
     public GetEventsHandlerTests()
     {
-        _handler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator());
+        _handler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator(), _clock);
     }
 
     private static Event NewEvent(DateTime? createdAtUtc = null, Guid? id = null, string title = "Concert") =>
@@ -45,46 +46,119 @@ public class GetEventsHandlerTests
         return result.Value!;
     }
 
+    public enum Sales { Open, NotOpen, Closed }
+
+    private Event NewEventWithSales(Sales sales, DateTime startAtUtc, DateTime? createdAtUtc = null, Guid? id = null)
+    {
+        var now = _clock.UtcNow;
+        (DateTime? Start, DateTime? End) window = sales switch
+        {
+            Sales.Open => (now.AddDays(-1), null),
+            Sales.NotOpen => (now.AddHours(1), null),
+            _ => (now.AddDays(-30), now.AddDays(-20)),
+        };
+        return new Event(id ?? Guid.NewGuid(), $"{sales} {startAtUtc:O}", startAtUtc, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            salesStartAtUtc: window.Start, salesEndAtUtc: window.End, createdAtUtc: createdAtUtc);
+    }
+
     // EVT-LIST-ORDER-001
     [Fact]
-    public async Task HandleAsync_WhenCreatedAtDiffers_OrdersNewestFirst()
+    public async Task HandleAsync_WhenSalesStatusDiffers_OrdersOpenThenNotOpenThenClosed()
     {
-        var oldest = NewEvent(BaseTime);
-        var newest = NewEvent(BaseTime.AddDays(2));
-        var middle = NewEvent(BaseTime.AddDays(1));
-        _eventRepository.Data.AddRange([oldest, newest, middle]);
+        var now = _clock.UtcNow;
+        var closed = NewEventWithSales(Sales.Closed, now.AddDays(5), createdAtUtc: now.AddDays(-1));
+        var notOpen = NewEventWithSales(Sales.NotOpen, now.AddDays(1), createdAtUtc: now.AddDays(-2));
+        var open = NewEventWithSales(Sales.Open, now.AddDays(9), createdAtUtc: now.AddDays(-3));
+        _eventRepository.Data.AddRange([closed, notOpen, open]);
 
         var page = await GetPageAsync(1, 20);
 
-        page.Items.Select(e => e.Id).Should().Equal(newest.Id, middle.Id, oldest.Id);
+        page.Items.Select(e => e.Id).Should().Equal(open.Id, notOpen.Id, closed.Id);
     }
 
     // EVT-LIST-ORDER-002
     [Fact]
-    public async Task HandleAsync_WhenCreatedAtIsNull_PlacesThoseEventsLast()
+    public async Task HandleAsync_WithinSameSalesStatus_OrdersByStartTime()
     {
-        var legacy = NewEvent(null);
-        var recent = NewEvent(BaseTime);
-        var older = NewEvent(BaseTime.AddDays(-30));
-        _eventRepository.Data.AddRange([legacy, older, recent]);
+        var t1 = _clock.UtcNow.AddDays(1);
+        var t2 = t1.AddDays(1);
+        var t3 = t2.AddDays(1);
+        // 建立時間與開始時間的順序交錯，沿用建立時間排序時三組都會錯。
+        Event[] Group(Sales sales) =>
+        [
+            NewEventWithSales(sales, t1, BaseTime.AddHours(-1)),
+            NewEventWithSales(sales, t2, BaseTime.AddHours(-3)),
+            NewEventWithSales(sales, t3, BaseTime.AddHours(-2)),
+        ];
+        var open = Group(Sales.Open);
+        var notOpen = Group(Sales.NotOpen);
+        var closed = Group(Sales.Closed);
+        _eventRepository.Data.AddRange([.. closed, .. notOpen, .. open]);
 
         var page = await GetPageAsync(1, 20);
 
-        page.Items.Select(e => e.Id).Should().Equal(recent.Id, older.Id, legacy.Id);
+        page.Items.Select(e => e.Title).Should().Equal(open.Concat(notOpen).Concat(closed.Reverse()).Select(e => e.Title));
     }
 
-    // EVT-LIST-ORDER-003
-    [Fact]
-    public async Task HandleAsync_WhenCreatedAtTies_OrdersByIdAscending()
+    // EVT-LIST-ORDER-003：三個分組各有自己的次要鍵，須逐一驗證。
+    [Theory]
+    [InlineData(Sales.Open)]
+    [InlineData(Sales.NotOpen)]
+    [InlineData(Sales.Closed)]
+    public async Task HandleAsync_WhenStatusAndStartTimeTie_OrdersByIdAscendingIgnoringCreatedAt(Sales sales)
     {
-        var sameTime = new[] { NewEvent(BaseTime), NewEvent(BaseTime), NewEvent(BaseTime) };
-        var bothNull = new[] { NewEvent(null), NewEvent(null), NewEvent(null) };
-        _eventRepository.Data.AddRange(bothNull.Concat(sameTime));
+        static Guid IdOf(int number) => new($"00000000-0000-0000-0000-{number:D12}");
+        var startAt = _clock.UtcNow.AddDays(1);
+        // 建立時間愈新 Id 愈大、null 者 Id 最小，與快取內的順序（新到舊、null 最後）完全相反。
+        _eventRepository.Data.AddRange([
+            NewEventWithSales(sales, startAt, BaseTime.AddHours(2), IdOf(3)),
+            NewEventWithSales(sales, startAt, null, IdOf(1)),
+            NewEventWithSales(sales, startAt, BaseTime.AddHours(1), IdOf(2)),
+        ]);
+
+        var first = await GetPageAsync(1, 20);
+        var second = await GetPageAsync(1, 20);
+
+        first.Items.Select(e => e.Id).Should().Equal(IdOf(1), IdOf(2), IdOf(3));
+        second.Items.Select(e => e.Id).Should().Equal(IdOf(1), IdOf(2), IdOf(3));
+    }
+
+    // EVT-LIST-ORDER-005：開賣當下屬於販售中；停售當下（含未設定停售時間、以活動開始為準）屬於已停售。
+    [Fact]
+    public async Task HandleAsync_AtSalesBoundaries_GroupsByStatusAtRequestTime()
+    {
+        var now = _clock.UtcNow;
+        Event WithWindow(string title, DateTime startAt, DateTime? salesStart, DateTime? salesEnd) =>
+            new(Guid.NewGuid(), title, startAt, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), salesStartAtUtc: salesStart, salesEndAtUtc: salesEnd);
+        _eventRepository.Data.AddRange([
+            WithWindow("C 活動開始當下", now, null, null),
+            WithWindow("B 停售當下", now.AddDays(1), null, now),
+            WithWindow("尚未開賣", now.AddDays(2), now.AddTicks(1), null),
+            WithWindow("A 開賣當下", now.AddDays(3), now, null),
+        ]);
 
         var page = await GetPageAsync(1, 20);
 
-        var expected = sameTime.OrderBy(e => e.Id).Concat(bothNull.OrderBy(e => e.Id)).Select(e => e.Id);
-        page.Items.Select(e => e.Id).Should().Equal(expected);
+        page.Items.Select(e => e.Title).Should().Equal("A 開賣當下", "尚未開賣", "B 停售當下", "C 活動開始當下");
+    }
+
+    // QC-EVT-004
+    [Fact]
+    public async Task HandleAsync_WhenEventClosesWhileCached_ReordersWithoutQueryingDatabase()
+    {
+        var now = _clock.UtcNow;
+        var closingSoon = new Event(Guid.NewGuid(), "A", now.AddDays(1), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), salesEndAtUtc: now.AddSeconds(10));
+        var stillOpen = new Event(Guid.NewGuid(), "B", now.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _eventRepository.Data.AddRange([stillOpen, closingSoon]);
+
+        var before = await GetPageAsync(1, 20);
+        _clock.UtcNow = now.AddSeconds(10);
+        var after = await GetPageAsync(1, 20);
+
+        before.Items.Select(e => e.Title).Should().Equal("A", "B");
+        after.Items.Select(e => e.Title).Should().Equal("B", "A");
+        _eventRepository.GetAllCallCount.Should().Be(1);
+        _queryCache.SetCalls.Should().ContainSingle();
     }
 
     // EVT-LIST-001
@@ -140,21 +214,22 @@ public class GetEventsHandlerTests
 
     // EVT-LIST-ORDER-004
     [Fact]
-    public async Task HandleAsync_WalkingAllPages_ReturnsEveryEventExactlyOnce()
+    public async Task HandleAsync_WalkingAllPages_ReturnsEveryEventExactlyOnceInOrder()
     {
-        AddEventsWithDistinctCreatedAt(11);
-        _eventRepository.Data.Add(NewEvent(null));
-        _eventRepository.Data.Add(NewEvent(BaseTime));
+        var startAt = _clock.UtcNow.AddDays(1);
+        var open = Enumerable.Range(0, 3).Select(i => NewEventWithSales(Sales.Open, startAt.AddDays(i), BaseTime.AddHours(i))).ToList();
+        var notOpen = Enumerable.Range(0, 2).Select(i => NewEventWithSales(Sales.NotOpen, startAt.AddDays(i), null)).ToList();
+        var closed = Enumerable.Range(0, 2).Select(i => NewEventWithSales(Sales.Closed, startAt.AddDays(i), BaseTime.AddDays(i))).ToList();
+        _eventRepository.Data.AddRange([.. closed, .. open, .. notOpen]);
+        var expected = open.Concat(notOpen).Concat(Enumerable.Reverse(closed)).Select(e => e.Title);
 
-        var collected = new List<Guid>();
-        for (var page = 1; page <= 5; page++)
+        var walked = new List<string>();
+        for (var page = 1; page <= 4; page++)
         {
-            collected.AddRange((await GetPageAsync(page, 3)).Items.Select(e => e.Id));
+            walked.AddRange((await GetPageAsync(page, 2)).Items.Select(e => e.Title));
         }
 
-        collected.Should().HaveCount(13);
-        collected.Should().OnlyHaveUniqueItems();
-        collected.Should().BeEquivalentTo(_eventRepository.Data.Select(e => e.Id));
+        walked.Should().Equal(expected);
     }
 
     // EVT-LIST-005（handler 層）：驗證須在碰快取與 Repository 之前
@@ -207,14 +282,15 @@ public class GetEventsHandlerTests
     [Fact]
     public async Task HandleAsync_WhenCacheHits_ServesSliceFromCacheWithoutQueryingDatabase()
     {
+        // 快取內愈後面的活動愈早開始，回應順序須與快取順序相反。
         var cached = Enumerable.Range(0, 7)
-            .Select(i => new EventDto(Guid.NewGuid(), $"Cached {i}", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null))
+            .Select(i => new EventDto(Guid.NewGuid(), $"Cached {i}", _clock.UtcNow.AddDays(10 - i), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null))
             .ToList();
         _queryCache.Seed(EventListCacheKeyV3, (IReadOnlyList<EventDto>)cached);
 
         var page = await GetPageAsync(2, 3);
 
-        page.Items.Select(e => e.Id).Should().Equal(cached.Skip(3).Take(3).Select(e => e.Id));
+        page.Items.Select(e => e.Id).Should().Equal(cached[3].Id, cached[2].Id, cached[1].Id);
         page.TotalCount.Should().Be(7);
         _eventRepository.GetAllCallCount.Should().Be(0);
         _queryCache.SetCalls.Should().BeEmpty();

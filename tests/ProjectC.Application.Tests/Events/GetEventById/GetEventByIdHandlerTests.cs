@@ -22,7 +22,7 @@ public class GetEventByIdHandlerTests
 
     public GetEventByIdHandlerTests()
     {
-        _getEventsHandler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator());
+        _getEventsHandler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator(), new FakeDateTimeProvider());
         _handler = new GetEventByIdHandler(_getEventsHandler);
     }
 
@@ -134,16 +134,16 @@ public class GetEventByIdHandlerTests
         var baseTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         for (var i = 1; i <= 24; i++)
         {
-            _eventRepository.Data.Add(new Event(Guid.NewGuid(), $"Newer {i}", DateTime.UtcNow.AddDays(1), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), createdAtUtc: baseTime.AddDays(i)));
+            _eventRepository.Data.Add(new Event(Guid.NewGuid(), $"Earlier {i}", DateTime.UtcNow.AddDays(1), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), createdAtUtc: baseTime.AddDays(i)));
         }
 
-        var oldest = new Event(Guid.NewGuid(), "Oldest", DateTime.UtcNow.AddDays(1), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), createdAtUtc: baseTime);
-        _eventRepository.Data.Add(oldest);
+        var last = new Event(Guid.NewGuid(), "Last", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), createdAtUtc: baseTime);
+        _eventRepository.Data.Add(last);
 
-        var result = await _handler.HandleAsync(oldest.Id, CancellationToken.None);
+        var result = await _handler.HandleAsync(last.Id, CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue("25 筆時最舊的活動排在第 2 頁，不得因列表分頁而查不到");
-        result.Value!.Title.Should().Be("Oldest");
+        result.IsSuccess.Should().BeTrue("25 筆時最晚開始的活動排在第 2 頁，不得因列表分頁而查不到");
+        result.Value!.Title.Should().Be("Last");
     }
 
     [Fact]

@@ -78,7 +78,7 @@ public class QueryCacheEventInvalidationOrderingTests
 
         await using (var readDbContext = _fixture.CreateDbContext())
         {
-            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator());
+            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
             await getEventsHandler.GetAllOrderedAsync(CancellationToken.None);
         }
         queryCache.ContainsKey(EventListCacheKeyV3).Should().BeTrue();
@@ -124,7 +124,7 @@ public class QueryCacheEventInvalidationOrderingTests
         committedNewEventSeenDuringCallback.Should().NotBeNull("commit 必須先於 invalidation 發生，否則獨立連線在回呼當下查不到新活動");
 
         await using var verifyDbContext = _fixture.CreateDbContext();
-        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator());
+        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
         var events = await getEventsHandlerAgain.GetAllOrderedAsync(CancellationToken.None);
         events.Should().Contain(e => e.Id == newEventId);
     }
@@ -139,7 +139,7 @@ public class QueryCacheEventInvalidationOrderingTests
 
         await using (var readDbContext = _fixture.CreateDbContext())
         {
-            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator());
+            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
             var initialEvents = await getEventsHandler.GetAllOrderedAsync(CancellationToken.None);
             initialEvents.Should().ContainSingle(e => e.Id == eventId && !e.IsQueueModeEnabled);
         }
@@ -171,7 +171,7 @@ public class QueryCacheEventInvalidationOrderingTests
         committedIsQueueModeEnabledSeenDuringCallback.Should().BeTrue("commit 必須先於 invalidation 發生");
 
         await using var verifyDbContext = _fixture.CreateDbContext();
-        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator());
+        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
         var events = await getEventsHandlerAgain.GetAllOrderedAsync(CancellationToken.None);
         events.Should().ContainSingle(e => e.Id == eventId && e.IsQueueModeEnabled);
     }

@@ -38,7 +38,7 @@ public class QueryCachingComponentTests
     // 回傳建立活動的同一個 client：建立票種會核對活動是否屬於呼叫端目前 Organizer（EVT-TICKET-004），
     // 換成另一個 client 會被視同活動不存在。
     private static async Task<(Guid EventId, Guid VenueId, HttpClient AdminClient)> SeedEventAsync(
-        CachingComponentTestWebApplicationFactory factory, string zoneCode = "A", DateTime? salesStartAtUtc = null, DateTime? salesEndAtUtc = null)
+        CachingComponentTestWebApplicationFactory factory, string zoneCode = "A", DateTime? salesStartAtUtc = null, DateTime? salesEndAtUtc = null, DateTime? startAtUtc = null)
     {
         var adminClient = await AuthTestHelper.CreateAuthenticatedAdminWithOrganizerContextClientAsync(factory);
 
@@ -52,7 +52,7 @@ public class QueryCachingComponentTests
 
         var eventResponse = await adminClient.PostAsJsonAsync(
             "/api/admin/events",
-            new CreateEventRequest("Concert", DateTime.UtcNow.Date.AddDays(30), venueId, seatMapId, SalesStartAtUtc: salesStartAtUtc, SalesEndAtUtc: salesEndAtUtc));
+            new CreateEventRequest("Concert", startAtUtc ?? DateTime.UtcNow.Date.AddDays(30), venueId, seatMapId, SalesStartAtUtc: salesStartAtUtc, SalesEndAtUtc: salesEndAtUtc));
         var eventId = await ReadCreatedIdAsync(eventResponse);
 
         return (eventId, venueId, adminClient);
@@ -197,7 +197,8 @@ public class QueryCachingComponentTests
         {
             var salesStartAtUtc = DateTime.UtcNow.Date.AddDays(1);
             var salesEndAtUtc = DateTime.UtcNow.Date.AddDays(20);
-            var (olderEventId, venueId, _) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc);
+            // 較早建立的活動較早開始：回應順序（依開始時間）與快取內順序（依建立時間）相反。
+            var (olderEventId, venueId, _) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc, startAtUtc: DateTime.UtcNow.Date.AddDays(25));
             var (newerEventId, _, _) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc);
             var redis = GetRedisDatabase(factory);
             string BuildUnsortedOlderValue() => JsonSerializer.Serialize(new[] { olderEventId, newerEventId }.Select(id => new
@@ -215,7 +216,7 @@ public class QueryCachingComponentTests
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var events = (await response.Content.ReadFromJsonAsync<PagedResultDto<EventDto>>())?.Items;
-            events!.Select(e => e.Id).Should().Equal(newerEventId, olderEventId);
+            events!.Select(e => e.Id).Should().Equal(olderEventId, newerEventId);
             events.Should().OnlyContain(e => e.SalesStartAtUtc == salesStartAtUtc && e.SalesEndAtUtc == salesEndAtUtc);
             using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV3))!);
             document.RootElement.EnumerateArray().Select(e => e.GetProperty("Id").GetGuid()).Should().Equal(newerEventId, olderEventId);
@@ -381,7 +382,8 @@ public class QueryCachingComponentTests
         await factory.InitializeAsync();
         try
         {
-            var (olderEventId, _, _) = await SeedEventAsync(factory);
+            // 較早建立的活動較早開始：第 2 頁（依開始時間）是較新建立的活動，快取內仍是新到舊。
+            var (olderEventId, _, _) = await SeedEventAsync(factory, startAtUtc: DateTime.UtcNow.Date.AddDays(25));
             var (newerEventId, _, _) = await SeedEventAsync(factory);
             var redis = GetRedisDatabase(factory);
 
@@ -389,7 +391,7 @@ public class QueryCachingComponentTests
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var page = await response.Content.ReadFromJsonAsync<PagedResultDto<EventDto>>();
-            page!.Items.Select(e => e.Id).Should().Equal(olderEventId);
+            page!.Items.Select(e => e.Id).Should().Equal(newerEventId);
             using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV3))!);
             document.RootElement.EnumerateArray().Select(e => e.GetProperty("Id").GetGuid()).Should().Equal(newerEventId, olderEventId);
         }
