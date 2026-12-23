@@ -19,3 +19,11 @@
 - [ ] `AdminEventsControllerTests` 的 `QueryEvents_WhenStoredStartIsUtc_AllQueryEndpointsReturn200` 與 `QueryEvents_WhenStoredMaxTicketsPerOrderExceedsSystemLimit_ListsStillLoad` 假設新活動在公開列表第 1 頁；排序改變後不再保證，應改用 `/api/events?pageSize=100`。
 - [ ] `query-caching` 主 spec：`QC-EVT-VER-004` 標題寫 v2 但內容是 v3，「回滾」段落仍描述 v2。
 - [ ] `scripts/verify-test-evidence.sh mutate` 以 `cp -p` 還原會保留舊時間戳，增量建置可能沿用改壞的 dll，還原後應 `touch`；改動後端檔案時，執行中的 `dotnet watch` 也可能因 hot reload 損壞而回 500，須重啟 `api`。
+
+## 測試穩定性
+
+- [ ] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch` 在一次前端全套中失敗、重跑通過，當次沒有留下斷言訊息。先保留完整失敗輸出再查原因；`expect(vi.getTimerCount()).toBe(0)` 會計入同頁其他元件留下的計時器，是優先懷疑對象（未證實）。
+
+## 座位捲動
+
+- [ ] 用 Tab 進入座位時由瀏覽器自行捲動，仍以樣式表的 160px 估計結帳列高度；結帳列更高時座位可能被擋住（推論，未實測）。

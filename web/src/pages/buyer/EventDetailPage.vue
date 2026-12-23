@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import type { RouteLocationNormalized } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -273,9 +273,19 @@ function handleSeatGridKeydown(keyboardEvent: KeyboardEvent, zoneSeats: EventSea
     (element) => element.dataset.seatId === targetId,
   )
   if (!targetButton) return
-  // preventScroll 後再用 nearest 捲動，搭配座位的 scroll-margin-bottom 讓焦點不被 sticky 結帳列擋住。
   targetButton.focus({ preventScroll: true })
-  targetButton.scrollIntoView({ block: 'nearest' })
+  scrollSeatAboveCheckoutBar(targetButton)
+}
+
+const SEAT_SCROLL_GAP_PX = 8
+
+// 結帳列的座位清單會換行，高度隨分區名稱與張數改變，須在捲動當下量測，否則座位會被 sticky 結帳列擋住。
+function scrollSeatAboveCheckoutBar(seatButton: HTMLElement): void {
+  const checkoutBarHeight = checkoutBarRef.value?.offsetHeight ?? 0
+  seatButton.style.scrollMarginBottom = `${checkoutBarHeight + SEAT_SCROLL_GAP_PX}px`
+  seatButton.scrollIntoView({ block: 'nearest' })
+  // 留著會蓋過樣式表的 scroll-margin-bottom，結帳列之後變高時，Tab 回到該座位會被擋住。
+  seatButton.style.scrollMarginBottom = ''
 }
 
 // 依分區分組顯示，座位數量大時比一整片攤平的清單好瀏覽，也讓每個分區各自是較小的 v-for。
@@ -384,6 +394,8 @@ const showConfirmStep = computed(() => isConfirmStepRequested.value && canShowCo
 const confirmCountTicketTypes = computed(() => countTicketTypes.value.filter((t) => (countQuantities[t.id] ?? 0) > 0))
 const isNoticeAgreed = ref(false)
 const confirmHeadingRef = ref<HTMLElement | null>(null)
+const purchaseColumnRef = ref<HTMLElement | null>(null)
+const checkoutBarRef = ref<HTMLElement | null>(null)
 const nextStepButtonRef = ref<ButtonInstance | null>(null)
 // 錯誤導致的退回不移動焦點，由 role="alert" 公告訊息（design.md 決策 7）；只有買家自己返回時才把焦點交回「下一步」。
 let isReturningByError = false
@@ -571,6 +583,17 @@ function handleQuickPick(): void {
     if (selection) picked.push(selection)
   }
   selectedSeats.value = [...selectedSeats.value, ...picked]
+  void scrollToFirstSeat(picked)
+}
+
+// 抽中的座位可能分散各區，只捲到畫面順序最前面的一席，其餘由結帳列列出；焦點留在「自動選位」按鈕上。
+async function scrollToFirstSeat(selections: SelectedSeat[]): Promise<void> {
+  // 等結帳列更新高度後再捲動，否則位置會依舊版面計算。
+  await nextTick()
+  const seatIds = new Set(selections.map((selection) => selection.eventSeatId))
+  const seatButtons = purchaseColumnRef.value?.querySelectorAll<HTMLElement>('[data-seat-id]') ?? []
+  const firstButton = [...seatButtons].find((element) => seatIds.has(element.dataset.seatId ?? ''))
+  if (firstButton) scrollSeatAboveCheckoutBar(firstButton)
 }
 
 function showPageError(message: string): void {
@@ -981,7 +1004,7 @@ onUnmounted(() => {
           </el-table>
         </aside>
 
-        <section class="purchase-column">
+        <section ref="purchaseColumnRef" class="purchase-column">
           <h2>選位購票</h2>
 
           <el-alert
@@ -1147,7 +1170,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="checkout-bar">
+          <div ref="checkoutBarRef" class="checkout-bar">
             <el-alert
               v-if="actionErrorMessage"
               class="action-error"
@@ -1312,7 +1335,7 @@ onUnmounted(() => {
   height: 28px;
   font-size: 12px;
   padding: 0;
-  /* 結帳列的估計高度：方向鍵移動焦點時 scrollIntoView 會讓座位停在結帳列上方（design.md 決策 5） */
+  /* 結帳列的估計高度，供瀏覽器自行捲動（例如 Tab 進入座位）時使用；由程式捲動時改用實際高度 */
   scroll-margin-bottom: 160px;
 }
 /* 觸控裝置點擊後會殘留 hover，讓座位看起來像已選，只在真正能懸停的裝置高亮 */
