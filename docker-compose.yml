@@ -88,10 +88,10 @@ services:
       # 讓容器內的 Testcontainers 整合測試知道要把臨時容器加進哪個 compose 網路，
       # 才能跟 api 自己互連；固定寫死是因為下面 networks.default.name 也固定為同一個值。
       Testcontainers__ComposeNetworkName: projectc_default
-      # Ryuk（Testcontainers 自動回收孤兒容器的機制）是獨立容器，不受上面的網路設定影響，
-      # 在 DooD（容器內操作 host Docker）情境下一樣連不到，官方對此情境的建議做法是停用；
-      # 測試程式碼本身已在 DisposeAsync() 正確清理容器，只有測試行程被強制中斷才會留下孤兒容器。
-      TESTCONTAINERS_RYUK_DISABLED: "true"
+      # Ryuk（Testcontainers 自動回收孤兒容器的機制）是獨立容器，不受上面的網路設定影響；
+      # 測試行程在容器內執行（DooD），要透過 host 位址才連得到它對外發布的 port。
+      # 不要停用 Ryuk：測試被強制中斷時不會執行 DisposeAsync()，要靠它清掉殘留的容器與 volume。
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
     ports:
       # 對外 port 衝突時，在你自己的 .env 設 API_HOST_PORT 就好，不用改這個共用檔案。
       - "${API_HOST_PORT:-8080}:8080"
