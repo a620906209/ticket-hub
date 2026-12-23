@@ -44,19 +44,23 @@
 - **THEN** 兩次回應的 `traceId` 互不相同
 
 ### Requirement: 前端錯誤訊息不得以 Title 作為備援
-前端 `ApiError` 的訊息 MUST 依序取 `ProblemDetails.detail`，其次為含 HTTP 狀態碼的通用文字；MUST NOT 以 `title` 作為訊息備援，因為 `title` 是供程式判斷的機器代碼，不是給使用者閱讀的文字。判斷錯誤種類的程式碼仍以 `ApiError.problem.title` 比對代碼。
+前端 `ApiError` 的訊息 MUST 依序取 `ProblemDetails.detail`，其次為含 HTTP 狀態碼的通用文字；`detail` 缺漏、為空字串、只有空白或不是字串時，MUST 使用該通用文字，使 `ApiError.message` 不為空白；MUST NOT 以 `title` 作為訊息備援，因為 `title` 是供程式判斷的機器代碼，不是給使用者閱讀的文字。判斷錯誤種類的程式碼仍以 `ApiError.problem.title` 比對代碼。
 
 #### Scenario: AER-009 無 detail 時使用狀態碼文字
 - **WHEN** API 回傳含 `title` 但不含 `detail` 的 `ProblemDetails`（例如 500）
 - **THEN** `ApiError.message` 為含該 HTTP 狀態碼的通用文字，不等於 `title`
 
 #### Scenario: AER-010 有 detail 時使用 detail
-- **WHEN** API 回傳含 `detail` 的 `ProblemDetails`
+- **WHEN** API 回傳 `detail` 為非空白字串的 `ProblemDetails`
 - **THEN** `ApiError.message` 等於 `detail`
 
 #### Scenario: AER-011 非 JSON 回應使用狀態碼文字
 - **WHEN** API 回傳非 JSON 內容的失敗回應
 - **THEN** `ApiError.message` 為含該 HTTP 狀態碼的通用文字，`ApiError.problem` 為 `null`
+
+#### Scenario: AER-041 detail 空白或不是字串時使用狀態碼文字
+- **WHEN** API 回傳失敗回應，其 `detail` 為空字串、只有空白或不是字串
+- **THEN** `ApiError.message` 為含該 HTTP 狀態碼的通用文字，`ApiError.status` 為該狀態碼
 
 ### Requirement: 認證挑戰與授權拒絕回應為 ProblemDetails
 由 JWT 認證 scheme 的 Challenge／Forbid 所產生的 401 與 403（`[Authorize]` 未通過認證、角色或 Policy 未滿足、控制器 `Forbid()`），回應 MUST 為 `application/problem+json` 的 `ProblemDetails`，包含 `status`、`title` 與 `traceId`：401 的 `title` MUST 為 `Unauthorized`、403 的 `title` MUST 為 `Forbidden`，`traceId` MUST 為 `HttpContext.TraceIdentifier`。這類回應 MUST NOT 含 `detail`，避免在匿名可達的回應多洩漏失敗原因。401 回應的狀態碼與 `WWW-Authenticate` header MUST 與 JwtBearer 框架預設逐字相同，不因加上 body 而改變。由 `Result` 業務失敗轉換而來的 401／403（例如帳密錯誤、非訂單本人）不屬於本 Requirement，沿用「業務錯誤回應帶 traceId」，其 `detail` 維持原行為。

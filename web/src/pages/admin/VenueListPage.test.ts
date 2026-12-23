@@ -171,6 +171,97 @@ describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
   })
 })
 
+// 既有測試只涵蓋「後選的場館先回應」；以下涵蓋先選的場館先回應，以及後選的場館失敗。
+describe('VenueListPage 切換場館時的過期回應', () => {
+  const emptyMessage = '這個場館還沒有任何座位圖'
+  const seatMap = { id: 'map-a', seatCount: 2 }
+  let venueARequest: { resolve: (detail: VenueDetail) => void; reject: (reason: unknown) => void }
+  let venueBRequest: typeof venueARequest
+
+  beforeEach(() => {
+    vi.mocked(adminApi.getVenues).mockReset()
+    vi.mocked(adminApi.getVenues).mockResolvedValue([
+      { id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 },
+      { id: 'venue-b', name: 'Venue B', eventCount: 0, seatCount: 0 },
+    ])
+    vi.mocked(adminApi.getVenueById).mockReset()
+    vi.mocked(adminApi.getVenueById).mockImplementation(
+      (venueId) =>
+        new Promise<VenueDetail>((resolve, reject) => {
+          if (venueId === 'venue-a') venueARequest = { resolve, reject }
+          else venueBRequest = { resolve, reject }
+        }),
+    )
+  })
+
+  async function mountPage(): Promise<VueWrapper> {
+    const wrapper: VueWrapper = mount(VenueListPage, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function selectVenueAt(wrapper: VueWrapper, index: number): Promise<void> {
+    await wrapper.findAll('.venue-table .el-table__row')[index].trigger('click')
+    await flushPromises()
+  }
+
+  function venueBSummary(wrapper: VueWrapper): DOMWrapper<Element> {
+    const summary = wrapper.find('.seat-map-summary')
+    expect(summary.find('h2').text()).toContain('Venue B')
+    return summary
+  }
+
+  // v-loading 關閉後遮罩延遲移除 DOM，只能以「存在且可見」判斷
+  function isLoading(summary: DOMWrapper<Element>): boolean {
+    const mask = summary.find('.el-loading-mask')
+    return mask.exists() && mask.isVisible()
+  }
+
+  it('先選的場館先成功、後選的場館尚未回應時，仍為載入中且不顯示空白訊息', async () => {
+    const wrapper = await mountPage()
+    await selectVenueAt(wrapper, 0)
+    await selectVenueAt(wrapper, 1)
+
+    venueARequest.resolve({ id: 'venue-a', name: 'Venue A', seatMaps: [seatMap] })
+    await flushPromises()
+
+    const summary = venueBSummary(wrapper)
+    expect(isLoading(summary)).toBe(true)
+    expect(summary.text()).not.toContain(emptyMessage)
+    expect(summary.text()).not.toContain('map-a')
+  })
+
+  it('先選的場館先失敗、後選的場館尚未回應時，不顯示先選場館的錯誤與空白訊息', async () => {
+    const wrapper = await mountPage()
+    await selectVenueAt(wrapper, 0)
+    await selectVenueAt(wrapper, 1)
+
+    venueARequest.reject(new TypeError('Failed to fetch'))
+    await flushPromises()
+
+    const summary = venueBSummary(wrapper)
+    expect(isLoading(summary)).toBe(true)
+    expect(summary.find('.el-alert').exists()).toBe(false)
+    expect(summary.text()).not.toContain(emptyMessage)
+  })
+
+  it('先選的場館有座位圖、後選的場館查詢失敗時，不顯示先選場館的座位圖', async () => {
+    const wrapper = await mountPage()
+    await selectVenueAt(wrapper, 0)
+    venueARequest.resolve({ id: 'venue-a', name: 'Venue A', seatMaps: [seatMap] })
+    await flushPromises()
+    expect(wrapper.find('.seat-map-summary').text()).toContain('map-a')
+
+    await selectVenueAt(wrapper, 1)
+    venueBRequest.reject(new TypeError('Failed to fetch'))
+    await flushPromises()
+
+    const summary = venueBSummary(wrapper)
+    expect(summary.find('.el-alert').text()).toContain('載入場館明細失敗')
+    expect(summary.text()).not.toContain('map-a')
+  })
+})
+
 describe('VenueListPage 場館列表欄位', () => {
   const venueId = '5d3f0c2a-9b1e-4f6a-8c7d-2e4b6a8c0d1f'
 

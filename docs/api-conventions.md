@@ -58,7 +58,7 @@
 - Handler 以 `ValidationResult.ToValidationError()` 轉換（`Error.Validation(message, fieldErrors)`）；業務規則類的 `Validation` 錯誤（例如下單「所選項目不屬於同一個活動」）沒有對應欄位，維持 `Error.Validation(message)`，回應不含 `errors`。
 - 鍵格式由 WebApi 的 `FieldErrorKeyFormatter` 決定：以 `.` 分隔的每一段首字母轉小寫、其餘不變，集合索引保留（`Selections[0].Quantity` → `selections[0].quantity`）；轉換後相同的鍵合併其訊息。
 - 模型繫結失敗（JSON 格式錯誤、型別不符、非 nullable 參考型別缺漏或為 null 的隱含必填）由 `InvalidModelStateResponseFactory` 輸出同格式：`title = Validation`、無 `detail`、`traceId` 取 `HttpContext.TraceIdentifier`（不再是 Activity id）。框架內部的鍵會被處理：移除 `$.` 前綴（括號路徑如 `$['x y']` 移除 `$` 後括號段原樣保留）、濾除 action 的 body 參數名稱鍵；只剩這類鍵或本文為空時，訊息列在空字串鍵 `""` 下。
-- 前端 `ApiError.problem.errors` 保留此欄位，但 `ApiError.message` 仍取 `detail`；目前沒有畫面依 `errors` 逐欄位顯示。
+- 前端 `ApiError.problem.errors` 保留此欄位，但 `ApiError.message` 仍取 `detail`（缺漏、空白或不是字串時改用含狀態碼的通用文字）；目前沒有畫面依 `errors` 逐欄位顯示。
 
 ### 不一致／待決定
 
