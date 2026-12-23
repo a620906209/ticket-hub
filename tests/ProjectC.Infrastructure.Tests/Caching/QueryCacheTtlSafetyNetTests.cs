@@ -121,7 +121,7 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             var (venueId, seatMapId) = await SeedVenueAndSeatMapAsync();
@@ -131,12 +131,12 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                var events = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+                var events = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
                 events.Should().Contain(e => e.Id == newEventId, "TTL 已過期，第二次呼叫應重新查詢資料庫並看到剛新增的活動");
             }
             (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue("重新查詢後應重新寫入 v3 key");
 
-            var eventsFromCache = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+            var eventsFromCache = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             eventsFromCache.Should().Contain(e => e.Id == newEventId, "第二次呼叫應已重新寫入快取，第三次呼叫應直接命中，不查詢資料庫");
         }
         finally
@@ -218,7 +218,7 @@ public class QueryCacheTtlSafetyNetTests
             IReadOnlyList<EventDto> firstResult;
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                firstResult = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+                firstResult = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             var (venueId, seatMapId) = await SeedVenueAndSeatMapAsync();
@@ -226,7 +226,7 @@ public class QueryCacheTtlSafetyNetTests
 
             await Task.Delay(TimeSpan.FromSeconds(1));
 
-            var secondResult = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+            var secondResult = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
 
             secondResult.Should().BeEquivalentTo(firstResult, options => options.WithStrictOrdering(), "TTL 未到期前應持續命中快取，不因時間流逝而提前失效");
             secondResult.Should().NotContain(e => e.Id == newEventId, "第二次呼叫回傳的仍是異動前的舊內容");
@@ -254,11 +254,11 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(0.5));
-            var actBeforeExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+            var actBeforeExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             await actBeforeExpiry.Should().NotThrowAsync("明顯小於 TTL（0.5 秒 < 2 秒）應仍命中快取，不查詢資料庫");
             (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue("明顯小於 TTL 時 v3 key 應仍存在");
 
@@ -267,7 +267,7 @@ public class QueryCacheTtlSafetyNetTests
             await WaitUntilKeyExpiredAsync(connection, EventListCacheKeyV3, TimeSpan.FromSeconds(options.EventListTtlSeconds));
             // 用 AlwaysThrowingEventRepository 證明真的回到資料庫查詢；改前使用真正的 Repository，
             // 命中與未命中都不會拋例外，這個斷言無法失敗。
-            var actAfterExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+            var actAfterExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             await actAfterExpiry.Should().ThrowAsync<InvalidOperationException>("超過 TTL 後快取已淘汰，應重新查詢資料庫");
         }
         finally
@@ -293,7 +293,7 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
                 await new GetTicketTypesHandler(new EventRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options)
                     .HandleAsync(eventId, CancellationToken.None);
             }
@@ -396,7 +396,7 @@ public class QueryCacheTtlSafetyNetTests
             var releaseSyncPoint = new TaskCompletionSource();
             await using var rDbContext = _postgresFixture.CreateDbContext();
             var handlerR = new GetEventsHandler(
-                new SlowEventRepository(new EventRepository(rDbContext), reachedSyncPoint, releaseSyncPoint), recordingQueryCache, options, new PageRequestValidator());
+                new SlowEventRepository(new EventRepository(rDbContext), reachedSyncPoint, releaseSyncPoint), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider());
 
             // (1) R 讀完舊資料後停在同步點。
             var taskR = handlerR.GetAllOrderedAsync(CancellationToken.None);
@@ -434,7 +434,7 @@ public class QueryCacheTtlSafetyNetTests
                 async () =>
                 {
                     await using var queryDbContext = _postgresFixture.CreateDbContext();
-                    var events = await new GetEventsHandler(new EventRepository(queryDbContext), recordingQueryCache, options, new PageRequestValidator())
+                    var events = await new GetEventsHandler(new EventRepository(queryDbContext), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider())
                         .GetAllOrderedAsync(CancellationToken.None);
                     return (events.Any(e => e.Title == existingTitle), events.Any(e => e.Title == newTitle));
                 });

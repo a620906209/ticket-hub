@@ -393,4 +393,13 @@ public class EventTests
 
         @event.GetSalesStatus(nowUtc).Should().Be(expected, caseName);
     }
+
+    // EVT-LIST-ORDER-005：列表只有 DTO 沒有 Event，邊界規則須與 GetSalesStatus 相同。
+    [Theory]
+    [MemberData(nameof(SalesStatusBoundaryCases))]
+    public void CalculateSalesStatus_AtEachBoundary_ReturnsExpectedStatus(
+        string caseName, DateTime? salesStartAtUtc, DateTime? salesEndAtUtc, DateTime nowUtc, EventSalesStatus expected)
+    {
+        Event.CalculateSalesStatus(SalesBaseUtc.AddDays(10), salesStartAtUtc, salesEndAtUtc, nowUtc).Should().Be(expected, caseName);
+    }
 }

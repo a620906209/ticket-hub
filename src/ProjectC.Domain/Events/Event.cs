@@ -84,11 +84,15 @@ public sealed class Event
     }
 
     /// <summary>依左閉右開區間 [SalesStartAtUtc ?? -∞, SalesEndAtUtc ?? StartAtUtc) 判斷 nowUtc 的販售狀態。</summary>
-    public EventSalesStatus GetSalesStatus(DateTime nowUtc)
+    public EventSalesStatus GetSalesStatus(DateTime nowUtc) =>
+        CalculateSalesStatus(StartAtUtc, SalesStartAtUtc, SalesEndAtUtc, nowUtc);
+
+    /// <summary>與 <see cref="GetSalesStatus"/> 相同的規則，供只有活動時間欄位、沒有 Event 實體的呼叫端（例如快取內的活動列表）使用。</summary>
+    public static EventSalesStatus CalculateSalesStatus(DateTime startAtUtc, DateTime? salesStartAtUtc, DateTime? salesEndAtUtc, DateTime nowUtc)
     {
-        if (nowUtc < SalesStartAtUtc)
+        if (nowUtc < salesStartAtUtc)
             return EventSalesStatus.NotOpen;
-        if (nowUtc >= (SalesEndAtUtc ?? StartAtUtc))
+        if (nowUtc >= (salesEndAtUtc ?? startAtUtc))
             return EventSalesStatus.Closed;
         return EventSalesStatus.Open;
     }
