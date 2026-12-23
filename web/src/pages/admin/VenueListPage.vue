@@ -96,20 +96,26 @@ interface SeatMapDetailState {
 }
 
 // 座位圖摘要只有 Id／座位數（decision 2），要看完整座位清單（分區代碼＋座位號碼）才呼叫
-// getSeatMapById；用 seatMapId 當 key 快取，展開過的座位圖不重複打 API。
+// getSeatMapById；用 seatMapId 當 key 快取，展開過的座位圖不重複打 API，查詢失敗時由使用者按「重試」重新查詢。
 const seatMapDetails = reactive<Record<string, SeatMapDetailState>>({})
+
+async function loadSeatMapDetail(seatMapId: string): Promise<void> {
+  // 按鈕要等畫面更新才消失，連按時不可送出第二次請求
+  if (seatMapDetails[seatMapId]?.loading) return
+
+  seatMapDetails[seatMapId] = { loading: true, error: '', seats: null }
+  try {
+    const detail = await getSeatMapById(selectedVenueId.value, seatMapId)
+    seatMapDetails[seatMapId] = { loading: false, error: '', seats: detail.seats }
+  } catch (error) {
+    seatMapDetails[seatMapId] = { loading: false, error: toErrorMessage(error, '載入座位清單失敗'), seats: null }
+  }
+}
 
 async function handleExpandSeatMap(seatMap: SeatMapSummary, expandedRows: SeatMapSummary[]): Promise<void> {
   const isExpanding = expandedRows.some((row) => row.id === seatMap.id)
   if (!isExpanding || seatMapDetails[seatMap.id]) return
-
-  seatMapDetails[seatMap.id] = { loading: true, error: '', seats: null }
-  try {
-    const detail = await getSeatMapById(selectedVenueId.value, seatMap.id)
-    seatMapDetails[seatMap.id] = { loading: false, error: '', seats: detail.seats }
-  } catch (error) {
-    seatMapDetails[seatMap.id] = { loading: false, error: toErrorMessage(error, '載入座位清單失敗'), seats: null }
-  }
+  await loadSeatMapDetail(seatMap.id)
 }
 
 // 列表與選定場館的明細一起重新查詢：建立結果不明時，使用者靠這兩者確認是否已建立
@@ -184,12 +190,10 @@ function handleCompleted(venueId: string): void {
         <el-table-column type="expand">
           <template #default="{ row }">
             <div v-if="seatMapDetails[row.id]?.loading">載入座位清單中…</div>
-            <el-alert
-              v-else-if="seatMapDetails[row.id]?.error"
-              :title="seatMapDetails[row.id]?.error"
-              type="error"
-              show-icon
-            />
+            <div v-else-if="seatMapDetails[row.id]?.error">
+              <el-alert :title="seatMapDetails[row.id]?.error" type="error" :closable="false" show-icon />
+              <el-button class="seat-map-retry" @click="loadSeatMapDetail(row.id)">重試</el-button>
+            </div>
             <div v-else-if="seatMapDetails[row.id]?.seats" class="seat-detail-list">
               <span v-for="seat in seatMapDetails[row.id]?.seats" :key="seat.id" class="seat-chip">
                 {{ seat.zoneCode }}-{{ seat.seatNumber }}
@@ -247,6 +251,9 @@ function handleCompleted(venueId: string): void {
   border-radius: 4px;
   background: var(--el-fill-color-light);
   font-size: 14px;
+}
+.seat-map-retry {
+  margin-top: 8px;
 }
 .venue-detail-id {
   color: var(--color-text-secondary);
