@@ -169,6 +169,101 @@ describe('AdminOrderListPage 後台訂單列表', () => {
   })
 })
 
+describe('AdminOrderListPage 空白訊息', () => {
+  const emptyMessage = '目前沒有訂單'
+  const getList = () => vi.mocked(adminApi.getAdminOrders)
+
+  beforeEach(() => {
+    getList().mockReset()
+  })
+
+  // 表格不存在時否定斷言會誤通過，因此先確認表格已渲染
+  function tableText(wrapper: VueWrapper): string {
+    const table = wrapper.find('.el-table')
+    expect(table.exists()).toBe(true)
+    return table.text()
+  }
+
+  function expectNoEmptyMessage(wrapper: VueWrapper): void {
+    expect(tableText(wrapper)).not.toContain(emptyMessage)
+    expect(tableText(wrapper)).not.toContain('No Data')
+  }
+
+  async function clickRefresh(wrapper: VueWrapper): Promise<void> {
+    await wrapper.find('.header button').trigger('click')
+    await flushPromises()
+  }
+
+  it('[AWU-ORDER-EMPTY-001] 查詢成功且沒有訂單時顯示空白訊息', async () => {
+    getList().mockResolvedValue(pagedResult<OrderSummary>([]))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(tableText(wrapper)).toContain(emptyMessage)
+    expect(wrapper.find('.el-alert').exists()).toBe(false)
+  })
+
+  it('[AWU-ORDER-EMPTY-002] 首次查詢尚未回應時不宣稱沒有訂單', async () => {
+    getList().mockReturnValue(createDeferred<PagedResult<OrderSummary>>().promise)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expectNoEmptyMessage(wrapper)
+  })
+
+  it('[AWU-ORDER-EMPTY-003] 首次查詢失敗時只顯示錯誤，不宣稱沒有訂單', async () => {
+    getList().mockRejectedValue(new TypeError('Failed to fetch'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.el-alert').text()).toContain('載入訂單列表失敗')
+    expectNoEmptyMessage(wrapper)
+  })
+
+  it('已顯示空白訊息後重新整理，查詢中不宣稱沒有訂單，成功後才再顯示', async () => {
+    const refreshing = createDeferred<PagedResult<OrderSummary>>()
+    getList().mockResolvedValueOnce(pagedResult<OrderSummary>([])).mockReturnValueOnce(refreshing.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(tableText(wrapper)).toContain(emptyMessage)
+
+    await clickRefresh(wrapper)
+    expectNoEmptyMessage(wrapper)
+
+    refreshing.resolve(pagedResult<OrderSummary>([]))
+    await flushPromises()
+    expect(tableText(wrapper)).toContain(emptyMessage)
+  })
+
+  it('已顯示空白訊息後重新整理失敗時只顯示錯誤，不宣稱沒有訂單', async () => {
+    getList().mockResolvedValueOnce(pagedResult<OrderSummary>([])).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(tableText(wrapper)).toContain(emptyMessage)
+
+    await clickRefresh(wrapper)
+
+    expect(wrapper.find('.el-alert').text()).toContain('載入訂單列表失敗')
+    expectNoEmptyMessage(wrapper)
+  })
+
+  it.each([
+    { result: '有訂單時顯示列表', orders: [createOrder({})], expectedRows: 1 },
+    { result: '沒有訂單時顯示空白訊息', orders: [], expectedRows: 0 },
+  ])('[AWU-ORDER-EMPTY-004] 失敗後重新整理成功，錯誤消失且$result', async ({ orders, expectedRows }) => {
+    getList().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue(pagedResult(orders))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('.el-alert').exists()).toBe(true)
+
+    await clickRefresh(wrapper)
+
+    expect(wrapper.find('.el-alert').exists()).toBe(false)
+    expect(wrapper.findAll('.el-table__body tr.el-table__row')).toHaveLength(expectedRows)
+    expect(tableText(wrapper).includes(emptyMessage)).toBe(expectedRows === 0)
+  })
+})
+
 describe('AdminOrderListPage 分頁（order-list-pagination）', () => {
   const getList = () => vi.mocked(adminApi.getAdminOrders)
 

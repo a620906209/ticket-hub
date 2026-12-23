@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { getAdminOrders } from '../../api/admin'
 import type { OrderSummary } from '../../types/apiResponses'
 import OrderStatusTag from '../../components/OrderStatusTag.vue'
@@ -9,6 +9,8 @@ import { toErrorMessage } from '../../utils/errors'
 const orders = ref<OrderSummary[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
+// 查詢中或失敗時清單也是空的，不可宣稱沒有訂單；回傳空字串而非 undefined，否則表格會改顯示預設的空白文字
+const emptyText = computed(() => (loading.value || errorMessage.value ? '' : '目前沒有訂單'))
 
 const currentPage = ref(1)
 const loadedPage = ref(1)
@@ -72,7 +74,7 @@ onMounted(reloadCurrentPage)
       <el-button :loading="loading" @click="reloadCurrentPage">重新整理</el-button>
     </div>
     <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon style="margin-bottom: 16px" />
-    <el-table v-loading="loading" :data="orders" empty-text="目前沒有訂單">
+    <el-table v-loading="loading" :data="orders" :empty-text="emptyText">
       <!-- 短碼只供辨識、不保證唯一，明細連結仍用完整 Id（admin-order-list-enrichment design.md 決策 6） -->
       <el-table-column label="訂單編號" width="110">
         <template #default="{ row }">{{ row.id.slice(0, 8) }}</template>

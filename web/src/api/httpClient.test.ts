@@ -98,6 +98,24 @@ describe('httpClient request', () => {
     })
   })
 
+  // 頁面以「錯誤訊息是否為空」判斷查詢失敗，空白訊息會讓失敗被當成沒有錯誤。
+  it.each(['', '   '])('[AER-041] detail 為空白（%j）時，message 為含狀態碼的通用文字', async (detail) => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(500, { status: 500, detail }))
+
+    await expect(request('/events')).rejects.toMatchObject({ message: 'API 請求失敗（狀態碼 500）' })
+  })
+
+  // 非字串的 detail 若讓建構子拋出 TypeError，呼叫端會失去狀態碼，401 也不會觸發換發。
+  it('[AER-041] detail 不是字串時，仍為帶狀態碼的 ApiError', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(502, { detail: { reason: 'bad gateway' } }))
+
+    await expect(request('/events')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      message: 'API 請求失敗（狀態碼 502）',
+    })
+  })
+
   // [AER-010]
   it('有 detail 時，message 等於 detail', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(

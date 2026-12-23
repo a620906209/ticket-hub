@@ -11,7 +11,9 @@ export class ApiError extends Error {
   readonly problem: ProblemDetails | null
 
   constructor(status: number, problem: ProblemDetails | null) {
-    super(problem?.detail ?? `API 請求失敗（狀態碼 ${status}）`)
+    // 頁面以訊息是否為空判斷有無錯誤，空白的 detail 須視為缺漏
+    const hasDetail = typeof problem?.detail === 'string' && problem.detail.trim() !== ''
+    super(hasDetail ? problem.detail : `API 請求失敗（狀態碼 ${status}）`)
     this.name = 'ApiError'
     this.status = status
     this.problem = problem
