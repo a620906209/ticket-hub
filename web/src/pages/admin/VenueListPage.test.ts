@@ -94,6 +94,91 @@ describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
     expect(summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())).toEqual(['A-1', 'B-12'])
   })
 
+  const seatMapDetail = { id: 'map-1', venueId: 'venue-a', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1' }] }
+  const seatMapRequests = () => vi.mocked(adminApi.getSeatMapById).mock.calls
+  const seatChipsOf = (wrapper: VueWrapper) => summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())
+
+  async function toggleSeatMap(wrapper: VueWrapper): Promise<void> {
+    await summaryOf(wrapper).find('.el-table__expand-icon').trigger('click')
+    await flushPromises()
+  }
+
+  async function mountWithFailedSeatMap(): Promise<VueWrapper> {
+    vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith(seatMap))
+    vi.mocked(adminApi.getSeatMapById).mockRejectedValueOnce(new Error('network'))
+    const wrapper = await mountAndSelectVenue()
+    await toggleSeatMap(wrapper)
+    expect(summaryOf(wrapper).find('.el-alert').text()).toContain('載入座位清單失敗')
+    return wrapper
+  }
+
+  it('[AWU-SEATMAP-RETRY-001] 座位清單查詢失敗後按「重試」，成功時錯誤消失並顯示座位清單', async () => {
+    const wrapper = await mountWithFailedSeatMap()
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValueOnce(seatMapDetail)
+
+    await clickButton(wrapper, '重試')
+
+    expect(seatMapRequests()).toEqual([['venue-a', 'map-1'], ['venue-a', 'map-1']])
+    expect(seatChipsOf(wrapper)).toEqual(['A-1'])
+    expect(summaryOf(wrapper).find('.el-alert').exists()).toBe(false)
+    expect(findVisibleButton(wrapper, '重試')).toBeUndefined()
+  })
+
+  it('[AWU-SEATMAP-RETRY-002] 重試仍失敗時顯示這次的錯誤，並可再次重試', async () => {
+    const wrapper = await mountWithFailedSeatMap()
+    vi.mocked(adminApi.getSeatMapById)
+      .mockRejectedValueOnce(new ApiError(503, { detail: '服務暫時無法使用' }))
+      .mockResolvedValueOnce(seatMapDetail)
+
+    await clickButton(wrapper, '重試')
+    expect(summaryOf(wrapper).find('.el-alert').text()).toContain('服務暫時無法使用')
+
+    await clickButton(wrapper, '重試')
+    expect(seatChipsOf(wrapper)).toEqual(['A-1'])
+  })
+
+  it('[AWU-SEATMAP-RETRY-003] 重試查詢中連按或收合再展開，都不送出第二次請求', async () => {
+    const wrapper = await mountWithFailedSeatMap()
+    vi.mocked(adminApi.getSeatMapById).mockImplementation(() => new Promise(() => {}))
+    const retryButton = findVisibleButton(wrapper, '重試')
+    expect(retryButton).toBeDefined()
+
+    // 不等待畫面更新：模擬按鈕消失前的連按
+    void retryButton!.trigger('click')
+    void retryButton!.trigger('click')
+    await flushPromises()
+    await toggleSeatMap(wrapper)
+    await toggleSeatMap(wrapper)
+
+    expect(seatMapRequests()).toHaveLength(2)
+    expect(summaryOf(wrapper).text()).toContain('載入座位清單中')
+    expect(summaryOf(wrapper).find('.el-alert').exists()).toBe(false)
+  })
+
+  it('[AWU-SEATMAP-RETRY-004] 查詢失敗後收合再展開，不自動重新查詢，仍顯示錯誤與「重試」', async () => {
+    const wrapper = await mountWithFailedSeatMap()
+
+    await toggleSeatMap(wrapper)
+    await toggleSeatMap(wrapper)
+
+    expect(seatMapRequests()).toHaveLength(1)
+    expect(summaryOf(wrapper).find('.el-alert').text()).toContain('載入座位清單失敗')
+    expect(findVisibleButton(wrapper, '重試')).toBeDefined()
+  })
+
+  it('[AWU-SEATMAP-RETRY-005] 查詢成功後收合再展開，不重複查詢並顯示座位清單', async () => {
+    vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith(seatMap))
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValue(seatMapDetail)
+    const wrapper = await mountAndSelectVenue()
+
+    await toggleSeatMap(wrapper)
+    await toggleSeatMap(wrapper)
+    await toggleSeatMap(wrapper)
+
+    expect(seatMapRequests()).toHaveLength(1)
+    expect(seatChipsOf(wrapper)).toEqual(['A-1'])
+  })
+
   it('[AWU-SEATMAP-EMPTY-001] 明細查詢成功且沒有座位圖時顯示空白訊息', async () => {
     vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith())
     const summary = summaryOf(await mountAndSelectVenue())
