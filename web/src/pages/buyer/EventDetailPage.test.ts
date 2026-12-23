@@ -118,6 +118,8 @@ beforeEach(() => {
   pushMock.mockClear()
   replaceMock.mockClear()
   backMock.mockClear()
+  // jsdom 沒有實作 scrollIntoView，自動選位成功後會呼叫。
+  Element.prototype.scrollIntoView = () => {}
   testPinia = createPinia()
   setActivePinia(testPinia)
 })
@@ -2218,6 +2220,102 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     mountedWrapper = null
     delete (Element.prototype as Partial<Element>).scrollIntoView
     vi.useRealTimers()
+  })
+
+  it('[BW-QUICK-011] 自動選位後捲到抽中座位中畫面順序最前面的一席，焦點留在按鈕上', async () => {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([...seatsOf(3, 'B'), ...seatsOf(3, 'A')])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([
+      buildSeatTicketType({ id: 'tt-a', zoneCode: 'A' }),
+      buildSeatTicketType({ id: 'tt-b', zoneCode: 'B' }),
+    ])
+    // 固定亂數使抽選順序與畫面順序不同：畫面依 A、B 區排列，抽中的第一席不是畫面最前面的一席。
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    // 先手動選 A-1：它在畫面上更前面，但不是這次抽中的座位，不該成為捲動目標。
+    await wrapper.find('[data-seat-id="seat-A1"]').trigger('click')
+    await wrapper.find('.quick-pick input[type="number"]').setValue(3)
+    const button = quickPickButton(wrapper)
+    ;(button.element as HTMLElement).focus()
+    await button.trigger('click')
+    await flushPromises()
+    randomSpy.mockRestore()
+
+    const selectedIds = wrapper.findAll('.seat-btn.selected').map((seat) => seat.attributes('data-seat-id'))
+    expect(selectedIds).toHaveLength(4)
+    const firstPickedInDisplayOrder = selectedIds.filter((id) => id !== 'seat-A1')[0]
+    // 前提：若抽選順序的第一席剛好就是畫面最前面的一席，這個測試就分辨不出兩者。
+    const firstPickedLabel = checkoutSeatList(wrapper).text().split('、')[1]
+    expect(firstPickedLabel).not.toBe(firstPickedInDisplayOrder?.replace(/^seat-(\w)(\d+)$/, '$1-$2'))
+
+    expect(scrollIntoViewMock).toHaveBeenCalledOnce()
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest' })
+    expect((scrollIntoViewMock.mock.contexts[0] as HTMLElement).dataset.seatId).toBe(firstPickedInDisplayOrder)
+    expect(document.activeElement).toBe(button.element)
+  })
+
+  // jsdom 沒有版面，以座位清單是否已呈現決定結帳列高度，模擬清單換行把結帳列撐高。
+  function mockCheckoutBarHeight(emptyHeight: number, filledHeight: number) {
+    return vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains('checkout-bar')) return 0
+      return this.querySelector('.checkout-seat-list') ? filledHeight : emptyHeight
+    })
+  }
+
+  function recordScrollMargins(): string[] {
+    const margins: string[] = []
+    scrollIntoViewMock.mockImplementation(function (this: HTMLElement) {
+      margins.push(this.style.scrollMarginBottom)
+    })
+    return margins
+  }
+
+  it('[BW-QUICK-011] 自動選位捲動時，依加入座位後的結帳列實際高度預留空間', async () => {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seatsOf(3))
+    const heightSpy = mockCheckoutBarHeight(120, 240)
+    const marginsAtScroll = recordScrollMargins()
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+    heightSpy.mockRestore()
+
+    expect(marginsAtScroll).toEqual(['248px'])
+    // 留著會蓋過樣式表的預留值，結帳列之後變高時，Tab 回到該座位會被擋住。
+    expect((scrollIntoViewMock.mock.contexts[0] as HTMLElement).style.scrollMarginBottom).toBe('')
+  })
+
+  it('[BW-SEAT-A11Y-007] 方向鍵移動焦點時，依結帳列實際高度預留空間', async () => {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seatsOf(3))
+    const heightSpy = mockCheckoutBarHeight(120, 240)
+    const marginsAtScroll = recordScrollMargins()
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    const firstSeat = wrapper.find('[data-seat-id="seat-A1"]')
+    await firstSeat.trigger('click')
+    ;(firstSeat.element as HTMLElement).focus()
+    await firstSeat.trigger('keydown', { key: 'ArrowRight' })
+    heightSpy.mockRestore()
+
+    expect(document.activeElement).toBe(wrapper.find('[data-seat-id="seat-A2"]').element)
+    expect(marginsAtScroll).toEqual(['248px'])
+    expect((document.activeElement as HTMLElement).style.scrollMarginBottom).toBe('')
+  })
+
+  it('[BW-QUICK-011] 自動選位沒有加入任何座位時不捲動', async () => {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seatsOf(2))
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    await wrapper.find('.quick-pick input[type="number"]').setValue(3)
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expectActionErrorOnly(wrapper, '目前沒有足夠的可售座位')
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
   })
 
   it('[BW-FLOW-002、005] 結帳列依選取順序列出前 6 個座位，超過時顯示「等 N 個座位」，摘要為 polite live region', async () => {
