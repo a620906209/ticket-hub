@@ -70,6 +70,42 @@ run_script restore --path src.txt -- sh -c "$environment_error"
 assert_equal "restore environment status" "$status" 2
 assert_equal "restore environment file" "$(cat src.txt)" fixed
 
+# Vitest 的摘要行格式與 dotnet test 不同，且預設帶顏色控制碼；以下取自 vitest 4.1.12 的實際輸出。
+vitest_summary() {
+  printf 'printf "\\033[2m Test Files \\033[22m \\033[1m\\033[31m1 failed\\033[39m\\033[22m\\033[90m (1)\\033[39m\\n\\033[2m      Tests \\033[22m %s\\n"; exit 1' "$1"
+}
+vitest_test_failed="$(vitest_summary '\033[1m\033[31m1 failed\033[39m\033[22m\033[2m | \033[22m\033[1m\033[32m34 passed\033[39m\033[22m\033[90m (35)\033[39m')"
+vitest_no_tests="$(vitest_summary '\033[2mno tests\033[22m')"
+vitest_other_file_broken="$(vitest_summary '\033[1m\033[32m1 passed\033[39m\033[22m\033[90m (1)\033[39m')"
+
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c "$vitest_test_failed"
+assert_equal "restore vitest caught status" "$status" 0
+assert_equal "restore vitest caught file" "$(cat src.txt)" fixed
+
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "      Tests  1 failed | 34 passed (35)\n"; exit 1'
+assert_equal "restore vitest without color status" "$status" 0
+
+create_repo
+printf 'broken\nkeep\n' > src.txt
+run_script mutate --file src.txt --from keep --to fixed -- sh -c "$vitest_test_failed"
+assert_equal "mutate vitest caught status" "$status" 0
+assert_equal "mutate vitest caught file" "$(tail -1 src.txt)" keep
+
+# 測試檔載入失敗時 Test Files 行仍有失敗數，但沒有測試因目標行為失敗，不是 RED。
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c "$vitest_no_tests"
+assert_equal "restore vitest no tests status" "$status" 2
+
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c "$vitest_other_file_broken"
+assert_equal "restore vitest other file broken status" "$status" 2
+
 # 指定路徑沒有修改時不會產生 stash，不得誤把別人的 stash 彈出。
 create_repo
 echo earlier > other.txt

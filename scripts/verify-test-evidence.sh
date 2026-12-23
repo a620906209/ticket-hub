@@ -9,7 +9,9 @@
 # 退出碼：0 測試如預期失敗；1 測試仍通過，證據不成立；
 #         2 無法判定（參數錯誤、環境或編譯錯誤）；3 stash pop 或檔案還原失敗，須人工處理。
 #
-# 測試失敗以 dotnet test 的 `Failed!` 摘要行判定，沒有這行的非零結束一律視為環境或編譯錯誤。
+# 測試失敗以摘要行判定：dotnet test 的 `Failed!`，或 Vitest `Tests` 行的失敗數（例如 `Tests  1 failed | 34 passed (35)`）。
+# 兩者都沒有的非零結束一律視為環境或編譯錯誤；Vitest 的 `Test Files` 行不採計，因為測試檔載入失敗也會算進去。
+# 測試執行中才動態載入的模組若編譯失敗，會被算成測試失敗而回報 0，因此仍須讀失敗訊息，確認原因是目標行為不符。
 set -u
 
 readonly EXIT_TEST_FAILED_AS_EXPECTED=0
@@ -22,6 +24,12 @@ print_usage_and_exit() {
   exit "$EXIT_INCONCLUSIVE"
 }
 
+has_test_failure_summary() {
+  grep -q 'Failed!' "$1" && return 0
+  # Vitest 在容器內預設輸出顏色控制碼，會夾在 Tests 與失敗數之間。
+  sed $'s/\033\\[[0-9;]*m//g' "$1" | grep -Eq '^ *Tests +[0-9]+ failed'
+}
+
 run_test_command() {
   echo "\$ $*"
   local log
@@ -30,7 +38,7 @@ run_test_command() {
   local test_status=$?
   grep -v ': warning ' "$log"
   local has_failure_summary=1
-  grep -q 'Failed!' "$log" && has_failure_summary=0
+  has_test_failure_summary "$log" && has_failure_summary=0
   rm -f "$log"
 
   if [ "$test_status" -eq 0 ]; then
