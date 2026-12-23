@@ -1019,7 +1019,7 @@ describe('EventDetailPage 系統上限 50（frontend-order-limit-hints）', () =
     const input = countInputFor(wrapper, '站立區')
     await input.setValue(10)
 
-    expect(limitHint(wrapper).text()).toBe('每筆訂單限購 3 張')
+    expect(limitHint(wrapper).text()).toBe('每筆訂單限購 3 張（已選滿）')
     expect((input.element as HTMLInputElement).value).toBe('3')
   })
 
@@ -1032,7 +1032,7 @@ describe('EventDetailPage 系統上限 50（frontend-order-limit-hints）', () =
     const input = countInputFor(wrapper, '站立區')
     await input.setValue(80)
 
-    expect(limitHint(wrapper).text()).toBe('每筆訂單限購 50 張')
+    expect(limitHint(wrapper).text()).toBe('每筆訂單限購 50 張（已選滿）')
     expect((input.element as HTMLInputElement).value).toBe('50')
     expect(actionError(wrapper).exists()).toBe(false)
     expect(pageError(wrapper).exists()).toBe(false)
@@ -2995,12 +2995,101 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
         expect(wrapper.findAll('.seat-btn')).toHaveLength(2)
         expect(checkoutSummary(wrapper)).toContain(summary)
 
-        // 額度已滿時「自動選位」仍須擋下並說明原因，不得因輸入上限保留為 1 而多選。
+        // 額度已滿時「自動選位」仍須擋下並說明原因，不得多選。
         await quickPickButton(wrapper).trigger('click')
         expect(actionError(wrapper).text()).toContain('最多購買 2 張')
         expect(checkoutSummary(wrapper)).toContain(summary)
       },
     )
+
+    function quickPickCountInput(wrapper: ReturnType<typeof mount>) {
+      return wrapper.find('.quick-pick .el-input-number input').element as HTMLInputElement
+    }
+
+    it.each(selections)('[BW-QUICK-009] quickPick_WhenLimitReached_ShowsZeroAndExplains（$kind）', async ({ select }) => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+      expect(wrapper.find('.limit-hint').text()).toBe('每筆訂單限購 2 張')
+
+      await select(wrapper)
+
+      expect(quickPickCountInput(wrapper).value).toBe('0')
+      expect(quickPickCountInput(wrapper).disabled).toBe(true)
+      expect(wrapper.find('.limit-hint').text()).toBe('每筆訂單限購 2 張（已選滿）')
+    })
+
+    // 顯示 0 只是呈現，不可寫回買家填的張數；逐一取消時剩餘額度會先變小，也不可被輸入元件夾值改寫。
+    it('[BW-QUICK-009] quickPick_WhenSeatsReleasedOneByOne_KeepsOriginalCount', async () => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+      await quickPickTwoSeats(wrapper)
+      expect(quickPickCountInput(wrapper).value).toBe('0')
+
+      const [firstSeat, secondSeat] = wrapper.findAll('.seat-btn')
+      await firstSeat.trigger('click')
+      expect(quickPickCountInput(wrapper).value).toBe('2')
+      expect(quickPickCountInput(wrapper).disabled).toBe(false)
+      expect(wrapper.find('.limit-hint').text()).toBe('每筆訂單限購 2 張')
+
+      await secondSeat.trigger('click')
+      expect(quickPickCountInput(wrapper).value).toBe('2')
+      await findButtonByText(wrapper, '自動選位').trigger('click')
+      expect(checkoutSummary(wrapper)).toContain('已選 2 個座位')
+    })
+
+    it('[BW-QUICK-009] quickPick_WhenTypedCountExceedsReleasedCapacity_ClampsToCapacity', async () => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 4 }))
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+      const quickPickInput = wrapper.find('.quick-pick .el-input-number input')
+      await quickPickInput.setValue('4')
+      await quickPickInput.trigger('change')
+      await enterTwoCountTickets(wrapper)
+      expect(quickPickCountInput(wrapper).value).toBe('4')
+
+      await quickPickInput.setValue('3')
+      await quickPickInput.trigger('change')
+
+      expect(quickPickCountInput(wrapper).value).toBe('2')
+    })
+
+    it('[BW-QUICK-009] quickPick_WhenCountClearedAndLimitReached_ShowsLimitError', async () => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+      const quickPickInput = wrapper.find('.quick-pick .el-input-number input')
+      await quickPickInput.setValue('')
+      await quickPickInput.trigger('change')
+      await enterTwoCountTickets(wrapper)
+
+      await quickPickButton(wrapper).trigger('click')
+
+      expect(actionError(wrapper).text()).toContain('每筆訂單最多購買 2 張')
+    })
+
+    // el-input-number 只在掛載時寫入 aria 屬性，從確認步驟返回時是以停用狀態掛載。
+    it('[BW-QUICK-009] quickPick_WhenCapacityReleasedAfterReturning_IsExposedAsEnabled', async () => {
+      const wrapper = await mountOnConfirmStepWithLimitReached(selectTwoSeats)
+      await backToSelectionButton(wrapper).trigger('click')
+      await flushPromises()
+      expect(quickPickCountInput(wrapper).getAttribute('aria-disabled')).toBe('true')
+
+      await wrapper.find('.seat-btn').trigger('click')
+
+      expect(quickPickCountInput(wrapper).getAttribute('aria-disabled')).toBe('false')
+      expect(quickPickCountInput(wrapper).getAttribute('aria-valuemin')).toBe('1')
+      expect(quickPickCountInput(wrapper).value).toBe('1')
+    })
+
+    it('[BW-QUICK-010] selectionStep_OnlyNextStepIsPrimaryButton', async () => {
+      const wrapper = mountPage({ useRealInputNumber: true })
+      await flushPromises()
+
+      const primaryButtons = wrapper.findAll('.purchase-column .el-button--primary').map((button) => button.text())
+      expect(primaryButtons).toEqual(['下一步'])
+    })
 
     it('[BW-CONFIRM-007] confirmOrder_WhenSeatTakenAndLimitReached_ShowsErrorOnSelectionStep', async () => {
       vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())

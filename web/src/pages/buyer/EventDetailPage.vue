@@ -501,10 +501,20 @@ const checkoutSeatPreview = computed(() =>
 // 買家送出前必須先看到抽中哪些座位，才能取消不要的再送出（purchase-flow-ux U11、design.md 決策 3）。
 const ALL_ZONES = '__ALL__'
 const quickPickZone = ref(ALL_ZONES)
-const quickPickCount = ref(1)
-// 額度用完時上限仍保留為下限 1：el-input-number 掛載時若 max 小於 min 會拋例外，使整個選位區無法顯示。
-// 實際額度由 handleQuickPick 檢查，不會因此多選。
-const quickPickMax = computed(() => Math.max(1, remainingCapacity.value))
+const quickPickCount = ref<number | null>(1)
+const isOrderLimitReached = computed(() => remainingCapacity.value <= 0)
+// 額度用完時顯示 0 並停用，但不寫回 quickPickCount，買家取消座位後才能恢復原本填的張數。
+// 上下限須一起降為 0：el-input-number 掛載時若 max 小於 min 會拋例外，使整個選位區無法顯示。
+const quickPickInputBounds = computed(() =>
+  isOrderLimitReached.value
+    ? { min: 0, max: 0 }
+    : // 剩餘額度降到已填張數以下時不縮減已填的值：el-input-number 會把超過 max 的值夾小並寫回。
+      { min: 1, max: Math.max(remainingCapacity.value, quickPickCount.value ?? 0) },
+)
+
+function handleQuickPickCountChange(value: number | null | undefined): void {
+  quickPickCount.value = value == null ? null : Math.min(value, remainingCapacity.value)
+}
 
 // 只列出「有座位制票種對應」的分區：座位是依座位圖建立的，票種是 Admin 另外設定的，
 // 兩者不保證同步——某分區可能還沒有對應的 RequiresSeat = true 票種。若把這種分區也
@@ -529,7 +539,8 @@ function handleQuickPick(): void {
     return
   }
   if (!canPurchase.value) return
-  if (quickPickCount.value <= 0) return
+  const requestedCount = quickPickCount.value ?? 0
+  if (requestedCount <= 0 && !isOrderLimitReached.value) return
 
   errorMessage.value = ''
   actionErrorMessage.value = ''
@@ -543,11 +554,11 @@ function handleQuickPick(): void {
   // 張數不足時 MUST 顯示錯誤、不加入任何座位、不呼叫下單 API——不能用 Math.min() 靜默縮減成
   // 實際可抽的數量直接送出，那樣送出的訂單張數會跟買家要求的不一致（spec Scenario「區域隨選
   // 張數超過可售座位或限購剩餘額度」）。
-  if (quickPickCount.value > remainingCapacity.value) {
+  if (isOrderLimitReached.value || requestedCount > remainingCapacity.value) {
     actionErrorMessage.value = `這個活動每筆訂單最多購買 ${maxTicketsPerOrder.value} 張，請先取消已選的座位再選新的`
     return
   }
-  if (quickPickCount.value > candidates.length) {
+  if (requestedCount > candidates.length) {
     actionErrorMessage.value =
       quickPickZone.value === ALL_ZONES ? '目前沒有足夠的可售座位' : `${quickPickZone.value} 區沒有足夠的可售座位`
     return
@@ -555,7 +566,7 @@ function handleQuickPick(): void {
 
   const picked: SelectedSeat[] = []
   for (const seat of shuffle(candidates)) {
-    if (picked.length >= quickPickCount.value) break
+    if (picked.length >= requestedCount) break
     const selection = buildSelection(seat)
     if (selection) picked.push(selection)
   }
@@ -1055,7 +1066,7 @@ onUnmounted(() => {
           </section>
 
           <template v-else>
-          <p class="limit-hint">每筆訂單限購 {{ maxTicketsPerOrder }} 張</p>
+          <p class="limit-hint">每筆訂單限購 {{ maxTicketsPerOrder }} 張{{ isOrderLimitReached ? '（已選滿）' : '' }}</p>
 
           <div class="quick-pick">
             <span class="quick-pick-label">區域隨選：</span>
@@ -1063,16 +1074,19 @@ onUnmounted(() => {
               <el-option label="全部區域" :value="ALL_ZONES" />
               <el-option v-for="zoneCode in zoneOptions" :key="zoneCode" :label="`${zoneCode} 區`" :value="zoneCode" />
             </el-select>
+            <!-- el-input-number 只在掛載時寫入 aria-disabled 與上下限，切換時重新掛載才不會留下舊值 -->
             <el-input-number
-              v-model="quickPickCount"
-              :min="1"
-              :max="quickPickMax"
+              :key="String(isOrderLimitReached)"
+              :model-value="isOrderLimitReached ? 0 : quickPickCount"
+              :min="quickPickInputBounds.min"
+              :max="quickPickInputBounds.max"
               :step="1"
               :precision="0"
-              :disabled="isSalesLocked"
+              :disabled="isSalesLocked || isOrderLimitReached"
               style="width: 110px"
+              @update:model-value="handleQuickPickCountChange"
             />
-            <el-button type="primary" :disabled="isSalesLocked" @click="handleQuickPick">自動選位</el-button>
+            <el-button :disabled="isSalesLocked" @click="handleQuickPick">自動選位</el-button>
           </div>
 
           <div v-for="([zoneCode, zoneSeats], zoneIndex) in seatsByZone" :key="zoneCode" class="zone-block">
