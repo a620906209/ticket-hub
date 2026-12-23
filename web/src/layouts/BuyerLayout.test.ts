@@ -4,6 +4,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { RouterView } from 'vue-router'
 import router from '../router/index'
+import BuyerLayout from './BuyerLayout.vue'
 import { useAuthStore } from '../stores/auth'
 import * as organizersApi from '../api/organizers'
 import * as eventsApi from '../api/events'
@@ -176,5 +177,46 @@ describe('BuyerLayout 會員下拉選單與區域切換選單', { timeout: 30_00
     await flushPromises()
     expect(membersApi.getMyProfile).toHaveBeenCalled()
     expect(layout.text()).toContain('登記後無法自行修改')
+  })
+})
+
+describe('BuyerLayout 未登入時的「登入」連結', { timeout: 30_000 }, () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  // 只驗證頂列連結，內容頁以 stub 取代，避免各頁面自行呼叫 API
+  async function readLoginLinkAt(path: string): Promise<string | undefined> {
+    await router.push(path)
+    wrapper = mount(BuyerLayout, { global: { plugins: [ElementPlus, router], stubs: { RouterView: true } } })
+    return wrapper.findAll('.buyer-actions a').find((link) => link.text() === '登入')?.attributes('href')
+  }
+
+  it.each([
+    ['活動頁帶目前網址', '/events/event-1', '/login?redirect=/events/event-1'],
+    ['保留目前網址的 query', '/events/event-1?from=mail', '/login?redirect=/events/event-1?from=mail'],
+    ['登入頁沿用既有 redirect', '/login?redirect=/orders', '/login?redirect=/orders'],
+    ['註冊頁沿用既有 redirect', '/register?redirect=/orders', '/login?redirect=/orders'],
+    // 首頁帶 redirect=/ 會讓平台管理員登入後留在買家首頁，而不是進後台
+    ['首頁不帶', '/', '/login'],
+    ['登入頁沒有 redirect 時不帶', '/login', '/login'],
+    ['註冊頁沒有 redirect 時不帶', '/register', '/login'],
+  ])('[BW-LOGIN-REDIRECT-001] loginLink_%s', async (_label, path, expected) => {
+    expect(await readLoginLinkAt(path)).toBe(expected)
+  })
+
+  it('[BW-LOGIN-REDIRECT-001] loginLink_WhenRouteChanges_FollowsCurrentPage', async () => {
+    await readLoginLinkAt('/')
+
+    await router.push('/events/event-2')
+    await flushPromises()
+
+    const loginLink = wrapper!.findAll('.buyer-actions a').find((link) => link.text() === '登入')
+    expect(loginLink?.attributes('href')).toBe('/login?redirect=/events/event-2')
   })
 })
