@@ -40,6 +40,8 @@ const selectedSeats = ref<SelectedSeat[]>([])
 const loading = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
+// 頂端錯誤由載入、排隊等情境共用，只有載入失敗才提供「重試」。
+const isLoadFailed = ref(false)
 // 選位、隨選與送出等購票操作的錯誤顯示在結帳列，買家不必捲回頂端才看得到；頁面層級錯誤（載入、
 // 排隊）仍用 errorMessage 顯示在頂端（purchase-flow-ux design.md 決策 1）。
 const actionErrorMessage = ref('')
@@ -560,6 +562,11 @@ function handleQuickPick(): void {
   selectedSeats.value = [...selectedSeats.value, ...picked]
 }
 
+function showPageError(message: string): void {
+  errorMessage.value = message
+  isLoadFailed.value = false
+}
+
 function stopQueuePolling(): void {
   if (queuePollTimer !== null) {
     clearTimeout(queuePollTimer)
@@ -588,7 +595,7 @@ async function refreshQueueStatus(): Promise<void> {
     try {
       queueStatus.value = await getMyQueueStatus(eventId)
     } catch (error) {
-      errorMessage.value = toErrorMessage(error, '查詢排隊狀態失敗')
+      showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
       return
     }
 
@@ -643,20 +650,20 @@ async function handleJoinQueue(): Promise<void> {
       return
     }
     if (salesWindowErrorTitle === 'SalesNotOpen') {
-      errorMessage.value = SALES_NOT_OPEN_MESSAGE
+      showPageError(SALES_NOT_OPEN_MESSAGE)
       captchaAnswer.value = ''
       void refreshCaptcha()
       return
     }
     if (error instanceof ApiError && error.problem?.title === 'CaptchaInvalid') {
-      errorMessage.value = toErrorMessage(error, '驗證碼錯誤，請重新輸入')
+      showPageError(toErrorMessage(error, '驗證碼錯誤，請重新輸入'))
       captchaAnswer.value = ''
       void refreshCaptcha()
       return
     }
     // 後端在驗證碼核對通過（已消耗）之後仍可能因其他原因失敗（活動狀態衝突、DB/Redis 例外），
     // 前端無法分辨驗證碼是否已被消耗，一律換發；未消耗的情形（例如 429）只是多一次請求，無副作用。
-    errorMessage.value = toErrorMessage(error, '加入排隊失敗')
+    showPageError(toErrorMessage(error, '加入排隊失敗'))
     captchaAnswer.value = ''
     void refreshCaptcha()
   } finally {
@@ -707,7 +714,8 @@ async function loadData(): Promise<boolean> {
       queueStatus.value = null
     }
   } catch (error) {
-    errorMessage.value = toErrorMessage(error, '載入活動資訊失敗')
+    showPageError(toErrorMessage(error, '載入活動資訊失敗'))
+    isLoadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -742,6 +750,28 @@ function removeInvalidSelections(ticketTypeNames: Map<string, string>): string {
   // 買家可能在重新查詢期間回到確認步驟先勾選，那次同意是針對移除前的內容。
   isNoticeAgreed.value = false
   return buildInvalidSelectionMessage(invalid, ticketTypeNames)
+}
+
+// 若 loadData() 失敗就無從判斷哪些選擇失效，全部保留並回傳空字串。
+async function reloadAndRemoveInvalidSelections(): Promise<string> {
+  // 名稱須在重新載入前記下：載入後該票種可能已不存在。
+  const ticketTypeNames = new Map(ticketTypes.value.map((ticketType) => [ticketType.id, ticketType.zoneCode]))
+  const isRefreshed = await loadData()
+  return isRefreshed ? removeInvalidSelections(ticketTypeNames) : ''
+}
+
+async function handleRetryLoad(): Promise<void> {
+  // 按鈕要等畫面更新才消失，連按時不可送出第二次請求；訂單送出中也不可重試，否則結束時會解除那筆訂單的送出鎖。
+  if (loading.value || submitting.value) return
+
+  // 下單失敗後的重新載入也可能失敗，此時已選內容尚未檢查；檢查完成前與該流程一樣不可送出（BW-KEEP-006）。
+  submitting.value = true
+  try {
+    const invalidSelectionMessage = await reloadAndRemoveInvalidSelections()
+    if (invalidSelectionMessage) actionErrorMessage.value = invalidSelectionMessage
+  } finally {
+    submitting.value = false
+  }
 }
 
 function buildOrderFailureMessage(error: unknown, invalidSelectionMessage: string): string {
@@ -845,7 +875,7 @@ async function handleConfirmOrder(): Promise<void> {
     // 票種資料——這不代表座位或庫存資料有變動（buyer-web-ui spec BW-QUEUE-004，MUST 同時檢查
     // status 與 title 兩者，title 不符時落入下方一般失敗處理，見 BW-QUEUE-006）。
     if (error instanceof ApiError && error.status === 403 && error.problem?.title === 'QueueAdmissionRequired') {
-      errorMessage.value = '排隊資格已逾時或尚未入場，請重新等待排隊'
+      showPageError('排隊資格已逾時或尚未入場，請重新等待排隊')
       await returnToSelectionStep()
       await refreshQueueStatus()
       return
@@ -876,13 +906,9 @@ async function handleConfirmOrder(): Promise<void> {
       return
     }
     // 其餘失敗（座位被搶、計數庫存於送出當下已變動、後端其他驗證失敗）：重新載入後只移除已無法購買的選擇。
-    // 若 loadData() 本身也失敗就無從判斷，全部保留；它的載入錯誤顯示在頂端、下單失敗顯示在結帳列，
-    // 兩則並存，買家兩件事都看得到（BW-FLOW-007）。
-    // 名稱須在重新載入前記下：載入後該票種可能已不存在。
-    const ticketTypeNames = new Map(ticketTypes.value.map((ticketType) => [ticketType.id, ticketType.zoneCode]))
+    // 重新載入也失敗時，載入錯誤顯示在頂端、下單失敗顯示在結帳列，兩則並存，買家兩件事都看得到（BW-FLOW-007）。
     await returnToSelectionStep()
-    const isRefreshed = await loadData()
-    actionErrorMessage.value = buildOrderFailureMessage(error, isRefreshed ? removeInvalidSelections(ticketTypeNames) : '')
+    actionErrorMessage.value = buildOrderFailureMessage(error, await reloadAndRemoveInvalidSelections())
   } finally {
     submitting.value = false
   }
@@ -911,7 +937,17 @@ onUnmounted(() => {
 
 <template>
   <div v-loading="loading" class="event-detail-page">
-    <el-alert v-if="errorMessage" class="page-error" role="alert" :title="errorMessage" type="error" show-icon style="margin-bottom: 16px" />
+    <el-alert
+      v-if="errorMessage"
+      class="page-error"
+      role="alert"
+      :title="errorMessage"
+      type="error"
+      :closable="!isLoadFailed"
+      show-icon
+      style="margin-bottom: 16px"
+    />
+    <el-button v-if="errorMessage && isLoadFailed" class="load-retry" :disabled="submitting" @click="handleRetryLoad">重試</el-button>
 
     <template v-if="event">
       <div class="layout">
@@ -1132,6 +1168,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.load-retry {
+  margin: -8px 0 16px;
+}
 .real-name-tag {
   display: inline-block;
   margin: 0 0 12px;

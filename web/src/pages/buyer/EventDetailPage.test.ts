@@ -286,6 +286,15 @@ function quickPickButton(wrapper: ReturnType<typeof mount>) {
   return button
 }
 
+function retryButton(wrapper: ReturnType<typeof mount>) {
+  return wrapper.findAll('button').find((button) => button.text() === '重試')
+}
+
+async function clickRetry(wrapper: ReturnType<typeof mount>) {
+  await findButtonByText(wrapper, '重試').trigger('click')
+  await flushPromises()
+}
+
 // 錯誤位置一律同時斷言「出現在應有的位置」與「不出現在另一個位置」（purchase-flow-ux design.md 決策 6）。
 function actionError(wrapper: ReturnType<typeof mount>) {
   return wrapper.find('.checkout-bar .action-error')
@@ -2418,6 +2427,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     await flushPromises()
 
     expect(pageError(wrapper).text()).toContain('查詢排隊狀態失敗')
+    expect(retryButton(wrapper)).toBeUndefined()
     expect(actionError(wrapper).exists()).toBe(false)
   })
 
@@ -2437,6 +2447,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     await flushPromises()
 
     expect(pageError(wrapper).text()).toContain('活動目前未開啟熱門搶購模式')
+    expect(retryButton(wrapper)).toBeUndefined()
     expect(actionError(wrapper).exists()).toBe(false)
   })
 
@@ -3233,6 +3244,67 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(actionError(wrapper).text()).toBe(KEPT_AFTER_CONFLICT_MESSAGE)
   })
 
+  async function mountWithFailedReloadAfterOrderFailure(seatCount: number) {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
+    const wrapper = await mountWithSeatsAndCountOnConfirmStep(seatCount)
+    vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network'))
+    await confirmOrder(wrapper)
+    expect(pageError(wrapper).text()).toContain('載入活動資訊失敗')
+    return wrapper
+  }
+
+  // 先前因查詢失敗而無從判斷的選擇，重試成功後就能判斷；不檢查會讓買家帶著已失效的座位再次下單。
+  it('[BW-DETAIL-RETRY-004] retry_AfterOrderFailureReloadFailed_RemovesOnlyInvalidSelections', async () => {
+    const wrapper = await mountWithFailedReloadAfterOrderFailure(2)
+    mockLatestSeats({ 'seat-1': 'Held' })
+
+    await clickRetry(wrapper)
+
+    expect(pageError(wrapper).exists()).toBe(false)
+    expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+    expect(checkoutSummary(wrapper)).toContain('已選 1 個座位、2 張計數票券')
+    expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留')
+  })
+
+  it('[BW-DETAIL-RETRY-004] retry_WhenNothingInvalid_KeepsAllSelections', async () => {
+    const wrapper = await mountWithFailedReloadAfterOrderFailure(2)
+
+    await clickRetry(wrapper)
+
+    expect(pageError(wrapper).exists()).toBe(false)
+    expect(checkoutSummary(wrapper)).toContain('已選 2 個座位、2 張計數票券')
+    expect(isDisabled(nextButton(wrapper))).toBe(false)
+  })
+
+  it('[BW-DETAIL-RETRY-005] retry_WhileReloading_CannotSubmitUntilChecked', async () => {
+    const wrapper = await mountWithFailedReloadAfterOrderFailure(2)
+    const latestSeats = deferred<EventSeat[]>()
+    vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(latestSeats.promise)
+
+    await clickRetry(wrapper)
+    expect(isDisabled(nextButton(wrapper))).toBe(true)
+
+    latestSeats.resolve(buildSeats(2, { 'seat-1': 'Held' }))
+    await flushPromises()
+    expect(isDisabled(nextButton(wrapper))).toBe(false)
+    expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+  })
+
+  // 「重試」只重新查詢活動資料，對排隊資格沒有作用，換成其他頁面錯誤後不可留著。
+  it('[BW-DETAIL-RETRY-006] retry_WhenPageErrorIsReplacedByQueueError_IsNotShown', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'Admitted' }))
+    const wrapper = await mountWithFailedReloadAfterOrderFailure(2)
+    expect(retryButton(wrapper)).toBeDefined()
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(403, { status: 403, title: 'QueueAdmissionRequired' }))
+
+    await submitOrder(wrapper)
+
+    expect(pageError(wrapper).text()).toContain('排隊資格已逾時或尚未入場')
+    expect(retryButton(wrapper)).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('[BW-KEEP-MSG-004] confirmOrder_WhenConflictWithoutInvalidSelection_ShowsKeptMessage', async () => {
     vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(buildConflictError())
     const wrapper = await mountWithSelectionsOnConfirmStep()
@@ -3674,6 +3746,38 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     successSpy.mockRestore()
   })
 
+  // 離頁失敗後的重新同步不擋下單，它的載入失敗可能在另一筆訂單送出途中出現；此時重試若解除送出鎖，同一筆會重複下單。
+  it('[BW-DETAIL-RETRY-007] retry_WhileAnotherOrderIsInFlight_DoesNotReleaseSubmitLock', async () => {
+    const firstOrder = deferred<PlaceOrderResult>()
+    vi.mocked(ordersApi.placeOrder).mockReturnValueOnce(firstOrder.promise)
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    await confirmOrder(wrapper)
+    const leavingTarget = startLeavingPage()
+    firstOrder.resolve({ id: 'order-1' } as PlaceOrderResult)
+    await flushPromises()
+    let failResync: (error: Error) => void = () => {}
+    vi.mocked(eventsApi.getEventById).mockReturnValueOnce(new Promise((_resolve, reject) => { failResync = reject }))
+    afterEachHook?.(leavingTarget, {}, { type: 4 })
+    await flushPromises()
+
+    const secondOrder = deferred<PlaceOrderResult>()
+    vi.mocked(ordersApi.placeOrder).mockReturnValueOnce(secondOrder.promise)
+    await countInputFor(wrapper, '站立區').setValue(1)
+    await submitOrder(wrapper)
+    failResync(new Error('network'))
+    await flushPromises()
+    expect(findButtonByText(wrapper, '重試').attributes('disabled')).toBeDefined()
+    // 直接觸發元件事件，確認處理函式本身也會擋下，不只依賴按鈕的 disabled
+    wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '重試')?.vm.$emit('click')
+    await flushPromises()
+    wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '確認訂單')?.vm.$emit('click')
+    await flushPromises()
+
+    expect(ordersApi.placeOrder).toHaveBeenCalledTimes(2)
+    secondOrder.resolve({ id: 'order-2' } as PlaceOrderResult)
+    await flushPromises()
+  })
+
   // 可重試的錯誤（BW-CONFIRM-006）落在離頁途中、之後離頁失敗：確認步驟仍可顯示，維持停在確認步驟讓買家重試。
   it('[BW-CONFIRM-020] confirmOrder_WhenLeavingFailsAfter429_StaysOnConfirmStepForRetry', async () => {
     const pending = deferred<PlaceOrderResult>()
@@ -3966,5 +4070,67 @@ describe('EventDetailPage 以單一活動 API 載入（public-event-detail-endpo
     expect(pageError(wrapper).exists()).toBe(true)
     expect(wrapper.text()).not.toContain('找不到這個活動')
     expect(wrapper.text()).not.toContain('Concert')
+  })
+
+  it.each([
+    { name: '活動', fail: () => vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network')) },
+    { name: '座位', fail: () => vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(new Error('network')) },
+    { name: '票種', fail: () => vi.mocked(eventsApi.getTicketTypes).mockRejectedValueOnce(new Error('network')) },
+  ])('[BW-DETAIL-RETRY-001] retry_AfterFirstLoadFails_ReloadsAllAndShowsEvent（$name）', async ({ fail }) => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
+    fail()
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickRetry(wrapper)
+
+    expect(eventsApi.getEventById).toHaveBeenCalledTimes(2)
+    expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
+    expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Concert')
+    expect(wrapper.findAll('.seat-btn')).toHaveLength(1)
+    expect(pageError(wrapper).exists()).toBe(false)
+    expect(retryButton(wrapper)).toBeUndefined()
+  })
+
+  it('[BW-DETAIL-RETRY-002] retry_WhenLoadFailsAgain_ShowsLatestErrorAndAllowsRetry', async () => {
+    vi.mocked(eventsApi.getEventById)
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new ApiError(503, { detail: '服務暫時無法使用' }))
+      .mockResolvedValueOnce(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await clickRetry(wrapper)
+    expect(pageError(wrapper).text()).toContain('服務暫時無法使用')
+
+    await clickRetry(wrapper)
+    expect(wrapper.text()).toContain('Concert')
+  })
+
+  // 按鈕要等畫面更新才消失，同一輪的第二次點擊不可再送出請求。
+  it('[BW-DETAIL-RETRY-003] retry_WhenClickedTwice_ReloadsOnce', async () => {
+    const pendingEvent = deferred<EventSummary>()
+    vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network')).mockReturnValue(pendingEvent.promise)
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
+    const wrapper = mountPage()
+    await flushPromises()
+    const button = findButtonByText(wrapper, '重試').element as HTMLButtonElement
+
+    button.click()
+    button.click()
+    await flushPromises()
+
+    expect(eventsApi.getEventById).toHaveBeenCalledTimes(2)
+    expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
+    expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(2)
+    expect(retryButton(wrapper)).toBeUndefined()
+    pendingEvent.resolve(buildEvent())
+    await flushPromises()
   })
 })

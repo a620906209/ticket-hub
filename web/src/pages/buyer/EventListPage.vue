@@ -15,6 +15,8 @@ const pageSize = ref(20)
 const totalCount = ref(0)
 // 首次載入失敗時沒有任何可顯示的內容，要與「換頁失敗但保留舊內容」區分（BW-LIST-PAGE-005／006）
 const hasLoadedPage = ref(false)
+// 失敗後 currentPage 會退回已載入的頁，重試要查的是失敗的那一頁，須另外記住。
+const failedPage = ref(1)
 let latestRequestSequence = 0
 // 列表只在載入時計算一次販售狀態，不需每秒更新（停留跨越邊界時以詳情頁的即時判斷為準）
 const loadedAtMs = ref(Date.now())
@@ -50,6 +52,7 @@ async function loadPage(page: number): Promise<void> {
       return
     }
     errorMessage.value = toErrorMessage(error, '載入活動列表失敗')
+    failedPage.value = page
     currentPage.value = loadedPage.value
   } finally {
     if (requestSequence === latestRequestSequence) {
@@ -63,13 +66,22 @@ function handlePageChange(page: number): Promise<void> {
   return loadPage(page)
 }
 
+async function handleRetry(): Promise<void> {
+  // 按鈕要等畫面更新才消失，連按時不可送出第二次請求
+  if (loading.value) return
+  await handlePageChange(failedPage.value)
+}
+
 onMounted(() => loadPage(currentPage.value))
 </script>
 
 <template>
   <div class="event-list-page">
     <h1>活動列表</h1>
-    <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon style="margin-bottom: 16px" />
+    <div v-if="errorMessage" class="load-error">
+      <el-alert :title="errorMessage" type="error" :closable="false" show-icon />
+      <el-button class="load-retry" @click="handleRetry">重試</el-button>
+    </div>
     <el-empty v-if="hasLoadedPage && totalCount === 0" description="目前沒有活動" />
     <div v-else-if="hasLoadedPage || !errorMessage" v-loading="loading" class="event-grid">
       <router-link v-for="event in events" :key="event.id" :to="`/events/${event.id}`" class="event-card">
@@ -95,6 +107,12 @@ onMounted(() => loadPage(currentPage.value))
   max-width: 1080px;
   margin: 32px auto;
   padding: 0 16px;
+}
+.load-error {
+  margin-bottom: 16px;
+}
+.load-retry {
+  margin-top: 8px;
 }
 .event-grid {
   display: grid;
