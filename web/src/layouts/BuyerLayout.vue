@@ -1,10 +1,21 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AreaSwitcher from '../components/AreaSwitcher.vue'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+// 登入後回到按下「登入」時的頁面。登入、註冊頁本身不是要返回的頁面，沿用進來時帶的 redirect；
+// 首頁不帶，否則平台管理員從首頁登入會留在買家首頁而不是進後台。
+const loginLocation = computed(() => {
+  if (route.name === 'events') return { name: 'login' }
+  const isAuthPage = route.name === 'login' || route.name === 'register'
+  const redirect = isAuthPage ? route.query.redirect : route.fullPath
+  return typeof redirect === 'string' ? { name: 'login', query: { redirect } } : { name: 'login' }
+})
 
 async function handleLogout(): Promise<void> {
   await authStore.logout()
@@ -35,7 +46,7 @@ async function handleLogout(): Promise<void> {
           <AreaSwitcher current="buyer" />
         </template>
         <template v-else>
-          <router-link to="/login" class="nav-link">登入</router-link>
+          <router-link :to="loginLocation" class="nav-link">登入</router-link>
           <router-link to="/register" class="nav-link">註冊</router-link>
         </template>
       </div>
