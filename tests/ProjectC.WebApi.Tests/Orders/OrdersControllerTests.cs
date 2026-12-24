@@ -359,6 +359,56 @@ public class OrdersControllerTests : IClassFixture<CustomWebApplicationFactory>
         detailResponse.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    // [BOQ-DETAIL-INFO-001] 座位票 500、計數票 300 各一張。
+    [Fact]
+    public async Task GetMyOrderDetail_WithSeatAndCountItems_ReturnsOrderInfoInJson()
+    {
+        var (buyerClient, seededEvent, orderId) = await PlaceSeatAndCountOrderAsync();
+
+        var response = await buyerClient.GetAsync($"/api/orders/{orderId}");
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement.GetProperty("totalAmount").GetDecimal().Should().Be(800m);
+        await AssertOrderTimesAsync(document.RootElement, seededEvent.EventId);
+    }
+
+    // [BOQ-LIST-INFO-001]
+    [Fact]
+    public async Task GetMyOrders_WithSeatAndCountItems_ReturnsOrderInfoInJson()
+    {
+        var (buyerClient, seededEvent, _) = await PlaceSeatAndCountOrderAsync();
+
+        var response = await buyerClient.GetAsync("/api/orders");
+
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var summary = document.RootElement.GetProperty("items").EnumerateArray().Single();
+        summary.GetProperty("ticketCount").GetInt32().Should().Be(2);
+        summary.GetProperty("totalAmount").GetDecimal().Should().Be(800m);
+        await AssertOrderTimesAsync(summary, seededEvent.EventId);
+    }
+
+    private async Task<(HttpClient BuyerClient, OrderDisplayTestData.SeededEvent Event, Guid OrderId)> PlaceSeatAndCountOrderAsync()
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(_factory);
+        var seededEvent = await OrderDisplayTestData.SeedEventAsync(_factory, organizerClient, "Info Concert", seatCount: 1, countTicketTypeCount: 1);
+        var (buyerClient, _) = await OrderDisplayTestData.CreateBuyerClientAsync(_factory);
+        var orderId = await OrderDisplayTestData.PlaceOrderAsync(buyerClient, seededEvent, seatItemCount: 1, countItemCount: 1);
+        return (buyerClient, seededEvent, orderId);
+    }
+
+    // 讀原始字串：結尾少了 Z 時前端會當成當地時間，反序列化成 DateTime 看不出差別。
+    private async Task AssertOrderTimesAsync(JsonElement order, Guid eventId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var expectedStartAtUtc = await dbContext.Events.Where(e => e.Id == eventId).Select(e => e.StartAtUtc).SingleAsync();
+
+        order.GetProperty("eventStartAtUtc").GetString().Should().EndWith("Z");
+        order.GetProperty("eventStartAtUtc").GetDateTime().Should().Be(expectedStartAtUtc);
+        order.GetProperty("createdAtUtc").GetString().Should().EndWith("Z");
+        order.GetProperty("createdAtUtc").GetDateTime().Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromMinutes(5));
+    }
+
     // [BOQ-DETAIL-DISPLAY-001] 驗證序列化後的欄位名稱與值（單元測試只驗證 DTO 內容）。
     [Fact]
     public async Task GetMyOrderDetail_WithSeatAndCountItems_ReturnsDisplayFieldsInJson()

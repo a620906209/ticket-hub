@@ -56,7 +56,7 @@ describe('舊的下單結果頁網址導向訂單明細頁（order-confirmation-
     const wrapper = await openOldResultUrl(orderId)
 
     expectRedirectedToOrderDetailWith(orderId)
-    expect(wrapper.text()).toContain(`訂單 Id：${orderId}`)
+    expect(wrapper.text()).toContain(`訂單編號${orderId}`)
   })
 
   it('[BW-RESULT-REDIRECT-003] 他人訂單：顯示無權限提示，不顯示訂單內容', async () => {
@@ -67,7 +67,7 @@ describe('舊的下單結果頁網址導向訂單明細頁（order-confirmation-
 
     expectRedirectedToOrderDetailWith(orderId)
     expect(wrapper.text()).toContain('你沒有權限查看這筆訂單')
-    expect(wrapper.text()).not.toContain('訂單 Id：')
+    expect(wrapper.text()).not.toContain('訂單編號')
   })
 
   it.each(['00000000-0000-0000-0000-000000000000', 'not-a-guid'])(
@@ -79,7 +79,7 @@ describe('舊的下單結果頁網址導向訂單明細頁（order-confirmation-
 
       expectRedirectedToOrderDetailWith(orderId)
       expect(wrapper.text()).toContain('找不到這筆訂單')
-      expect(wrapper.text()).not.toContain('訂單 Id：')
+      expect(wrapper.text()).not.toContain('訂單編號')
     },
   )
 })

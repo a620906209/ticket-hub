@@ -99,7 +99,11 @@ export interface MyOrderSummary {
   id: string
   eventId: string
   eventTitle: string
+  eventStartAtUtc: string
+  ticketCount: number
+  totalAmount: number
   status: string
+  createdAtUtc: string
   heldUntilUtc: string
 }
 
@@ -124,7 +128,10 @@ export interface MyOrderDetail {
   id: string
   eventId: string
   eventTitle: string
+  eventStartAtUtc: string
+  totalAmount: number
   status: string
+  createdAtUtc: string
   heldUntilUtc: string
   items: MyOrderItem[]
 }

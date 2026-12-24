@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderDetailPage from './OrderDetailPage.vue'
+import pageSource from './OrderDetailPage.vue?raw'
 import * as ordersApi from '../../api/orders'
 import { ApiError } from '../../api/httpClient'
 import type { MyOrderDetail } from '../../types/apiResponses'
@@ -66,9 +67,49 @@ describe('OrderDetailPage 訂單明細', () => {
       expect(wrapper.text()).not.toContain('保留至')
       expect(wrapper.text()).not.toContain('Paid')
       expect(wrapper.text()).not.toContain('Issued')
-      expect(wrapper.text()).toContain('活動：Spring Concert')
+      expect(wrapper.text()).toContain('活動Spring Concert')
       expect(wrapper.text()).toContain('票種：A')
       expect(wrapper.text()).toContain('座位：A-12')
+    })
+
+    it.each([
+      ['Pending', '待付款'],
+      ['Paid', '已付款'],
+      ['Cancelled', '已取消'],
+      ['Expired', '已逾時'],
+    ])('[BW-MYORDER-INFO-004] orderInfo_When%s_ShowsFieldsInOrderAndUnitPrice', async (status, statusText) => {
+      // 以本地時間建構，斷言不受執行環境時區影響
+      vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(
+        buildPendingOrder({
+          status,
+          eventStartAtUtc: new Date(2027, 1, 14, 19, 0, 0).toISOString(),
+          createdAtUtc: new Date(2026, 11, 24, 9, 5, 0).toISOString(),
+          totalAmount: 2700,
+          items: [
+            ...buildPendingOrder().items,
+            // 數量大於 1，單價才會與小計不同
+            { id: 'item-2', eventSeatId: null, ticketTypeId: 'ticket-type-2', seatZoneCode: null, seatNumber: null, ticketTypeName: 'B', quantity: 2, unitPrice: 750, tickets: [] },
+          ],
+        }),
+      )
+      const { wrapper } = await mountDetailPage()
+
+      const rows = wrapper.findAll('.order-info > div').map((row) => [row.find('dt').text(), row.find('dd').text()])
+      expect(rows).toEqual([
+        ['活動', 'Spring Concert'],
+        ['活動時間', '2027/2/14（週日） 19:00'],
+        ['狀態', statusText],
+        ['下單時間', '2026/12/24（週四） 09:05'],
+        ['訂單金額', 'NT$2,700'],
+        ['訂單編號', 'order-1'],
+      ])
+      const unitPrices = wrapper.findAll('.order-item').map((item) => item.findAll('p').map((p) => p.text()).find((text) => text.startsWith('單價')))
+      expect(unitPrices).toEqual(['單價：NT$1,200', '單價：NT$750'])
+    })
+
+    // jsdom 不排版：實際寬度由瀏覽器量測（order-info-display tasks 3.2），這裡只擋住拿掉換行。
+    it('[BW-MYORDER-INFO-005] orderInfo_WrapsLongEventTitle', () => {
+      expect(pageSource).toMatch(/\.order-info dd \{[^}]*overflow-wrap: anywhere;/)
     })
 
     // 2026-10-13 走查：電腦沒有相機時核銷頁只能手動輸入 Ticket ID，但整個系統都看不到這個值，票無法核銷。
@@ -235,7 +276,7 @@ describe('OrderDetailPage 訂單明細', () => {
 
       expect(wrapper.text()).toContain('找不到這筆訂單')
       expect(wrapper.text()).toContain('返回我的訂單')
-      expect(wrapper.text()).not.toContain('訂單 Id：')
+      expect(wrapper.text()).not.toContain('訂單編號')
     })
 
     it('[BW-MYORDER-FORBIDDEN-001 直接以網址開啟非本人的訂單明細頁] 明細 API 回傳 403 時顯示無權限提示與返回列表操作', async () => {
@@ -244,7 +285,7 @@ describe('OrderDetailPage 訂單明細', () => {
 
       expect(wrapper.text()).toContain('你沒有權限查看這筆訂單')
       expect(wrapper.text()).toContain('返回我的訂單')
-      expect(wrapper.text()).not.toContain('訂單 Id：')
+      expect(wrapper.text()).not.toContain('訂單編號')
     })
 
     // 前端刻意不做 GUID 格式檢查，唯一的格式驗證層是後端路由約束（design.md 安全確認）。
@@ -393,7 +434,7 @@ describe('OrderDetailPage 訂單明細', () => {
       vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(buildPendingOrder({ status }))
       const { wrapper } = await mountDetailPage()
 
-      expect(wrapper.text()).toContain('訂單 Id：order-1')
+      expect(wrapper.text()).toContain('訂單編號order-1')
       expectNoPendingActions(wrapper)
     })
 
@@ -451,7 +492,7 @@ describe('OrderDetailPage 訂單明細', () => {
       await flushPromises()
 
       expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(2)
-      expect(wrapper.text()).toContain('訂單 Id：order-1')
+      expect(wrapper.text()).toContain('訂單編號order-1')
       expect(wrapper.text()).toContain('訂單項目')
       expect(isPageLoadingVisible(wrapper)).toBe(false)
 
@@ -550,7 +591,7 @@ describe('OrderDetailPage 訂單明細', () => {
       detailA.resolve(buildPendingOrder({ id: 'order-a' }))
       await flushPromises()
 
-      expect(wrapper.text()).toContain('訂單 Id：order-b')
+      expect(wrapper.text()).toContain('訂單編號order-b')
       expect(wrapper.text()).not.toContain('order-a')
       expect(wrapper.text()).toContain('已付款')
       expectNoPendingActions(wrapper)
@@ -634,7 +675,7 @@ describe('OrderDetailPage 訂單明細', () => {
       expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls.filter(([id]) => id === 'order-a')).toHaveLength(
         detailCallsForA,
       )
-      expect(wrapper.text()).toContain('訂單 Id：order-b')
+      expect(wrapper.text()).toContain('訂單編號order-b')
       expect(wrapper.text()).toContain('已付款')
     })
   })

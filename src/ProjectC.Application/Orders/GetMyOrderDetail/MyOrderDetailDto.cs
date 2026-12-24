@@ -4,7 +4,10 @@ public sealed record MyOrderDetailDto(
     Guid Id,
     Guid EventId,
     string EventTitle,
+    DateTime EventStartAtUtc,
+    decimal TotalAmount,
     string Status,
+    DateTime CreatedAtUtc,
     DateTime HeldUntilUtc,
     IReadOnlyList<MyOrderItemDto> Items);
 

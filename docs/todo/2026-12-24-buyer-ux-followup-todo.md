@@ -39,3 +39,13 @@
 ## 日期格式
 
 - [ ] 後台訂單列表與明細（`AdminOrderListPage.vue`、`AdminOrderDetailPage.vue`）仍用 `toLocaleString()`，帶秒且隨瀏覽器語系改變；應改用後台既有的日期格式函式。
+
+## 確認步驟標題
+
+- [ ] 補測試擋住把標題條件改成 `!isConfirmStepRequested`：離開頁面途中購票欄可能沒有標題。
+- [ ] 規格「確認步驟只顯示一個標題」的規則本文補上「不含計數購票區塊的標題」。
+
+## 我的訂單
+
+- [ ] 列表中多個連結的名稱都是「查看明細」或「前往付款」，單獨瀏覽連結時分不出是哪筆訂單；可用 `aria-describedby` 指向活動名稱。
+- [ ] `list-style: none` 的清單在 Safari／VoiceOver 可能失去清單語意（推論，未實測），可加 `role="list"`。

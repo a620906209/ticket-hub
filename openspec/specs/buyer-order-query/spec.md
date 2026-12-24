@@ -17,7 +17,7 @@ TBD - created by archiving change buyer-order-query. Update Purpose after archiv
 - **THEN** 系統回傳 401 未授權
 
 ### Requirement: 買家可查詢自己的訂單列表
-系統 SHALL 提供已登入會員分頁查詢自己訂單的端點（分頁參數、驗證與回應結構見 `list-pagination` 能力），只回傳呼叫者身份為買家（`BuyerId`）的訂單，MUST NOT 回傳其他會員的訂單。每筆訂單摘要 SHALL 包含訂單 Id、所屬活動 Id、所屬活動名稱（`EventTitle`）、訂單狀態、持有到期時間；列表 SHALL 依建立時間由新到舊排序，建立時間相同時依訂單 Id 升冪排序，使同一份資料每次查詢的順序相同；排序、分頁與總筆數 MUST 在資料庫端完成，MUST NOT 先載入該會員全部訂單再於記憶體中切頁。時間欄位一律為 ISO 8601 UTC 格式（比照既有 `ticket-purchase`／`order-administration` 能力的既定慣例）。持有到期時間（`HeldUntilUtc`）SHALL 一律回傳建立訂單當下設定的原始值，不因訂單狀態轉為 Paid、Cancelled 或查詢時推導為 Expired 而清空或改寫——此欄位是歷史記錄用途的原始時間戳，「訂單目前是否仍在保留中」一律以訂單狀態欄位判斷，呼叫端 MUST NOT 用此欄位是否已過期來判斷訂單目前狀態。活動名稱 SHALL 以單次批次查詢取得當頁列表中所有不重複活動，查詢次數 MUST NOT 隨當頁訂單筆數成長。當頁訂單的 `EventId` 對應的活動查不到時，視為資料不一致，系統 SHALL 以非預期錯誤失敗（由全域例外處理轉為 500），MUST NOT 回傳部分資料或以空值代替活動名稱。
+系統 SHALL 提供已登入會員分頁查詢自己訂單的端點（分頁參數、驗證與回應結構見 `list-pagination` 能力），只回傳呼叫者身份為買家（`BuyerId`）的訂單，MUST NOT 回傳其他會員的訂單。每筆訂單摘要 SHALL 包含訂單 Id、所屬活動 Id、所屬活動名稱（`EventTitle`）、活動開始時間（`EventStartAtUtc`）、張數（`TicketCount`，所有項目數量的總和）、總金額（`TotalAmount`，各項目單價乘以數量的總和，以下單當下的單價計算）、訂單狀態、下單時間（`CreatedAtUtc`）、持有到期時間；張數、總金額與下單時間 SHALL NOT 因訂單轉為 Paid、Cancelled 或 Expired 而改變；列表 SHALL 依建立時間由新到舊排序，建立時間相同時依訂單 Id 升冪排序，使同一份資料每次查詢的順序相同；排序、分頁與總筆數 MUST 在資料庫端完成，MUST NOT 先載入該會員全部訂單再於記憶體中切頁。時間欄位一律為 ISO 8601 UTC 格式（比照既有 `ticket-purchase`／`order-administration` 能力的既定慣例）。持有到期時間（`HeldUntilUtc`）SHALL 一律回傳建立訂單當下設定的原始值，不因訂單狀態轉為 Paid、Cancelled 或查詢時推導為 Expired 而清空或改寫——此欄位是歷史記錄用途的原始時間戳，「訂單目前是否仍在保留中」一律以訂單狀態欄位判斷，呼叫端 MUST NOT 用此欄位是否已過期來判斷訂單目前狀態。活動名稱與開始時間 SHALL 以同一次批次查詢取得當頁列表中所有不重複活動，查詢次數 MUST NOT 隨當頁訂單筆數成長。當頁訂單的 `EventId` 對應的活動查不到時，視為資料不一致，系統 SHALL 以非預期錯誤失敗（由全域例外處理轉為 500），MUST NOT 回傳部分資料或以空值代替活動名稱。
 
 #### Scenario: BOQ-LIST-001 查詢自己的訂單列表
 - **WHEN** 已登入會員呼叫訂單列表端點
@@ -51,8 +51,16 @@ TBD - created by archiving change buyer-order-query. Update Purpose after archiv
 - **WHEN** 已登入會員有 5 筆訂單，以 `page` 為 2、`pageSize` 為 2 呼叫訂單列表端點
 - **THEN** `items` 為排序後的第 3、4 筆，`page` 為 2、`pageSize` 為 2、`totalCount` 為 5
 
+#### Scenario: BOQ-LIST-INFO-001 訂單摘要包含金額、張數與時間
+- **WHEN** 已登入會員有一筆含座位項目（單價 1,200、數量 1）與計數項目（單價 500、數量 3）的訂單，呼叫訂單列表端點
+- **THEN** 該筆摘要的 `TicketCount` 為 4、`TotalAmount` 為 2700，`CreatedAtUtc` 為下單時間，`EventStartAtUtc` 為所屬活動的開始時間
+
+#### Scenario: BOQ-LIST-INFO-002 已取消或逾時的訂單仍回傳原金額與張數
+- **WHEN** 已登入會員的訂單已取消或已逾時，呼叫訂單列表端點
+- **THEN** 該筆摘要的 `TicketCount` 與 `TotalAmount` 與下單當下相同
+
 ### Requirement: 買家可查詢自己單筆訂單的明細與票券狀態
-系統 SHALL 提供已登入會員查詢自己單筆訂單明細的端點，回傳訂單狀態、所屬活動名稱（`EventTitle`）、持有到期時間（ISO 8601 UTC 格式，語意比照上方「買家可查詢自己的訂單列表」Requirement 對 `HeldUntilUtc` 的定義——原始值，不因終態而清空或改寫），以及訂單內每筆項目（`OrderItem`）的顯示資訊與對應的票券清單與各自狀態（`Issued`／`Redeemed`／`Voided`）；訂單尚未出票（例如仍為 Pending）時，對應項目的票券清單 SHALL 為空，不視為錯誤。每筆項目 SHALL 另外包含：
+系統 SHALL 提供已登入會員查詢自己單筆訂單明細的端點，回傳訂單狀態、所屬活動名稱（`EventTitle`）、活動開始時間（`EventStartAtUtc`）、總金額（`TotalAmount`）、下單時間（`CreatedAtUtc`）（三者定義同上方「買家可查詢自己的訂單列表」Requirement）、持有到期時間（ISO 8601 UTC 格式，語意比照上方「買家可查詢自己的訂單列表」Requirement 對 `HeldUntilUtc` 的定義——原始值，不因終態而清空或改寫），以及訂單內每筆項目（`OrderItem`）的顯示資訊與對應的票券清單與各自狀態（`Issued`／`Redeemed`／`Voided`）；訂單尚未出票（例如仍為 Pending）時，對應項目的票券清單 SHALL 為空，不視為錯誤。每筆項目 SHALL 另外包含：
 - 座位標示：`SeatZoneCode`、`SeatNumber`，取自該項目 `EventSeatId` 對應座位的分區代碼與座位號碼；項目為純計數選購（`EventSeatId` 為 null）時兩者皆 SHALL 為 null；`EventSeatId` 非 null 時兩者皆 SHALL 有值，不存在只有其中一欄為 null 的回應
 - 票種名稱：`TicketTypeName`，取自該項目 `TicketTypeId` 對應票種的 `ZoneCode`；`TicketTypeId` 為 null 的舊訂單項目 SHALL 為 null
 
@@ -89,6 +97,10 @@ TBD - created by archiving change buyer-order-query. Update Purpose after archiv
 #### Scenario: BOQ-DETAIL-DISPLAY-004 顯示資訊的查詢次數不隨項目數成長
 - **WHEN** 訂單買家本人分別查詢項目數較少（純座位、純計數各 1 個項目；座位與計數混合至少須 2 個項目，即 1 座位＋1 計數）與含 5 個項目的訂單明細，項目組成分別為純座位、純計數、座位與計數混合三種
 - **THEN** 每種組成下，兩次請求對每一張資料表發出的查詢次數皆相同，且各表次數不超過本 Requirement 列出的上限；純計數組成的兩次請求皆不查詢 `EventSeats` 與 `Seats`
+
+#### Scenario: BOQ-DETAIL-INFO-001 明細包含總金額、下單時間與活動開始時間
+- **WHEN** 訂單買家本人查詢一筆含座位項目（單價 500、數量 1）與計數項目（單價 300、數量 2）的訂單明細
+- **THEN** 回應的 `TotalAmount` 為 1100，`CreatedAtUtc` 為下單時間，`EventStartAtUtc` 為所屬活動的開始時間
 
 ### Requirement: 買家可取得自己已出票票券的 QR Code 圖檔
 系統 SHALL 提供已登入會員依票券 Id 取得 QR Code PNG 圖檔的端點；成功回應 MUST 直接以 `image/png` Content-Type 回傳圖檔二進位內容，不得包裝成 JSON（例如 URL 或 Base64 字串）。圖檔內容為既有 `ticket-issuance` 能力產生的 HMAC 簽章 QR 內容所繪製。系統 MUST 驗證呼叫者為該票券所屬訂單的買家本人，非本人 MUST 被拒絕；票券不存在 MUST 回報找不到資源。此端點對 `Issued` 與 `Redeemed` 狀態的票券 MUST NOT 因狀態而限制存取，皆可查看 QR Code（供買家核對核銷結果）。`Voided` 為 `Ticket` 狀態列舉的第三值，但依既有 `ticket-issuance` 能力規格，本次系統範疇內 MUST NOT 提供任何使 Ticket 進入 `Voided` 的觸發路徑，故現況下不存在任何 `Voided` 票券可供查詢；本 Requirement 對 `Voided` 狀態的行為不另外定義，待未來新增 `Voided` 觸發路徑（例如退款流程）的提案時一併決定是否開放查看 QR Code。

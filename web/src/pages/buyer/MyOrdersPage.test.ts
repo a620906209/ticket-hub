@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import MyOrdersPage from './MyOrdersPage.vue'
+import pageSource from './MyOrdersPage.vue?raw'
 import * as ordersApi from '../../api/orders'
 import { ApiError } from '../../api/httpClient'
 import type { MyOrderSummary, PagedResult } from '../../types/apiResponses'
@@ -26,8 +28,27 @@ function createDeferred<T>(): Deferred<T> {
 
 vi.mock('../../api/orders')
 
+type SummaryFields = Pick<MyOrderSummary, 'id' | 'eventId' | 'eventTitle' | 'status' | 'heldUntilUtc'>
+
+// 新增欄位的預設值刻意與 heldUntilUtc 不同年，避免誤中既有的「不顯示保留時間」斷言。
+function buildSummary(fields: SummaryFields & Partial<MyOrderSummary>): MyOrderSummary {
+  return {
+    eventStartAtUtc: '2028-05-01T11:00:00Z',
+    ticketCount: 1,
+    totalAmount: 500,
+    createdAtUtc: '2025-01-01T01:00:00Z',
+    ...fields,
+  }
+}
+
 function mountPage() {
-  return mount(MyOrdersPage, { global: { plugins: [ElementPlus], stubs: { RouterLink: true } } })
+  // 用真實路由而不 stub 連結，才能斷言 href。
+  const page = { template: '<div />' }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: page }, { path: '/orders/:id', component: page }],
+  })
+  return mount(MyOrdersPage, { global: { plugins: [ElementPlus, router] } })
 }
 
 describe('MyOrdersPage 我的訂單列表', () => {
@@ -37,18 +58,18 @@ describe('MyOrdersPage 我的訂單列表', () => {
 
   it('[BW-MYORDER-LIST-001 開啟我的訂單列表頁] 顯示中文狀態；Pending 訂單顯示保留時間，終態訂單不顯示保留時間', async () => {
     vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult([
-      { id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' },
-      { id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' },
-      { id: 'cancelled-order', eventId: 'event-3', eventTitle: 'Event 3', status: 'Cancelled', heldUntilUtc: '2026-12-31T14:00:00Z' },
-      { id: 'expired-order', eventId: 'event-4', eventTitle: 'Event 4', status: 'Expired', heldUntilUtc: '2026-12-31T15:00:00Z' },
+      buildSummary({ id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' }),
+      buildSummary({ id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' }),
+      buildSummary({ id: 'cancelled-order', eventId: 'event-3', eventTitle: 'Event 3', status: 'Cancelled', heldUntilUtc: '2026-12-31T14:00:00Z' }),
+      buildSummary({ id: 'expired-order', eventId: 'event-4', eventTitle: 'Event 4', status: 'Expired', heldUntilUtc: '2026-12-31T15:00:00Z' }),
     ]))
 
     const wrapper = mountPage()
     await flushPromises()
 
     expect(ordersApi.getMyOrders).toHaveBeenCalledOnce()
-    const rows = wrapper.findAll('.el-table__body tr')
-    expect(rows.map((row) => row.find('td').text())).toEqual(['Event 1', 'Event 2', 'Event 3', 'Event 4'])
+    const cards = wrapper.findAll('.order-card')
+    expect(cards.map((card) => card.find('h2').text())).toEqual(['Event 1', 'Event 2', 'Event 3', 'Event 4'])
     expect(wrapper.text()).toContain('已逾時')
     expect(wrapper.text()).not.toMatch(/Pending|Paid|Cancelled|Expired/)
     expect(wrapper.text()).toContain(`保留至 ${formatDateTimeWithWeekday('2026-12-31T12:00:00Z')}`)
@@ -59,15 +80,15 @@ describe('MyOrdersPage 我的訂單列表', () => {
 
   it('[BW-STATUS-TAG-001] Pending／Paid／Cancelled 分別以警示色、成功色、中性色標籤顯示中文文字', async () => {
     vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult([
-      { id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' },
-      { id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' },
-      { id: 'cancelled-order', eventId: 'event-3', eventTitle: 'Event 3', status: 'Cancelled', heldUntilUtc: '2026-12-31T14:00:00Z' },
+      buildSummary({ id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' }),
+      buildSummary({ id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' }),
+      buildSummary({ id: 'cancelled-order', eventId: 'event-3', eventTitle: 'Event 3', status: 'Cancelled', heldUntilUtc: '2026-12-31T14:00:00Z' }),
     ]))
 
     const wrapper = mountPage()
     await flushPromises()
 
-    const tags = wrapper.findAll('.el-table__body .el-tag')
+    const tags = wrapper.findAll('.order-card .el-tag')
     expect(tags.map((tag) => tag.text())).toEqual(['待付款', '已付款', '已取消'])
     expect(tags[0].classes()).toContain('el-tag--warning')
     expect(tags[1].classes()).toContain('el-tag--success')
@@ -76,8 +97,8 @@ describe('MyOrdersPage 我的訂單列表', () => {
 
   it('[BW-MYORDER-DISPLAY-002] 未知狀態原樣顯示，其餘訂單正常顯示', async () => {
     vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult([
-      { id: 'unknown-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Refunded', heldUntilUtc: '2026-12-31T12:00:00Z' },
-      { id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' },
+      buildSummary({ id: 'unknown-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Refunded', heldUntilUtc: '2026-12-31T12:00:00Z' }),
+      buildSummary({ id: 'paid-order', eventId: 'event-2', eventTitle: 'Event 2', status: 'Paid', heldUntilUtc: '2026-12-31T13:00:00Z' }),
     ]))
 
     const wrapper = mountPage()
@@ -87,10 +108,10 @@ describe('MyOrdersPage 我的訂單列表', () => {
     expect(wrapper.text()).toContain('已付款')
   })
 
-  // design.md 決策 1：列表頁不承擔操作，買家由「查看明細」進入明細頁操作。
+  // design.md 決策 1：列表頁不承擔操作，買家由「前往付款」進入明細頁操作。
   it('列表頁不提供確認付款或取消訂單操作', async () => {
     vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult([
-      { id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' },
+      buildSummary({ id: 'pending-order', eventId: 'event-1', eventTitle: 'Event 1', status: 'Pending', heldUntilUtc: '2026-12-31T12:00:00Z' }),
     ]))
 
     const wrapper = mountPage()
@@ -101,17 +122,17 @@ describe('MyOrdersPage 我的訂單列表', () => {
     expect(wrapper.text()).not.toContain('取消訂單')
   })
 
-  // 活動名稱由 Organizer 輸入，MUST 以表格 prop 或文字插值渲染（design.md 安全確認-前端）。
-  it('[BW-MYORDER-LIST-001] 活動名稱含 HTML 標籤時原樣以文字顯示，表格內不產生元素', async () => {
+  // 活動名稱由 Organizer 輸入，MUST 以文字插值渲染（design.md 安全確認-前端）。
+  it('[BW-MYORDER-LIST-001] 活動名稱含 HTML 標籤時原樣以文字顯示，卡片內不產生元素', async () => {
     vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult([
-      { id: 'order-1', eventId: 'event-1', eventTitle: '<img src=x onerror=alert(1)>', status: 'Paid', heldUntilUtc: '2026-12-31T12:00:00Z' },
+      buildSummary({ id: 'order-1', eventId: 'event-1', eventTitle: '<img src=x onerror=alert(1)>', status: 'Paid', heldUntilUtc: '2026-12-31T12:00:00Z' }),
     ]))
 
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('<img src=x onerror=alert(1)>')
-    expect(wrapper.find('.el-table__body img').exists()).toBe(false)
+    expect(wrapper.find('.order-card').text()).toContain('<img src=x onerror=alert(1)>')
+    expect(wrapper.find('.order-card img').exists()).toBe(false)
   })
 
   it('沒有訂單時顯示空清單提示', async () => {
@@ -143,7 +164,7 @@ describe('MyOrdersPage 分頁（order-list-pagination）', () => {
 
   function pageOf(page: number, totalCount = 45, count = 2) {
     return pagedResult(
-      Array.from({ length: count }, (_, index) => ({ id: `order-${page}-${index + 1}`, eventId: 'event-1', eventTitle: `Event ${page}-${index + 1}`, status: 'Paid', heldUntilUtc: '2026-12-31T12:00:00Z' })),
+      Array.from({ length: count }, (_, index) => buildSummary({ id: `order-${page}-${index + 1}`, eventId: 'event-1', eventTitle: `Event ${page}-${index + 1}`, status: 'Paid', heldUntilUtc: '2026-12-31T12:00:00Z' })),
       { page, totalCount },
     )
   }
@@ -155,7 +176,7 @@ describe('MyOrdersPage 分頁（order-list-pagination）', () => {
   }
 
   function rowTexts(wrapper: VueWrapper): string {
-    return wrapper.findAll('.el-table__body tr').map((row) => row.text()).join('|')
+    return wrapper.findAll('.order-card').map((row) => row.text()).join('|')
   }
 
   function activePage(wrapper: VueWrapper): string {
@@ -312,19 +333,106 @@ describe('MyOrdersPage 分頁（order-list-pagination）', () => {
   })
 })
 
+describe('MyOrdersPage 訂單資訊與付款入口（order-info-display）', () => {
+  const STATUSES = ['Pending', 'Paid', 'Cancelled', 'Expired', 'Refunded']
+  const HELD_MS = 60_000
+
+  // 以本地時間建構，斷言不受執行環境時區影響
+  function buildInfoOrder(status: string): MyOrderSummary {
+    return buildSummary({
+      id: `order-${status}`,
+      eventId: 'event-1',
+      eventTitle: `活動 ${status}`,
+      status,
+      heldUntilUtc: new Date(Date.now() + HELD_MS).toISOString(),
+      eventStartAtUtc: new Date(2027, 1, 14, 19, 0, 0).toISOString(),
+      ticketCount: 4,
+      totalAmount: 2700,
+      createdAtUtc: new Date(2026, 11, 24, 9, 5, 0).toISOString(),
+    })
+  }
+
+  async function mountWithAllStatuses(): Promise<VueWrapper> {
+    vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult(STATUSES.map(buildInfoOrder)))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.findAll('.order-card')).toHaveLength(STATUSES.length)
+    return wrapper
+  }
+
+  beforeEach(() => {
+    vi.mocked(ordersApi.getMyOrders).mockReset()
+    vi.mocked(ordersApi.confirmOrder).mockReset()
+  })
+
+  it('[BW-MYORDER-INFO-001] orderCard_ForEveryStatus_ShowsEventTimeTicketCountAmountAndCreatedAt', async () => {
+    const wrapper = await mountWithAllStatuses()
+
+    for (const card of wrapper.findAll('.order-card')) {
+      const values = card.findAll('dl > div').map((row) => [row.find('dt').text(), row.find('dd').text()])
+      expect(values).toEqual([
+        ['活動時間', '2027/2/14（週日） 19:00'],
+        ['張數', '4 張'],
+        ['金額', 'NT$2,700'],
+        ['下單時間', '2026/12/24（週四） 09:05'],
+      ])
+    }
+  })
+
+  it('[BW-MYORDER-INFO-002] orderLink_WhenPending_IsPrimaryPaymentEntry_OtherwiseViewDetail', async () => {
+    const wrapper = await mountWithAllStatuses()
+
+    const links = wrapper.findAll('.order-card').map((card) => {
+      const link = card.get('a')
+      return [link.text(), link.attributes('href'), link.classes().includes('el-button--primary')]
+    })
+    expect(links).toEqual([
+      ['前往付款', '/orders/order-Pending', true],
+      ['查看明細', '/orders/order-Paid', false],
+      ['查看明細', '/orders/order-Cancelled', false],
+      ['查看明細', '/orders/order-Expired', false],
+      ['查看明細', '/orders/order-Refunded', false],
+    ])
+    expect(wrapper.text()).not.toContain('確認付款')
+    expect(ordersApi.confirmOrder).not.toHaveBeenCalled()
+  })
+
+  it('[BW-MYORDER-INFO-003] orderLink_WhenCountdownElapsed_StaysPaymentEntry', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = await mountWithAllStatuses()
+
+      await vi.advanceTimersByTimeAsync(HELD_MS + 1000)
+
+      const pendingCard = wrapper.findAll('.order-card')[0]
+      expect(pendingCard.text()).toContain('付款期限已到')
+      expect(pendingCard.get('a').text()).toBe('前往付款')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // jsdom 不排版：實際寬度由瀏覽器量測（order-info-display tasks 3.2），這裡只擋住退回表格或拿掉換行。
+  it('[BW-MYORDER-INFO-005] orderList_UsesCardsAndWrapsLongEventTitle', () => {
+    expect(pageSource).not.toContain('<el-table')
+    expect(pageSource).toMatch(/\.order-card-title \{[^}]*overflow-wrap: anywhere;/)
+  })
+})
+
 describe('MyOrdersPage 待付款訂單倒數（countdown-hints）', () => {
   const NOW = new Date('2026-12-24T10:00:00Z')
   const getList = () => vi.mocked(ordersApi.getMyOrders)
 
   function buildOrder(id: string, status: string, remainingMs: number): MyOrderSummary {
-    return { id, eventId: 'event-1', eventTitle: id, status, heldUntilUtc: new Date(NOW.getTime() + remainingMs).toISOString() }
+    return buildSummary({ id, eventId: 'event-1', eventTitle: id, status, heldUntilUtc: new Date(NOW.getTime() + remainingMs).toISOString() })
   }
 
-  // el-table 依欄位內容渲染每列，以活動名稱找列，不依賴順序。
+  // 以活動名稱找卡片，不依賴順序。
   function countdownOf(wrapper: VueWrapper, orderId: string) {
-    const row = wrapper.findAll('.el-table__body tr').find((item) => item.text().includes(orderId))
-    if (!row) throw new Error(`找不到訂單列：${orderId}`)
-    return row.find('.hold-countdown')
+    const card = wrapper.findAll('.order-card').find((item) => item.text().includes(orderId))
+    if (!card) throw new Error(`找不到訂單卡片：${orderId}`)
+    return card.find('.hold-countdown')
   }
 
   beforeEach(() => {
@@ -370,7 +478,7 @@ describe('MyOrdersPage 待付款訂單倒數（countdown-hints）', () => {
     await vi.advanceTimersByTimeAsync(60_000)
 
     expect(countdownOf(wrapper, 'order-a').text()).toBe('付款期限已到')
-    expect(wrapper.find('.el-table__body .el-tag').text()).toBe('待付款')
+    expect(wrapper.find('.order-card .el-tag').text()).toBe('待付款')
     expect(getList()).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })

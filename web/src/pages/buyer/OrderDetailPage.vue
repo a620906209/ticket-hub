@@ -5,6 +5,7 @@ import OrderStatusTag from '../../components/OrderStatusTag.vue'
 import TicketStatusTag from '../../components/TicketStatusTag.vue'
 import { usePendingOrderActions } from '../../composables/usePendingOrderActions'
 import type { MyOrderItem } from '../../types/apiResponses'
+import { formatCurrency } from '../../utils/currency'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 
@@ -82,9 +83,32 @@ onBeforeUnmount(discardQrCode)
     <el-alert v-if="loadErrorMessage" :title="loadErrorMessage" type="error" show-icon class="page-alert" />
 
     <template v-if="order">
-      <p>訂單 Id：{{ order.id }}</p>
-      <p>活動：{{ order.eventTitle }}</p>
-      <p>狀態：<OrderStatusTag :status="order.status" /></p>
+      <dl class="order-info">
+        <div>
+          <dt>活動</dt>
+          <dd>{{ order.eventTitle }}</dd>
+        </div>
+        <div>
+          <dt>活動時間</dt>
+          <dd>{{ formatDateTimeWithWeekday(order.eventStartAtUtc) }}</dd>
+        </div>
+        <div>
+          <dt>狀態</dt>
+          <dd><OrderStatusTag :status="order.status" /></dd>
+        </div>
+        <div>
+          <dt>下單時間</dt>
+          <dd>{{ formatDateTimeWithWeekday(order.createdAtUtc) }}</dd>
+        </div>
+        <div>
+          <dt>訂單金額</dt>
+          <dd>{{ formatCurrency(order.totalAmount) }}</dd>
+        </div>
+        <div>
+          <dt>訂單編號</dt>
+          <dd>{{ order.id }}</dd>
+        </div>
+      </dl>
       <!-- 不用 el-alert：它帶 role="alert"，內容每秒改變會讓螢幕閱讀器反覆朗讀 -->
       <div v-if="canShowHeldUntil" class="payment-reminder">
         <p class="payment-reminder-title">{{ isHoldExpired ? '付款期限已到' : '請在期限內完成付款' }}</p>
@@ -121,6 +145,7 @@ onBeforeUnmount(discardQrCode)
         <p>票種：{{ item.ticketTypeName ?? '—' }}</p>
         <p>座位：{{ formatSeatLabel(item) }}</p>
         <p>數量：{{ item.quantity }}</p>
+        <p>單價：{{ formatCurrency(item.unitPrice) }}</p>
         <template v-if="item.tickets.length === 0">
           <p>尚未出票</p>
         </template>
@@ -158,6 +183,29 @@ onBeforeUnmount(discardQrCode)
 
 .page-alert {
   margin-bottom: 16px;
+}
+
+.order-info {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.order-info div {
+  display: flex;
+  gap: 12px;
+}
+
+.order-info dt {
+  flex: 0 0 4em;
+  color: var(--color-text-secondary);
+}
+
+.order-info dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .payment-reminder {
