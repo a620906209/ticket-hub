@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import RegisterPage from './RegisterPage.vue'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import * as authApi from '../../api/auth'
 import * as captchaApi from '../../api/captcha'
 
@@ -13,6 +13,13 @@ const pushMock = vi.fn()
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: pushMock }),
 }))
+
+const UNKNOWN_RESULT_ERRORS: Array<[string, unknown]> = [
+  ['逾時', new RequestTimeoutError()],
+  ['連線失敗', new TypeError('Failed to fetch')],
+  ['502', new ApiError(502, null)],
+  ['504', new ApiError(504, null)],
+]
 
 function mountPage() {
   return mount(RegisterPage, {
@@ -114,5 +121,36 @@ describe('RegisterPage', () => {
     expect(submitButton.attributes('disabled')).toBeDefined()
     expect((wrapper.find('input[type="email"]').element as HTMLInputElement).value).toBe('user@example.com')
     expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe('Password123')
+  })
+
+  it.each(UNKNOWN_RESULT_ERRORS)(
+    '[BW-AUTH-UNKNOWN-001] submit_WhenResultUnknown_ShowsMessageAndRenewsCaptcha（%s）',
+    async (_kind, error) => {
+      vi.mocked(authApi.register).mockRejectedValue(error)
+      const wrapper = mountPage()
+
+      await fillAndSubmit(wrapper)
+
+      expect(wrapper.text()).toContain('未收到註冊結果，帳號可能已建立。請先嘗試登入，無法登入時再重新註冊。')
+      const value = (selector: string, index = 0) => (wrapper.findAll(selector)[index].element as HTMLInputElement).value
+      expect(value('input[type="email"]')).toBe('user@example.com')
+      expect(value('input[type="password"]')).toBe('Password123')
+      expect(value('input[type="text"]', 0)).toBe('Alice')
+      expect(value('input[type="text"]', 1)).toBe('')
+      expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+      expect(authApi.register).toHaveBeenCalledTimes(1)
+      expect(pushMock).not.toHaveBeenCalled()
+    },
+  )
+
+  it('[WRT-UNKNOWN-002] submit_WhenServerRepliesFailure_KeepsMessageAndCaptcha', async () => {
+    vi.mocked(authApi.register).mockRejectedValue(new ApiError(500, null))
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.text()).toContain('API 請求失敗（狀態碼 500）')
+    expect((wrapper.findAll('input[type="text"]')[1].element as HTMLInputElement).value).toBe('TEST')
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(1)
   })
 })

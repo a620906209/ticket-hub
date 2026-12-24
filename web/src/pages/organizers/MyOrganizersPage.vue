@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import { getMyOrganizers, switchOrganizerContext } from '../../api/organizers'
 import { useAuthStore } from '../../stores/auth'
 import type { OrganizerSummary } from '../../types/apiResponses'
-import { toErrorMessage } from '../../utils/errors'
+import { toErrorMessage, toWriteErrorMessage } from '../../utils/errors'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -50,7 +50,7 @@ async function handleSwitch(organizer: OrganizerSummary): Promise<void> {
     authStore.applySwitchedAccessToken(result.accessToken)
     await router.push('/admin')
   } catch (switchError) {
-    ElMessage.error(toErrorMessage(switchError, '切換主辦方失敗'))
+    ElMessage.error(toWriteErrorMessage(switchError, '切換主辦方失敗', '未收到切換結果，請再切換一次。'))
   } finally {
     switchingId.value = ''
   }

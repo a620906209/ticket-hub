@@ -5,7 +5,7 @@ import { useRedemptionScanner, type ScanResultKind } from '../../composables/use
 type AlertType = 'success' | 'warning' | 'error' | 'info'
 
 const scanner = useRedemptionScanner()
-const { state, manualInputActive, scanResult, holderVerification, videoElement } = scanner
+const { state, manualInputActive, scanResult, holderVerification, unknownManualTicketId, videoElement } = scanner
 
 const manualTicketId = ref('')
 const manualFormatError = ref('')
@@ -27,17 +27,19 @@ const RESULT_TEXT: Record<ScanResultKind, string> = {
   'invalid-signature': '簽章驗證失敗',
   unrecognized: '無法辨識的票券內容',
   'system-error': '系統發生錯誤，請重試',
+  'unknown-result': '未收到核銷結果，這張票可能已核銷。請再核銷一次確認；若顯示已核銷過，可能就是這次核銷。',
 }
 
-// 只有成功／已核銷過屬於可預期的業務結果（role="status" polite）；其餘四種需要操作者留意，
+// 只有成功／已核銷過屬於可預期的業務結果（role="status" polite）；其餘需要操作者留意，
 // 用 role="alert" assertive 並搶佔焦點（決策 3）。
-const ASSERTIVE_RESULTS: ScanResultKind[] = ['not-found', 'invalid-signature', 'unrecognized', 'system-error']
+const ASSERTIVE_RESULTS: ScanResultKind[] = ['not-found', 'invalid-signature', 'unrecognized', 'system-error', 'unknown-result']
 
 const resultBannerType = computed<AlertType>(() => {
   switch (scanResult.value) {
     case 'success':
       return 'success'
     case 'already-redeemed':
+    case 'unknown-result':
       return 'warning'
     default:
       return 'error'
@@ -71,6 +73,15 @@ async function handleManualSubmit(): Promise<void> {
     manualTicketId.value = ''
   } finally {
     manualSubmitting.value = false
+  }
+}
+
+function handleContinue(): void {
+  // 恢復時 composable 會清除這個值，先取出再呼叫。
+  const ticketId = unknownManualTicketId.value
+  scanner.dismissResult()
+  if (ticketId) {
+    manualTicketId.value = ticketId
   }
 }
 
@@ -134,8 +145,8 @@ onUnmounted(scanner.unmount)
       tabindex="-1"
     >
       <el-alert :title="RESULT_TEXT[scanResult]" :type="resultBannerType" show-icon :closable="false" />
-      <el-button v-if="resultBannerIsAssertive" size="small" style="margin-top: 8px" @click="scanner.dismissResult">
-        立即繼續掃描
+      <el-button v-if="resultBannerIsAssertive" size="small" style="margin-top: 8px" @click="handleContinue">
+        {{ unknownManualTicketId ? '繼續手動輸入' : '立即繼續掃描' }}
       </el-button>
     </div>
 

@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from './auth'
-import { ApiError } from '../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../api/httpClient'
 import * as authApi from '../api/auth'
 
 vi.mock('../api/auth')
@@ -114,6 +114,19 @@ describe('auth store', () => {
     expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull()
   })
 
+  it('[WRT-TIMEOUT-008] refreshSession 的換發請求逾時，清空登入狀態並回傳 false', async () => {
+    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+    vi.mocked(authApi.refresh).mockRejectedValue(new RequestTimeoutError())
+
+    const store = useAuthStore()
+    const result = await store.refreshSession()
+
+    expect(result).toBe(false)
+    expect(store.accessToken).toBeNull()
+    expect(store.member).toBeNull()
+    expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull()
+  })
+
   it('bootstrapAsync 沒有 refreshToken 時直接視為未登入', async () => {
     const store = useAuthStore()
     await store.bootstrapAsync()
@@ -158,5 +171,38 @@ describe('auth store', () => {
     expect(store.isAuthenticated).toBe(false)
     expect(store.bootstrapError).toBe(true)
     expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('still-valid-refresh')
+  })
+
+  it.each([
+    ['逾時', new RequestTimeoutError()],
+    ['500', new ApiError(500, null)],
+  ])(
+    '[BW-AUTH-UNKNOWN-003／004] login_WhenProfileQueryFails_ThrowsAndLeavesNoSession（%s）',
+    async (_kind, error) => {
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-old')
+      vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+      vi.mocked(authApi.getMyProfile).mockRejectedValue(error)
+      const store = useAuthStore()
+
+      await expect(store.login('a@example.com', 'password123', 'token-1', 'TEST')).rejects.toBe(error)
+
+      expect(store.accessToken).toBeNull()
+      expect(store.member).toBeNull()
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBeNull()
+    },
+  )
+
+  // 查詢途中關閉或重新整理分頁，不可留下可換發的登入狀態。
+  it('[BW-AUTH-UNKNOWN-003] login_WhileProfileQueryIsPending_HasNotStoredRefreshToken', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+    let storedDuringQuery: string | null = 'not-called'
+    vi.mocked(authApi.getMyProfile).mockImplementation(async () => {
+      storedDuringQuery = localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)
+      return member
+    })
+
+    await useAuthStore().login('a@example.com', 'password123', 'token-1', 'TEST')
+
+    expect(storedDuringQuery).toBeNull()
   })
 })

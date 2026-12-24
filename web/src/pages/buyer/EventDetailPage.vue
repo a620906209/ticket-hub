@@ -18,7 +18,7 @@ import { useQueueAdmission } from '../../composables/useQueueAdmission'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
 import type { SelectedSeat } from '../../types/ui'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
-import { toErrorMessage } from '../../utils/errors'
+import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 import { formatCurrency } from '../../utils/currency'
 import { ORDER_HOLD_MINUTES } from '../../utils/orderHold'
 import { SEAT_PREVIEW_LIMIT, buildInvalidSelectionMessage, findInvalidSelections } from '../../utils/invalidSelections'
@@ -174,6 +174,8 @@ const queueAnnouncement = useQueueWaitingAnnouncement(() => queueStatus.value, (
 const hasAdmissionExpiredDuringStay = ref(false)
 // 下單成功會用掉入場資格，之後查到的 Expired 是更早的紀錄，不是這次的資格到期。
 let isAdmissionUsedByOrder = false
+// 結果不明且重新載入也失敗時，之後按「重試」仍要沿用結果不明的訊息，不能改說「已無法購買」。
+let isOrderResultUnknown = false
 const admissionPromptText = computed(() => {
   if (isAdmissionShown.value) {
     return isAdmissionElapsed.value ? '入場時間已到，請盡快送出訂單' : '輪到你了，請在時間內選位並送出訂單'
@@ -679,6 +681,8 @@ async function refreshQueueStatus(): Promise<void> {
   try {
     try {
       const latestStatus = await getMyQueueStatus(eventId)
+      // 仍為已入場代表這次資格沒有被結果不明的訂單用掉，之後到期要照常說明。
+      if (latestStatus.status === 'Admitted') isAdmissionUsedByOrder = false
       // 下單被拒時頁面頂端已說明資格逾時，不重複顯示。
       if (
         queueStatus.value?.status === 'Admitted' &&
@@ -760,6 +764,10 @@ async function handleJoinQueue(): Promise<void> {
       void refreshCaptcha()
       return
     }
+    if (isUnknownResult(error)) {
+      await resolveUnknownJoinResult()
+      return
+    }
     // 後端在驗證碼核對通過（已消耗）之後仍可能因其他原因失敗（活動狀態衝突、DB/Redis 例外），
     // 前端無法分辨驗證碼是否已被消耗，一律換發；未消耗的情形（例如 429）只是多一次請求，無副作用。
     showPageError(toErrorMessage(error, '加入排隊失敗'))
@@ -768,6 +776,20 @@ async function handleJoinQueue(): Promise<void> {
   } finally {
     joiningQueue.value = false
   }
+}
+
+// 可能已加入排隊：以重新查詢的狀態為準，仍停在加入畫面才請買家再加入一次。
+async function resolveUnknownJoinResult(): Promise<void> {
+  captchaAnswer.value = ''
+  captchaToken.value = ''
+  await refreshQueueStatus()
+  if (showJoinPrompt.value) {
+    // 查詢失敗的訊息由這則取代：買家要知道的是能不能再加入一次。
+    showPageError(JOIN_RESULT_UNKNOWN_MESSAGE)
+    void refreshCaptcha()
+    return
+  }
+  hasAdmissionExpiredDuringStay.value = false
 }
 
 function isNotFoundError(error: unknown): boolean {
@@ -867,7 +889,11 @@ async function handleRetryLoad(): Promise<void> {
   submitting.value = true
   try {
     const invalidSelectionMessage = await reloadAndRemoveInvalidSelections()
-    if (invalidSelectionMessage) actionErrorMessage.value = invalidSelectionMessage
+    if (isOrderResultUnknown) {
+      showUnknownOrderResult(invalidSelectionMessage !== '')
+    } else if (invalidSelectionMessage) {
+      actionErrorMessage.value = invalidSelectionMessage
+    }
   } finally {
     submitting.value = false
   }
@@ -880,6 +906,38 @@ function buildOrderFailureMessage(error: unknown, invalidSelectionMessage: strin
   }
   const message = toErrorMessage(error, '下單失敗，可能有座位已被搶先鎖定或售出，請重新選擇')
   return invalidSelectionMessage ? `${message} ${invalidSelectionMessage}` : message
+}
+
+// 訂單可能已成立：不說「下單失敗」，也不逐項說明失效原因，因為座位可能就是被這筆訂單保留。
+async function handleUnknownOrderResult(): Promise<void> {
+  isOrderResultUnknown = true
+  isAdmissionUsedByOrder = true
+  const hadLeftBeforeReload = hasLeftPage
+  if (hadLeftBeforeReload) notifyUnknownOrderResult()
+  await returnToSelectionStep()
+  const invalidSelectionMessage = await reloadAndRemoveInvalidSelections()
+  // 重新載入最長等 30 秒，買家在這段期間離開就看不到頁面上的訊息。
+  if (hasLeftPage && !hadLeftBeforeReload) notifyUnknownOrderResult()
+  showUnknownOrderResult(invalidSelectionMessage !== '')
+}
+
+function notifyUnknownOrderResult(): void {
+  ElMessage.warning({ message: ORDER_RESULT_UNKNOWN_MESSAGE, duration: 10_000, showClose: true })
+}
+
+function showUnknownOrderResult(hasRemovedSelections: boolean): void {
+  const message = hasRemovedSelections
+    ? `${ORDER_RESULT_UNKNOWN_MESSAGE}${REMOVED_BY_UNKNOWN_ORDER_NOTE}`
+    : ORDER_RESULT_UNKNOWN_MESSAGE
+  // 排隊畫面與查無活動時沒有結帳列，訊息只能放在頁面頂端。
+  if (event.value === null || showJoinPrompt.value || showQueueWaiting.value) {
+    actionErrorMessage.value = ''
+    // 載入失敗的訊息附帶「重試」，用 showPageError 覆蓋會讓買家無法重新載入，所以接在它後面。
+    if (isLoadFailed.value && errorMessage.value !== '') errorMessage.value = `${errorMessage.value} ${message}`
+    else showPageError(message)
+  } else {
+    actionErrorMessage.value = message
+  }
 }
 
 // 送出前重新加總，不只依賴各輸入元件的 max 屬性把關（design.md 決策 3 風險緩解）。
@@ -908,6 +966,9 @@ function handleBackToSelection(): void {
 }
 
 const KEPT_AFTER_CONFLICT_MESSAGE = '下單失敗，部分座位或票券可能已無法購買；你的選擇已保留，請稍後再試一次'
+const ORDER_RESULT_UNKNOWN_MESSAGE = '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+const REMOVED_BY_UNKNOWN_ORDER_NOTE = '部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。'
+const JOIN_RESULT_UNKNOWN_MESSAGE = '未收到加入排隊的結果，請再加入一次；若先前已加入，不會影響原本的順位。'
 const ORDER_PLACED_MESSAGE = '訂單已建立，請到「我的訂單」完成付款'
 
 async function openOrderDetailAfterOrderPlaced(orderId: string): Promise<void> {
@@ -943,6 +1004,7 @@ async function handleConfirmOrder(): Promise<void> {
   submitting.value = true
   errorMessage.value = ''
   actionErrorMessage.value = ''
+  isOrderResultUnknown = false
   try {
     const { id } = await placeOrder([
       ...selectedSeats.value.map((s) => ({ eventSeatId: s.eventSeatId, ticketTypeId: s.ticketTypeId })),
@@ -1004,6 +1066,10 @@ async function handleConfirmOrder(): Promise<void> {
     }
     if (salesWindowErrorTitle === 'SalesNotOpen') {
       actionErrorMessage.value = SALES_NOT_OPEN_MESSAGE
+      return
+    }
+    if (isUnknownResult(error)) {
+      await handleUnknownOrderResult()
       return
     }
     // 其餘失敗（座位被搶、計數庫存於送出當下已變動、後端其他驗證失敗）：重新載入後只移除已無法購買的選擇。

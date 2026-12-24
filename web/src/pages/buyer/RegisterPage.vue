@@ -7,7 +7,7 @@ import { ApiError } from '../../api/httpClient'
 import { register } from '../../api/auth'
 import { useCaptcha } from '../../composables/useCaptcha'
 import { emailRules, maxLengthRule, passwordRules, requiredRule } from '../../utils/validators'
-import { toErrorMessage } from '../../utils/errors'
+import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 
 const router = useRouter()
 const {
@@ -25,6 +25,8 @@ const rules = {
   displayName: [requiredRule('請輸入顯示名稱'), maxLengthRule(100, '顯示名稱長度不可超過 100 字')],
   captchaAnswer: [requiredRule('請輸入驗證碼')],
 }
+
+const UNKNOWN_RESULT_MESSAGE = '未收到註冊結果，帳號可能已建立。請先嘗試登入，無法登入時再重新註冊。'
 
 const submitting = ref(false)
 const errorMessage = ref('')
@@ -49,6 +51,13 @@ async function handleSubmit(): Promise<void> {
     // 也會回傳 400，若只依狀態碼判斷會被誤判成驗證碼錯誤，導致誤清空驗證碼輸入並不必要地換發新圖。
     if (error instanceof ApiError && error.problem?.title === 'CaptchaInvalid') {
       errorMessage.value = toErrorMessage(error, '驗證碼錯誤，請重新輸入')
+      form.captchaAnswer = ''
+      void refreshCaptcha()
+      return
+    }
+    if (isUnknownResult(error)) {
+      // 驗證碼為一次性，這次請求可能已消耗它。
+      errorMessage.value = UNKNOWN_RESULT_MESSAGE
       form.captchaAnswer = ''
       void refreshCaptcha()
       return

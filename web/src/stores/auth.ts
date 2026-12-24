@@ -48,8 +48,16 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(email: string, password: string, captchaToken: string, captchaAnswer: string): Promise<void> {
     const tokens = await authApi.login(email, password, captchaToken, captchaAnswer)
     accessToken.value = tokens.accessToken
+    try {
+      member.value = await authApi.getMyProfile()
+    } catch (error) {
+      // 留著 token 的話，畫面停在登入頁、重新整理卻已登入，共用電腦上的下一位使用者可取得帳號。
+      clearSession()
+      clearStoredRefreshToken()
+      throw error
+    }
+    // 查詢成功後才寫入：查詢途中關閉或重新整理分頁也不會留下登入狀態。
     storeRefreshToken(tokens.refreshToken)
-    member.value = await authApi.getMyProfile()
   }
 
   async function logout(): Promise<void> {

@@ -6,7 +6,7 @@ import type { FormInstance } from 'element-plus'
 import { applyForOrganizer, switchOrganizerContext } from '../../api/organizers'
 import { useAuthStore } from '../../stores/auth'
 import { maxLengthRule, requiredRule } from '../../utils/validators'
-import { toErrorMessage } from '../../utils/errors'
+import { toWriteErrorMessage } from '../../utils/errors'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -16,6 +16,7 @@ const form = reactive({ name: '' })
 const rules = {
   name: [requiredRule('請輸入主辦方名稱'), maxLengthRule(100, '主辦方名稱長度不可超過 100 字')],
 }
+const UNKNOWN_RESULT_MESSAGE = '未收到申請結果，申請可能已送出。請先到「我的主辦方」確認，再決定是否重新申請。'
 const submitting = ref(false)
 const error = ref('')
 
@@ -49,7 +50,7 @@ async function handleSubmit(): Promise<void> {
     ElMessage.success('申請已送出，待平台審核')
     await router.push({ name: 'my-organizers' })
   } catch (submitError) {
-    error.value = toErrorMessage(submitError, '申請建立主辦方失敗')
+    error.value = toWriteErrorMessage(submitError, '申請建立主辦方失敗', UNKNOWN_RESULT_MESSAGE)
   } finally {
     submitting.value = false
   }

@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import EventCreatePage from './EventCreatePage.vue'
 import * as adminApi from '../../api/admin'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { VenueDetail } from '../../types/apiResponses'
 
 vi.mock('../../api/admin')
@@ -575,5 +575,61 @@ describe('EventCreatePage 驗證失敗回應（validation-error-fields）', () =
 
     expect(wrapper.find('.el-alert').text()).toContain('活動名稱過長。')
     expect(wrapper.text()).not.toContain('欄位層級訊息不應被顯示')
+  })
+})
+
+const UNKNOWN_RESULTS = [
+  { kind: '逾時', error: () => new RequestTimeoutError() },
+  { kind: '網路中斷', error: () => new TypeError('Failed to fetch') },
+  { kind: '502', error: () => new ApiError(502, null) },
+  { kind: '504', error: () => new ApiError(504, null) },
+]
+
+describe('EventCreatePage 建立結果不明（api-request-timeout）', () => {
+  const UNKNOWN_MESSAGE = '未收到建立結果，活動可能已建立。請先到活動列表確認，再決定是否重新建立。'
+
+  beforeEach(() => {
+    pushMock.mockReset()
+    vi.mocked(adminApi.createEvent).mockReset()
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
+    vi.mocked(adminApi.getVenueById).mockResolvedValue({
+      id: 'venue-a',
+      name: 'Venue A',
+      seatMaps: [{ id: 'seatmap-1', seatCount: 10 }],
+    })
+  })
+
+  async function submitFilledForm() {
+    const wrapper = mountPage()
+    await flushPromises()
+    const [venueSelect, seatMapSelect] = wrapper.findAll('select')
+    await venueSelect.setValue('venue-a')
+    await flushPromises()
+    await seatMapSelect.setValue('seatmap-1')
+    await wrapper.find('input[maxlength="200"]').setValue('Concert')
+    await wrapper.findComponent(ElDatePickerStub).setValue('2026-12-31T20:00')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    return wrapper
+  }
+
+  it.each(UNKNOWN_RESULTS)('[AWU-WRITE-UNKNOWN-001] createEvent_WhenResultUnknown_KeepsFormAndAsksToCheckList（$kind）', async ({ error }) => {
+    vi.mocked(adminApi.createEvent).mockRejectedValue(error())
+
+    const wrapper = await submitFilledForm()
+
+    expect(wrapper.find('.el-alert').text()).toContain(UNKNOWN_MESSAGE)
+    expect((wrapper.find('input[maxlength="200"]').element as HTMLInputElement).value).toBe('Concert')
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(adminApi.createEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('[AWU-WRITE-UNKNOWN-001] createEvent_When500_KeepsExistingFailureMessage', async () => {
+    vi.mocked(adminApi.createEvent).mockRejectedValue(new ApiError(500, { status: 500, detail: '伺服器錯誤。' }))
+
+    const wrapper = await submitFilledForm()
+
+    expect(wrapper.find('.el-alert').text()).toContain('伺服器錯誤。')
+    expect(wrapper.text()).not.toContain(UNKNOWN_MESSAGE)
   })
 })

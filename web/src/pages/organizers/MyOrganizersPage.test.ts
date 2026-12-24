@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import MyOrganizersPage from './MyOrganizersPage.vue'
 import * as organizersApi from '../../api/organizers'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { OrganizerSummary } from '../../types/apiResponses'
 
 vi.mock('../../api/organizers')
@@ -108,5 +109,53 @@ describe('MyOrganizersPage 我的主辦方清單', () => {
     expect(wrapper.find('.el-alert').exists()).toBe(false)
     expect(wrapper.text()).toContain('尚未加入任何主辦方')
     expect(wrapper.findComponent({ name: 'RouterLink' }).exists()).toBe(true)
+  })
+})
+
+const UNKNOWN_RESULTS = [
+  { kind: '逾時', error: () => new RequestTimeoutError() },
+  { kind: '網路中斷', error: () => new TypeError('Failed to fetch') },
+  { kind: '502', error: () => new ApiError(502, null) },
+  { kind: '504', error: () => new ApiError(504, null) },
+]
+
+describe('MyOrganizersPage 切換結果不明（api-request-timeout）', () => {
+  const UNKNOWN_MESSAGE = '未收到切換結果，請再切換一次。'
+
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    pushMock.mockReset()
+    applySwitchedAccessTokenMock.mockReset()
+    getCurrentRefreshTokenMock.mockReturnValue('current-refresh-token')
+    vi.mocked(organizersApi.getMyOrganizers).mockResolvedValue([{ id: 'org-1', name: 'Approved Org', status: 'Approved' }])
+    vi.mocked(organizersApi.switchOrganizerContext).mockReset()
+  })
+
+  async function switchOrganizer() {
+    const wrapper = mountPage()
+    await flushPromises()
+    await findSwitchButtons(wrapper)[0].trigger('click')
+    await flushPromises()
+  }
+
+  it.each(UNKNOWN_RESULTS)('[AWU-WRITE-UNKNOWN-004] switch_WhenResultUnknown_StaysAndAsksToSwitchAgain（$kind）', async ({ error }) => {
+    const errorSpy = vi.spyOn(ElMessage, 'error')
+    vi.mocked(organizersApi.switchOrganizerContext).mockRejectedValue(error())
+
+    await switchOrganizer()
+
+    expect(errorSpy).toHaveBeenCalledExactlyOnceWith(UNKNOWN_MESSAGE)
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(applySwitchedAccessTokenMock).not.toHaveBeenCalled()
+    expect(organizersApi.switchOrganizerContext).toHaveBeenCalledTimes(1)
+  })
+
+  it('[AWU-WRITE-UNKNOWN-004] switch_When403_KeepsExistingFailureMessage', async () => {
+    const errorSpy = vi.spyOn(ElMessage, 'error')
+    vi.mocked(organizersApi.switchOrganizerContext).mockRejectedValue(new ApiError(403, { status: 403, detail: '沒有權限。' }))
+
+    await switchOrganizer()
+
+    expect(errorSpy).toHaveBeenCalledExactlyOnceWith('沒有權限。')
   })
 })

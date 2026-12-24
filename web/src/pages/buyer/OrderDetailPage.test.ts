@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderDetailPage from './OrderDetailPage.vue'
 import pageSource from './OrderDetailPage.vue?raw'
 import * as ordersApi from '../../api/orders'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { MyOrderDetail } from '../../types/apiResponses'
 import {
   HELD_UNTIL_UTC,
@@ -677,6 +677,178 @@ describe('OrderDetailPage 訂單明細', () => {
       )
       expect(wrapper.text()).toContain('訂單編號order-b')
       expect(wrapper.text()).toContain('已付款')
+    })
+    // 逾時或連線中斷時付款／取消可能已在後端完成：以重新查詢的狀態為準，不能直接說失敗讓買家重做。
+    describe('結果不明', () => {
+      const UNKNOWN_RESULT_ERRORS = [
+        { kind: '逾時', error: () => new RequestTimeoutError() },
+        { kind: '連線失敗', error: () => new TypeError('Failed to fetch') },
+        { kind: '502', error: () => new ApiError(502, null) },
+        { kind: '504', error: () => new ApiError(504, null) },
+      ]
+      const ACTIONS = [
+        {
+          button: '確認付款',
+          api: () => vi.mocked(ordersApi.confirmOrder),
+          targetStatus: 'Paid',
+          successMessage: '付款成功，票券已出票',
+          failureMessage: '確認付款失敗',
+          unknownMessage: '未收到付款結果，付款可能已完成。請稍後重新整理頁面確認訂單狀態，再決定是否重新付款。',
+          otherStatuses: ['Expired', 'Cancelled'],
+        },
+        {
+          button: '取消訂單',
+          api: () => vi.mocked(ordersApi.cancelOrder),
+          targetStatus: 'Cancelled',
+          successMessage: '訂單已取消',
+          failureMessage: '取消訂單失敗',
+          unknownMessage: '未收到取消結果，訂單可能已取消。請稍後重新整理頁面確認訂單狀態，再決定是否再次取消。',
+          otherStatuses: ['Paid', 'Expired'],
+        },
+      ]
+      const STATUS_TEXT: Record<string, string> = { Paid: '已付款', Cancelled: '已取消', Expired: '已逾時' }
+      const CASES = ACTIONS.flatMap((action) => UNKNOWN_RESULT_ERRORS.map((failure) => ({ ...action, ...failure })))
+
+      function buildOrderWithStatus(status: string): MyOrderDetail {
+        return status === 'Paid' ? buildPaidOrder() : buildPendingOrder({ status })
+      }
+
+      function errorTitles(wrapper: Awaited<ReturnType<typeof mountDetailPage>>['wrapper']): string[] {
+        return wrapper.findAll('.el-alert--error .el-alert__title').map((title) => title.text())
+      }
+
+      async function pressAction(wrapper: Awaited<ReturnType<typeof mountDetailPage>>['wrapper'], button: string) {
+        await findButton(wrapper, button)!.trigger('click')
+        await flushPromises()
+      }
+
+      beforeEach(() => {
+        vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+      })
+
+      it.each(CASES)(
+        '[BW-PENDING-UNKNOWN-001／005] action_WhenResultUnknownButCompleted_ShowsSuccess（$button，$kind）',
+        async ({ button, api, error, targetStatus, successMessage }) => {
+          vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildPendingOrder())
+            .mockResolvedValue(buildOrderWithStatus(targetStatus))
+          api().mockRejectedValue(error())
+          const { wrapper } = await mountDetailPage()
+
+          await pressAction(wrapper, button)
+
+          expect(ElMessage.success).toHaveBeenCalledExactlyOnceWith(successMessage)
+          expect(errorTitles(wrapper)).toEqual([])
+          expect(wrapper.text()).toContain(STATUS_TEXT[targetStatus])
+          expectNoPendingActions(wrapper)
+          expect(api()).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it.each(CASES)(
+        '[BW-PENDING-UNKNOWN-002] action_WhenResultUnknownAndStillPending_ShowsUnknownMessage（$button，$kind）',
+        async ({ button, api, error, unknownMessage }) => {
+          vi.mocked(ordersApi.getMyOrderDetail).mockResolvedValue(buildPendingOrder())
+          api().mockRejectedValue(error())
+          const { wrapper } = await mountDetailPage()
+
+          await pressAction(wrapper, button)
+
+          expect(errorTitles(wrapper)).toEqual([unknownMessage])
+          expect(ElMessage.success).not.toHaveBeenCalled()
+          expect(isButtonDisabled(wrapper, '確認付款')).toBe(false)
+          expect(isButtonDisabled(wrapper, '取消訂單')).toBe(false)
+          expect(api()).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it.each(CASES)(
+        '[BW-PENDING-UNKNOWN-003] action_WhenResultUnknownAndRefreshFails_ShowsBothMessages（$button，$kind）',
+        async ({ button, api, error, unknownMessage }) => {
+          vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildPendingOrder())
+            .mockRejectedValue(new TypeError('Failed to fetch'))
+          api().mockRejectedValue(error())
+          const { wrapper } = await mountDetailPage()
+
+          await pressAction(wrapper, button)
+
+          expect(errorTitles(wrapper)).toContain(unknownMessage)
+          expect(errorTitles(wrapper)).toContain('載入訂單明細失敗')
+          expect(findButton(wrapper, '重新整理')).toBeDefined()
+          expect(ElMessage.success).not.toHaveBeenCalled()
+          expectNoPendingActions(wrapper)
+          expect(api()).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it.each(CASES.flatMap((testCase) => testCase.otherStatuses.map((status) => ({ ...testCase, status }))))(
+        '[BW-PENDING-UNKNOWN-004] action_WhenResultUnknownButOrderInOtherStatus_ShowsFailure（$button，$status，$kind）',
+        async ({ button, api, error, status, failureMessage }) => {
+          vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildPendingOrder())
+            .mockResolvedValue(buildOrderWithStatus(status))
+          api().mockRejectedValue(error())
+          const { wrapper } = await mountDetailPage()
+
+          await pressAction(wrapper, button)
+
+          expect(errorTitles(wrapper)).toEqual([failureMessage])
+          expect(ElMessage.success).not.toHaveBeenCalled()
+          expect(wrapper.text()).toContain(STATUS_TEXT[status])
+          expect(api()).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it('[WRT-UNKNOWN-002] confirmPayment_WhenServerRepliesFailureButOrderPaid_StillShowsFailure', async () => {
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildPendingOrder())
+          .mockResolvedValue(buildPaidOrder())
+        vi.mocked(ordersApi.confirmOrder).mockRejectedValue(new ApiError(500, { detail: '伺服器發生錯誤' }))
+        const { wrapper } = await mountDetailPage()
+
+        await pressAction(wrapper, '確認付款')
+
+        expect(errorTitles(wrapper)).toEqual(['伺服器發生錯誤'])
+        expect(ElMessage.success).not.toHaveBeenCalled()
+      })
+
+      // 重新查詢最長等 30 秒：這段期間換了訂單，畫面上的狀態屬於另一筆，不能拿來判斷舊操作。
+      it('[BW-PENDING-013] confirmPayment_WhenOrderSwitchedDuringUnknownRefresh_ShowsNothing', async () => {
+        const refreshA = createDeferred<MyOrderDetail>()
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildPendingOrder({ id: 'order-a' }))
+          .mockReturnValueOnce(refreshA.promise)
+          .mockResolvedValue(buildPaidOrder({ id: 'order-b' }))
+        vi.mocked(ordersApi.confirmOrder).mockRejectedValue(new RequestTimeoutError())
+        const { wrapper, router } = await mountDetailPage('/orders/order-a')
+
+        await pressAction(wrapper, '確認付款')
+        await router.push('/orders/order-b')
+        await flushPromises()
+        refreshA.resolve(buildPaidOrder({ id: 'order-a' }))
+        await flushPromises()
+
+        expect(ElMessage.success).not.toHaveBeenCalled()
+        expect(errorTitles(wrapper)).toEqual([])
+        expect(wrapper.text()).toContain('訂單編號order-b')
+      })
+
+      it('[BW-PENDING-013] confirmPayment_WhenUnmountedDuringUnknownRefresh_ShowsNothing', async () => {
+        const refresh = createDeferred<MyOrderDetail>()
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildPendingOrder())
+          .mockReturnValueOnce(refresh.promise)
+        vi.mocked(ordersApi.confirmOrder).mockRejectedValue(new RequestTimeoutError())
+        const { wrapper } = await mountDetailPage()
+
+        await pressAction(wrapper, '確認付款')
+        wrapper.unmount()
+        refresh.resolve(buildPaidOrder())
+        await flushPromises()
+
+        expect(ElMessage.success).not.toHaveBeenCalled()
+      })
     })
   })
 
