@@ -1254,6 +1254,97 @@ describe('EventDetailPage 熱門搶購模式排隊（本次新增）', () => {
     expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(2)
   })
 
+  // 只有 placeholder 時，螢幕閱讀器與語音輸入找不到欄位名稱，開始輸入後提示也會消失。
+  it('BW-QUEUE-A11Y-001：加入排隊的驗證碼欄位有關聯且可見的標籤「驗證碼輸入」', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const labels = Array.from((captchaAnswerInput(wrapper).element as HTMLInputElement).labels ?? [])
+    expect(labels.map((label) => label.textContent?.trim())).toEqual(['驗證碼輸入'])
+    expect(labels[0].classList.contains('visually-hidden')).toBe(false)
+  })
+
+  function queueAnnouncement(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.queue-announcement')
+  }
+
+  // 朗讀區域必須先存在、內容後變動才會被念出，因此驗證的是「同一個元素」的內容變化。
+  it('BW-QUEUE-A11Y-002：加入排隊後，原本就存在的朗讀區域改為前方等待人數', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus)
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+      .mockResolvedValue(buildQueueStatus({ status: 'Waiting', waitingCount: 12 }))
+    vi.mocked(queueApi.joinQueue).mockResolvedValue({ id: 'entry-1' })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(queueAnnouncement(wrapper).exists()).toBe(true)
+    expect(queueAnnouncement(wrapper).attributes('role')).toBe('status')
+    expect(queueAnnouncement(wrapper).text()).toBe('')
+    const regionBeforeJoin = queueAnnouncement(wrapper).element
+
+    await captchaAnswerInput(wrapper).setValue('TEST')
+    await joinQueueButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(queueAnnouncement(wrapper).element).toBe(regionBeforeJoin)
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 12 人等待')
+  })
+
+  // 每 5 秒查詢一次，若每次都朗讀，買家幾乎聽不到頁面其他內容。
+  it('BW-QUEUE-A11Y-003：等待期間畫面人數每次更新，朗讀內容至少間隔 30 秒才更新', async () => {
+    vi.useFakeTimers()
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    let waitingCount = 100
+    vi.mocked(queueApi.getMyQueueStatus).mockImplementation(() =>
+      Promise.resolve(buildQueueStatus({ status: 'Waiting', waitingCount: waitingCount-- })),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 100 人等待')
+
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(wrapper.find('.queue-waiting-panel').text()).toContain('目前前方還有 95 人等待')
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 100 人等待')
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 94 人等待')
+
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 94 人等待')
+  })
+
+  it('BW-QUEUE-A11Y-004：不再等待時清空朗讀內容；再次排隊時立即朗讀新的人數', async () => {
+    vi.useFakeTimers()
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus)
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Waiting', waitingCount: 1 }))
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Admitted' }))
+      .mockResolvedValue(buildQueueStatus({ status: 'Waiting', waitingCount: 8 }))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(403, { status: 403, title: 'QueueAdmissionRequired' }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 1 人等待')
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(queueAnnouncement(wrapper).text()).toBe('')
+
+    await wrapper.find('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中，目前前方還有 8 人等待')
+  })
+
+  it('BW-QUEUE-A11Y-005：伺服器未回傳等待人數時，朗讀內容為「排隊中」', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'Waiting', waitingCount: null }))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(queueAnnouncement(wrapper).text()).toBe('排隊中')
+  })
+
   it('BW-QUEUE-003：排隊狀態由 Waiting 轉為 Admitted 後，停止輪詢並開放選位與下單', async () => {
     vi.useFakeTimers()
     vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
