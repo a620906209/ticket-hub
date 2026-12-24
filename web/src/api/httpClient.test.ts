@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApiError,
+  RequestTimeoutError,
   authorizedRequest,
   configureHttpClientAuth,
   configureHttpClientRefresh,
@@ -254,5 +255,253 @@ describe('authorizedRequest single-flight 換發', () => {
 
     await expect(authorizedRequest('/events')).rejects.toMatchObject({ status: 401 })
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('請求逾時與取消', () => {
+  const GET_TIMEOUT = 30_000
+  const WRITE_TIMEOUT = 90_000
+
+  type Outcome = { value: unknown } | { error: unknown }
+
+  /** 記錄結果而不等待，讓假計時器可以逐步推進 */
+  function track(promise: Promise<unknown>): { outcome: Outcome | null } {
+    const state: { outcome: Outcome | null } = { outcome: null }
+    promise.then(
+      (value) => (state.outcome = { value }),
+      (error: unknown) => (state.outcome = { error }),
+    )
+    return state
+  }
+
+  /** 與瀏覽器相同：請求中止時以 signal 的原因結束 */
+  function rejectOnAbort(signal: AbortSignal | null | undefined): Promise<never> {
+    return new Promise((_resolve, reject) => {
+      if (signal?.aborted) reject(signal.reason)
+      signal?.addEventListener('abort', () => reject(signal.reason))
+    })
+  }
+
+  function neverResponds(_url: unknown, init?: RequestInit): Promise<Response> {
+    return rejectOnAbort(init?.signal)
+  }
+
+  function respondAfter(delay: number, response: () => Response) {
+    return (_url: unknown, init?: RequestInit): Promise<Response> =>
+      Promise.race([
+        new Promise<Response>((resolve) => setTimeout(() => resolve(response()), delay)),
+        rejectOnAbort(init?.signal),
+      ])
+  }
+
+  /** 標頭已到、內容一直讀不完 */
+  function stalledBody(status: number, delay = 0) {
+    return (url: unknown, init?: RequestInit): Promise<Response> => {
+      const response = new Response('{}', { status, headers: { 'content-type': 'application/json' } })
+      const stalled = () => rejectOnAbort(init?.signal)
+      Object.assign(response, { json: stalled, blob: stalled })
+      return respondAfter(delay, () => response)(url, init)
+    }
+  }
+
+  const unauthorized = () => jsonResponse(401, { status: 401, detail: 'expired' })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn())
+    configureHttpClientAuth(() => 'token')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    configureHttpClientAuth(() => null)
+    configureHttpClientRefresh(() => Promise.resolve(false))
+  })
+
+  it.each([
+    { method: 'GET', limit: GET_TIMEOUT },
+    { method: 'POST', limit: WRITE_TIMEOUT },
+    { method: 'PUT', limit: WRITE_TIMEOUT },
+    { method: 'PATCH', limit: WRITE_TIMEOUT },
+    { method: 'DELETE', limit: WRITE_TIMEOUT },
+  ] as const)('[WRT-TIMEOUT-001][WRT-TIMEOUT-002] $method 在 $limit 毫秒時才逾時，且不自動重送', async ({ method, limit }) => {
+    vi.mocked(fetch).mockImplementation(neverResponds)
+    const state = track(authorizedRequest('/events', { method }))
+
+    await vi.advanceTimersByTimeAsync(limit - 1)
+    expect(state.outcome).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.outcome).toEqual({ error: expect.any(RequestTimeoutError) })
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT * 2)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('[WRT-TIMEOUT-001] 沒有指定 method 時視為 GET', async () => {
+    vi.mocked(fetch).mockImplementation(neverResponds)
+    const state = track(request('/events'))
+
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT)
+
+    expect(state.outcome).toEqual({ error: expect.any(RequestTimeoutError) })
+  })
+
+  it.each([
+    { kind: 'JSON', send: () => request('/events') },
+    { kind: '二進位', send: () => requestBlob('/tickets/1/qrcode') },
+  ])('[WRT-TIMEOUT-003] 第 20 秒收到標頭、$kind 內容停住時，仍在送出後 30 秒逾時', async ({ send }) => {
+    vi.mocked(fetch).mockImplementation(stalledBody(200, 20_000))
+    const state = track(send())
+
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT - 1)
+    expect(state.outcome).toBeNull()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(state.outcome).toEqual({ error: expect.any(RequestTimeoutError) })
+  })
+
+  it('[WRT-TIMEOUT-004] 409 的內容停住時以狀態碼 409 結束，不視為逾時', async () => {
+    vi.mocked(fetch).mockImplementation(stalledBody(409))
+    const state = track(request('/orders', { method: 'POST' }))
+
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT)
+
+    expect(state.outcome).toEqual({ error: expect.any(ApiError) })
+    expect(state.outcome).toMatchObject({ error: { status: 409 } })
+  })
+
+  it('[WRT-TIMEOUT-005] 401 的內容停住時，到達上限後換發一次並重送', async () => {
+    const refreshHandler = vi.fn().mockResolvedValue(true)
+    configureHttpClientRefresh(refreshHandler)
+    vi.mocked(fetch)
+      .mockImplementationOnce(stalledBody(401))
+      .mockImplementationOnce(async () => jsonResponse(200, { ok: true }))
+    const state = track(authorizedRequest('/events'))
+
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT)
+
+    expect(state.outcome).toEqual({ value: { ok: true } })
+    expect(refreshHandler).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('[WRT-TIMEOUT-006] 換發後重送重新計時，合計超過 30 秒仍成功', async () => {
+    configureHttpClientRefresh(() => Promise.resolve(true))
+    vi.mocked(fetch)
+      .mockImplementationOnce(respondAfter(20_000, unauthorized))
+      .mockImplementationOnce(respondAfter(20_000, () => jsonResponse(200, { ok: true })))
+    const state = track(authorizedRequest('/events'))
+
+    await vi.advanceTimersByTimeAsync(40_000)
+
+    expect(state.outcome).toEqual({ value: { ok: true } })
+  })
+
+  it('[WRT-TIMEOUT-007] 重送的請求逾時後不再換發或重送', async () => {
+    const refreshHandler = vi.fn().mockResolvedValue(true)
+    configureHttpClientRefresh(refreshHandler)
+    vi.mocked(fetch).mockImplementationOnce(async () => unauthorized()).mockImplementation(neverResponds)
+    const state = track(authorizedRequest('/events'))
+
+    await vi.advanceTimersByTimeAsync(GET_TIMEOUT)
+    expect(state.outcome).toEqual({ error: expect.any(RequestTimeoutError) })
+
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT)
+    expect(refreshHandler).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('[WRT-TIMEOUT-008] 換發請求逾時時，原請求以 401 結束且不重送', async () => {
+    // 與 auth store 的 refreshSession 相同：換發走 request()，任何失敗都回傳 false
+    configureHttpClientRefresh(() =>
+      request('/auth/refresh', { method: 'POST', skipAuth: true }).then(
+        () => true,
+        () => false,
+      ),
+    )
+    vi.mocked(fetch).mockImplementationOnce(async () => unauthorized()).mockImplementation(neverResponds)
+    const state = track(authorizedRequest('/events'))
+
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT - 1)
+    expect(state.outcome).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(state.outcome).toMatchObject({ error: { status: 401 } })
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/events', '/api/auth/refresh'])
+  })
+
+  it.each([
+    { result: '成功', respond: async () => jsonResponse(200, { ok: true }) },
+    { result: '失敗', respond: async () => jsonResponse(409, { status: 409 }) },
+    { result: '網路中斷', respond: () => Promise.reject(new TypeError('Failed to fetch')) },
+  ])('[WRT-TIMEOUT-009] 期限內$result後沒有殘留的計時', async ({ respond }) => {
+    vi.mocked(fetch).mockImplementation(respond)
+    const state = track(request('/events'))
+
+    await vi.advanceTimersByTimeAsync(0)
+    const settled = state.outcome
+    expect(settled).not.toBeNull()
+    // 先確認這次請求真的帶有逾時訊號，否則「沒有殘留」不具意義
+    const signal = vi.mocked(fetch).mock.calls[0][1]?.signal
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(vi.getTimerCount()).toBe(0)
+
+    await vi.advanceTimersByTimeAsync(WRITE_TIMEOUT)
+    expect(state.outcome).toBe(settled)
+    expect(signal?.aborted).toBe(false)
+  })
+
+  describe('呼叫端傳入取消訊號', () => {
+    const reason = new Error('呼叫端取消')
+
+    it.each([
+      { stage: '等待回應', respond: neverResponds },
+      { stage: '讀取成功內容', respond: stalledBody(200) },
+      { stage: '讀取 409 內容', respond: stalledBody(409) },
+      { stage: '讀取 401 內容', respond: stalledBody(401) },
+    ])('[WRT-SIGNAL-001] $stage時取消，立即以呼叫端的原因結束且不換發', async ({ respond }) => {
+      const refreshHandler = vi.fn().mockResolvedValue(true)
+      configureHttpClientRefresh(refreshHandler)
+      vi.mocked(fetch).mockImplementation(respond)
+      const controller = new AbortController()
+      const state = track(authorizedRequest('/events', { signal: controller.signal }))
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(state.outcome).toBeNull()
+
+      controller.abort(reason)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(state.outcome).toEqual({ error: reason })
+      expect((state.outcome as { error: unknown }).error).toBe(reason)
+      expect(refreshHandler).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('[WRT-SIGNAL-001] 傳入時已取消，以呼叫端的原因結束', async () => {
+      vi.mocked(fetch).mockImplementation(neverResponds)
+      const state = track(request('/events', { signal: AbortSignal.abort(reason) }))
+
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect((state.outcome as { error: unknown }).error).toBe(reason)
+    })
+
+    it('[WRT-SIGNAL-002] 沒有取消時仍會逾時，逾時後才取消不影響結果', async () => {
+      vi.mocked(fetch).mockImplementation(neverResponds)
+      const controller = new AbortController()
+      const state = track(request('/events', { signal: controller.signal }))
+
+      await vi.advanceTimersByTimeAsync(GET_TIMEOUT)
+      const settled = state.outcome
+      expect(settled).toEqual({ error: expect.any(RequestTimeoutError) })
+
+      controller.abort(reason)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state.outcome).toBe(settled)
+    })
   })
 })

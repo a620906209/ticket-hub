@@ -7,7 +7,7 @@ import { getMyProfile, registerRealName } from '../../api/members'
 import { ApiError } from '../../api/httpClient'
 import type { MemberProfile } from '../../types/apiResponses'
 import { requiredRule } from '../../utils/validators'
-import { toErrorMessage } from '../../utils/errors'
+import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,6 +17,7 @@ const loading = ref(true)
 const loadError = ref('')
 
 const REAL_NAME_MAX_LENGTH = 50
+const UNKNOWN_REGISTRATION_MESSAGE = '未收到登記結果，實名可能已登記。請稍後重新整理頁面確認，再決定是否重新送出。'
 // 與後端 RegisterRealNameRequestValidator 相同：控制字元、格式字元，以及歸類為字母／符號卻顯示為空白的字元。
 const INVISIBLE_CHARACTER_PATTERN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u2800\u3164\uFFA0]/u
 // 黑名單列不完整（只由組合字元等組成的姓名同樣看不見），再要求至少一個字母類別的字元（RNV-FORMAT-010）。
@@ -52,6 +53,21 @@ async function loadProfile(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+// 不重用 loadProfile：它失敗時會以載入錯誤取代表單，遺失已輸入的內容。
+async function resolveUnknownRegistration(): Promise<void> {
+  try {
+    const latest = await getMyProfile()
+    if (latest.hasRegisteredRealName) {
+      profile.value = latest
+      alreadyRegisteredNotice.value = true
+      return
+    }
+  } catch {
+    // 查不到現況時與「仍未登記」相同：保留輸入，請買家稍後自行確認。
+  }
+  submitError.value = UNKNOWN_REGISTRATION_MESSAGE
 }
 
 // 只接受站內絕對路徑；`//host` 會被瀏覽器解讀成 protocol-relative 外部網址（real-name-verification BW-RN-PAGE-008）。
@@ -124,6 +140,10 @@ async function confirmRegistration(): Promise<void> {
       // 例如另一個分頁已先登記：以伺服器現況為準重新查詢（BW-RN-PAGE-006）。
       alreadyRegisteredNotice.value = true
       await loadProfile()
+      return
+    }
+    if (isUnknownResult(error)) {
+      await resolveUnknownRegistration()
       return
     }
     submitError.value = error instanceof ApiError && error.status === 400

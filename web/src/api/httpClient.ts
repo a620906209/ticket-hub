@@ -20,6 +20,18 @@ export class ApiError extends Error {
   }
 }
 
+/** 等候伺服器回應超過上限。寫入操作可能已在後端完成，見 utils/errors.ts 的 isUnknownResult() */
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super('等候伺服器回應逾時')
+    this.name = 'RequestTimeoutError'
+  }
+}
+
+const QUERY_TIMEOUT_MILLISECONDS = 30_000
+// 高於 nginx 預設的 60 秒，正式環境由閘道先回 504，這裡只處理連線中斷而收不到回應的情況
+const WRITE_TIMEOUT_MILLISECONDS = 90_000
+
 type AccessTokenGetter = () => string | null
 
 // 用注入的方式取得目前的 access token，避免 httpClient 直接 import Pinia auth store
@@ -49,6 +61,37 @@ async function parseProblemDetails(response: Response): Promise<ProblemDetails |
     return (await response.json()) as ProblemDetails
   } catch {
     return null
+  }
+}
+
+/** 限制單次請求（含讀取回應內容）的時間；換發與重送各自呼叫，因此各自計時 */
+async function withTimeout<T>(
+  options: RequestOptions,
+  send: (options: RequestOptions) => Promise<T>,
+): Promise<T> {
+  const isQuery = (options.method ?? 'GET') === 'GET'
+  const timeoutError = new RequestTimeoutError()
+  // 不用 AbortSignal.timeout()：無法在請求完成後清除，也分不出是這裡還是呼叫端的逾時
+  const controller = new AbortController()
+  const timer = setTimeout(
+    () => controller.abort(timeoutError),
+    isQuery ? QUERY_TIMEOUT_MILLISECONDS : WRITE_TIMEOUT_MILLISECONDS,
+  )
+  const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+
+  try {
+    return await send({ ...options, signal })
+  } catch (error) {
+    if (signal.aborted && signal.reason !== timeoutError) {
+      throw signal.reason
+    }
+    // 已收到狀態碼、只有內容讀不完時，依狀態碼處理，不視為逾時
+    if (signal.aborted && !(error instanceof ApiError)) {
+      throw timeoutError
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -82,9 +125,7 @@ async function fetchResponse(path: string, options: RequestOptions): Promise<Res
   return response
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const response = await fetchResponse(path, options)
-
+async function readJson<T>(response: Response): Promise<T> {
   if (response.status === 204) {
     return undefined as T
   }
@@ -96,8 +137,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return (await response.json()) as T
 }
 
-async function requestBlobOnce(path: string, options: RequestOptions): Promise<Blob> {
-  return (await fetchResponse(path, options)).blob()
+export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return withTimeout(options, async (timedOptions) => readJson<T>(await fetchResponse(path, timedOptions)))
+}
+
+function requestBlobOnce(path: string, options: RequestOptions): Promise<Blob> {
+  return withTimeout(options, async (timedOptions) => (await fetchResponse(path, timedOptions)).blob())
 }
 
 type RefreshHandler = () => Promise<boolean>

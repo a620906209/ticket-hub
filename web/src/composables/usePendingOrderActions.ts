@@ -4,14 +4,25 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { cancelOrder, confirmOrder, getMyOrderDetail } from '../api/orders'
 import { ApiError } from '../api/httpClient'
 import type { MyOrderDetail } from '../types/apiResponses'
-import { toErrorMessage } from '../utils/errors'
+import { isUnknownResult, toErrorMessage } from '../utils/errors'
 import { useHoldCountdown } from './useHoldCountdown'
 
 type PendingOrderAction = 'confirm' | 'cancel'
 
+interface PendingOrderActionDefinition {
+  action: PendingOrderAction
+  callApi: (id: string) => Promise<void>
+  successMessage: string
+  failureFallback: string
+  targetStatus: 'Paid' | 'Cancelled'
+  unknownResultMessage: string
+}
+
 // 本機時鐘略快時，一歸零就查會得到仍為 Pending，而每筆訂單只自動查一次；規格上限為 3 秒。
 const EXPIRY_REFETCH_DELAY_MS = 2000
 const RATE_LIMITED_MESSAGE = '請求過於頻繁，請稍後再試'
+const PAYMENT_UNKNOWN_MESSAGE = '未收到付款結果，付款可能已完成。請稍後重新整理頁面確認訂單狀態，再決定是否重新付款。'
+const CANCEL_UNKNOWN_MESSAGE = '未收到取消結果，訂單可能已取消。請稍後重新整理頁面確認訂單狀態，再決定是否再次取消。'
 
 function toDetailErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 404) return '找不到這筆訂單'
@@ -91,33 +102,49 @@ export function usePendingOrderActions() {
     }
   }
 
-  async function runAction(
-    action: PendingOrderAction,
-    callApi: (id: string) => Promise<void>,
-    successMessage: string,
-    failureFallback: string,
-  ): Promise<void> {
+  // 結果不明時以重新查詢到的狀態判斷：已達成就視為成功，查不出來才請買家自行確認。
+  function resolveUnknownResult(definition: PendingOrderActionDefinition): string {
+    // 重新查詢失敗時 order 仍是操作前的 Pending，因此與「查到仍為 Pending」走同一分支。
+    const status = order.value?.status
+    if (status === definition.targetStatus) {
+      ElMessage.success(definition.successMessage)
+      return ''
+    }
+    return status === 'Pending' ? definition.unknownResultMessage : definition.failureFallback
+  }
+
+  async function runAction(definition: PendingOrderActionDefinition): Promise<void> {
+    const { action, callApi, successMessage, failureFallback } = definition
     const actionContextVersion = contextVersion
     activeAction.value = action
     actionErrorMessage.value = ''
     let failureMessage = ''
+    let isResultUnknown = false
     try {
       await callApi(orderId.value)
       if (actionContextVersion !== contextVersion) return
       ElMessage.success(successMessage)
     } catch (error) {
       if (actionContextVersion !== contextVersion) return
+      isResultUnknown = isUnknownResult(error)
       failureMessage = toActionErrorMessage(error, failureFallback)
     }
     await fetchDetail('refresh')
     if (actionContextVersion !== contextVersion) return
     // 失敗訊息必須在重新查詢之後才設定，否則會被載入流程清掉（EventDetailPage 曾踩過同一個順序問題）。
-    actionErrorMessage.value = failureMessage
+    actionErrorMessage.value = isResultUnknown ? resolveUnknownResult(definition) : failureMessage
     activeAction.value = null
   }
 
   function confirmPayment(): Promise<void> {
-    return runAction('confirm', confirmOrder, '付款成功，票券已出票', '確認付款失敗')
+    return runAction({
+      action: 'confirm',
+      callApi: confirmOrder,
+      successMessage: '付款成功，票券已出票',
+      failureFallback: '確認付款失敗',
+      targetStatus: 'Paid',
+      unknownResultMessage: PAYMENT_UNKNOWN_MESSAGE,
+    })
   }
 
   async function cancelPendingOrder(): Promise<void> {
@@ -136,7 +163,14 @@ export function usePendingOrderActions() {
     }
     // 對話框關閉動畫期間訂單可能已轉為不可操作。
     if (actionContextVersion !== contextVersion || !canAct.value) return
-    await runAction('cancel', cancelOrder, '訂單已取消', '取消訂單失敗')
+    await runAction({
+      action: 'cancel',
+      callApi: cancelOrder,
+      successMessage: '訂單已取消',
+      failureFallback: '取消訂單失敗',
+      targetStatus: 'Cancelled',
+      unknownResultMessage: CANCEL_UNKNOWN_MESSAGE,
+    })
   }
 
   function refreshOrder(): Promise<void> {

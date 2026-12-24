@@ -746,3 +746,189 @@ describe('持票人確認的 composable 防護（real-name-verification）', () 
     expect(scanner.state.value).toBe('scanning')
   })
 })
+
+describe('核銷結果不明（api-request-timeout）', () => {
+  async function scanWithUnknownResult() {
+    vi.mocked(performRedemption).mockResolvedValue({ kind: 'unknown-result' })
+    const created = createScanner()
+    created.scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    created.scanner.handleDetectedContent(QR_CONTENT)
+    await vi.advanceTimersByTimeAsync(0)
+    return created
+  }
+
+  async function submitManualWithUnknownResult() {
+    vi.mocked(performRedemption).mockResolvedValue({ kind: 'unknown-result' })
+    const created = createScanner()
+    created.scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    created.scanner.switchToManualInput()
+    await created.scanner.submitManualRedemption(VALID_GUID)
+    return created
+  }
+
+  it('[ADMIN-REDEEM-UNKNOWN-STAY] 超過自動恢復時間仍停留；按繼續後恢復掃描且可再核銷同一張', async () => {
+    const { scanner } = await scanWithUnknownResult()
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(scanner.state.value).toBe('result')
+    expect(scanner.scanResult.value).toBe('unknown-result')
+
+    scanner.dismissResult()
+    expect(scanner.state.value).toBe('scanning')
+    expect(scanner.manualInputActive.value).toBe(false)
+    scanner.handleDetectedContent(QR_CONTENT)
+    expect(performRedemption).toHaveBeenCalledTimes(2)
+  })
+
+  it('[ADMIN-REDEEM-UNKNOWN-STAY] 切到背景再切回前景後仍停留', async () => {
+    const { scanner } = await scanWithUnknownResult()
+
+    scanner.handleHidden()
+    scanner.handleVisible()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(scanner.scanResult.value).toBe('unknown-result')
+    expect(scanner.state.value).toBe('result')
+  })
+
+  it('[ADMIN-REDEEM-UNKNOWN-STAY] 在背景中完成，回到前景後顯示並停留', async () => {
+    const redemption = createDeferred<Awaited<ReturnType<typeof performRedemption>>>()
+    vi.mocked(performRedemption).mockReturnValueOnce(redemption.promise)
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get')
+    const { scanner } = createScanner()
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    scanner.handleDetectedContent(QR_CONTENT)
+
+    hiddenSpy.mockReturnValue(true)
+    scanner.handleHidden()
+    redemption.resolve({ kind: 'unknown-result' })
+    await vi.advanceTimersByTimeAsync(0)
+    hiddenSpy.mockReturnValue(false)
+    scanner.handleVisible()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(scanner.scanResult.value).toBe('unknown-result')
+    expect(scanner.state.value).toBe('result')
+    hiddenSpy.mockRestore()
+  })
+
+  it('[ADMIN-REDEEM-UNKNOWN-STAY] 離開頁面後才回應時不顯示結果', async () => {
+    const redemption = createDeferred<Awaited<ReturnType<typeof performRedemption>>>()
+    vi.mocked(performRedemption).mockReturnValueOnce(redemption.promise)
+    const { scanner } = createScanner()
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    scanner.handleDetectedContent(QR_CONTENT)
+
+    scanner.unmount()
+    redemption.resolve({ kind: 'unknown-result' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(scanner.scanResult.value).toBeNull()
+  })
+
+  it('[ADMIN-REDEEM-UNKNOWN-STAY] 系統錯誤仍於 4 秒後自動恢復', async () => {
+    vi.mocked(performRedemption).mockResolvedValue({ kind: 'system-error' })
+    const { scanner } = createScanner()
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    scanner.handleDetectedContent(QR_CONTENT)
+    await vi.advanceTimersByTimeAsync(4000)
+
+    expect(scanner.state.value).toBe('scanning')
+  })
+
+  it('[ADMIN-REDEEM-MANUAL-UNKNOWN] 手動輸入結果不明，按繼續後回到手動輸入；之後的恢復不再切到手動輸入', async () => {
+    const { scanner } = await submitManualWithUnknownResult()
+
+    scanner.dismissResult()
+    expect(scanner.state.value).toBe('scanning')
+    expect(scanner.manualInputActive.value).toBe(true)
+    expect(scanner.unknownManualTicketId.value).toBeNull()
+
+    scanner.cancelManualInput()
+    vi.mocked(performRedemption).mockResolvedValue({ kind: 'system-error' })
+    scanner.handleDetectedContent(QR_CONTENT)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(scanner.manualInputActive.value).toBe(false)
+  })
+
+  it('[ADMIN-REDEEM-MANUAL-UNKNOWN] 切背景再回前景後按繼續（需重新取得相機）仍回到手動輸入', async () => {
+    const { scanner, openCameraStream } = await submitManualWithUnknownResult()
+
+    scanner.handleHidden()
+    scanner.handleVisible()
+    scanner.dismissResult()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(openCameraStream).toHaveBeenCalledTimes(2)
+    expect(scanner.manualInputActive.value).toBe(true)
+  })
+
+  it('[ADMIN-REDEEM-MANUAL-UNKNOWN] 相機不可用時按繼續後維持原本的備援狀態', async () => {
+    vi.mocked(performRedemption).mockResolvedValue({ kind: 'unknown-result' })
+    const { scanner, openCameraStream } = createScanner({ isCameraCapable: () => false })
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    await scanner.submitManualRedemption(VALID_GUID)
+
+    scanner.dismissResult()
+
+    expect(scanner.state.value).toBe('unsupported')
+    expect(openCameraStream).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['掃描', false],
+    ['手動輸入', true],
+  ] as const)('[AWU-REDEEM-RN-UNKNOWN] %s進入的確認核銷結果不明，按繼續後手動輸入為 %s', async (_entry, isManualEntry) => {
+    vi.mocked(performRedemption)
+      .mockResolvedValueOnce({ kind: 'holder-verification-required' })
+      .mockResolvedValueOnce({ kind: 'unknown-result' })
+    vi.mocked(lookupTicketHolder).mockResolvedValue({
+      kind: 'found',
+      holder: {
+        ticketId: VALID_GUID,
+        ticketStatus: 'Issued',
+        isRealNameRequired: true,
+        holderRealName: '王小明',
+        holderNationalIdLast4: '1234',
+      },
+    })
+    const { scanner } = createScanner()
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+    if (isManualEntry) {
+      scanner.switchToManualInput()
+      await scanner.submitManualRedemption(VALID_GUID)
+    } else {
+      scanner.handleDetectedContent(QR_CONTENT)
+    }
+    await vi.advanceTimersByTimeAsync(0)
+
+    await scanner.confirmHolderVerification()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(scanner.holderVerification.value).toBeNull()
+    expect(scanner.scanResult.value).toBe('unknown-result')
+    scanner.dismissResult()
+
+    expect(scanner.manualInputActive.value).toBe(isManualEntry)
+    expect(performRedemption).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['掃描'], ['手動輸入']])('%s核銷拋出未預期例外時仍為系統錯誤', async (entry) => {
+    vi.mocked(performRedemption).mockRejectedValue(new Error('boom'))
+    const { scanner } = createScanner()
+    scanner.mount()
+    await vi.advanceTimersByTimeAsync(0)
+
+    if (entry === '手動輸入') await scanner.submitManualRedemption(VALID_GUID)
+    else scanner.handleDetectedContent(QR_CONTENT)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(scanner.scanResult.value).toBe('system-error')
+  })
+})

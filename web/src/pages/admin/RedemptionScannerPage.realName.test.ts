@@ -371,6 +371,42 @@ describe('RedemptionScannerPage 持票人確認（real-name-verification）', ()
     expect(wrapper.find('.result-banner').text()).toContain('核銷成功')
   })
 
+  it.each([
+    ['掃碼', '立即繼續掃描'],
+    ['手動輸入', '繼續手動輸入'],
+  ])('[AWU-REDEEM-RN-UNKNOWN] %s進入的確認核銷結果不明：關閉面板、停留並顯示訊息、不重送', async (entry, continueText) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.mocked(adminApi.redeemTicket)
+      .mockRejectedValueOnce(holderVerificationRequired())
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.mocked(adminApi.getTicketHolder).mockResolvedValue(holder)
+    const wrapper = await mountScanningPage()
+    if (entry === '手動輸入') {
+      await clickButton(wrapper, '改用手動輸入')
+      await wrapper.find('input').setValue(TICKET_ID)
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+    } else {
+      await scanTicket()
+    }
+
+    await clickButton(wrapper, '確認核銷')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flushPromises()
+
+    expect(holderPanel(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.result-banner').text()).toContain('未收到核銷結果，這張票可能已核銷。')
+    expect(adminApi.redeemTicket).toHaveBeenCalledTimes(2)
+    await clickButton(wrapper, continueText)
+    if (entry === '手動輸入') {
+      expect((wrapper.find('input').element as HTMLInputElement).value).toBe(TICKET_ID)
+      expect(wrapper.find('video').exists()).toBe(false)
+    } else {
+      expect(wrapper.find('video').exists()).toBe(true)
+      expect(wrapper.find('form').exists()).toBe(false)
+    }
+  })
+
   it('確認核銷時仍回 HolderVerificationRequired 屬後端異常：顯示系統錯誤，不再開一次面板', async () => {
     vi.mocked(adminApi.redeemTicket).mockRejectedValue(holderVerificationRequired())
     vi.mocked(adminApi.getTicketHolder).mockResolvedValue(holder)

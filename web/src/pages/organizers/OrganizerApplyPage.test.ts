@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import OrganizerApplyPage from './OrganizerApplyPage.vue'
 import * as organizersApi from '../../api/organizers'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 
 vi.mock('../../api/organizers')
 
@@ -88,5 +88,52 @@ describe('OrganizerApplyPage 申請建立主辦方', () => {
 
     expect(pushMock).toHaveBeenCalledWith({ name: 'my-organizers' })
     expect(wrapper.find('.el-alert').exists()).toBe(false)
+  })
+})
+
+const UNKNOWN_RESULTS = [
+  { kind: '逾時', error: () => new RequestTimeoutError() },
+  { kind: '網路中斷', error: () => new TypeError('Failed to fetch') },
+  { kind: '502', error: () => new ApiError(502, null) },
+  { kind: '504', error: () => new ApiError(504, null) },
+]
+
+describe('OrganizerApplyPage 申請結果不明（api-request-timeout）', () => {
+  const UNKNOWN_MESSAGE = '未收到申請結果，申請可能已送出。請先到「我的主辦方」確認，再決定是否重新申請。'
+
+  beforeEach(() => {
+    pushMock.mockReset()
+    getCurrentRefreshTokenMock.mockReturnValue('current-refresh-token')
+    vi.mocked(organizersApi.applyForOrganizer).mockReset()
+    vi.mocked(organizersApi.switchOrganizerContext).mockReset()
+  })
+
+  async function submitName() {
+    const wrapper = mountPage()
+    await wrapper.find('input').setValue('My Organizer')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    return wrapper
+  }
+
+  it.each(UNKNOWN_RESULTS)('[AWU-WRITE-UNKNOWN-002] apply_WhenResultUnknown_KeepsNameAndDoesNotSwitch（$kind）', async ({ error }) => {
+    vi.mocked(organizersApi.applyForOrganizer).mockRejectedValue(error())
+
+    const wrapper = await submitName()
+
+    expect(wrapper.find('.el-alert').text()).toContain(UNKNOWN_MESSAGE)
+    expect((wrapper.find('input').element as HTMLInputElement).value).toBe('My Organizer')
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(organizersApi.switchOrganizerContext).not.toHaveBeenCalled()
+    expect(organizersApi.applyForOrganizer).toHaveBeenCalledTimes(1)
+  })
+
+  it('[AWU-WRITE-UNKNOWN-002] apply_When500_KeepsExistingFailureMessage', async () => {
+    vi.mocked(organizersApi.applyForOrganizer).mockRejectedValue(new ApiError(500, { status: 500, detail: '伺服器錯誤。' }))
+
+    const wrapper = await submitName()
+
+    expect(wrapper.find('.el-alert').text()).toContain('伺服器錯誤。')
+    expect(wrapper.text()).not.toContain(UNKNOWN_MESSAGE)
   })
 })

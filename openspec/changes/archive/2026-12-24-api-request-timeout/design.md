@@ -36,8 +36,8 @@
 `handleConfirmOrder` 既有的一般失敗分支負責退回選位、重新載入與移除失效項目，結果不明沿用同一路徑：
 
 - 訂單可能已成立，入場紀錄可能已是 `Completed`，後端會改回傳更早的紀錄。因此重新載入前先設 `isAdmissionUsedByOrder = true`，不顯示「入場資格已到期」；查得仍為 `Admitted` 表示這次資格沒有用掉，由 `refreshQueueStatus` 恢復為 `false`，之後到期照常顯示。
-- 重新載入後結帳列不存在（顯示加入排隊或等待畫面）時，改用 `showPageError`。
-- 結果不明的狀態以頁面內旗標 `isOrderResultUnknown` 記錄，`handleRetryLoad` 重試成功後據此沿用同一則訊息；移除說明只在這次重試有移除時接上（第一次查詢失敗時沒有移除任何項目）。`handleNextStep`、`handleConfirmOrder`、`handleJoinQueue` 開始時清除。
+- 重新載入後結帳列不存在（顯示加入排隊或等待畫面）時，改用 `showPageError`。若載入也失敗，不可呼叫 `showPageError`（它會重設 `isLoadFailed`，「重試」因此消失），改為把訊息接在載入失敗訊息之後。
+- 結果不明的狀態以頁面內旗標 `isOrderResultUnknown` 記錄，`handleRetryLoad` 重試成功後據此沿用同一則訊息；移除說明只在這次重試有移除時接上（第一次查詢失敗時沒有移除任何項目）。只在 `handleConfirmOrder` 開始時清除：旗標只有 `handleRetryLoad` 會讀，而「下一步」與加入排隊都會收掉「重試」，之後要再出現「重試」必定先經過另一次送出。
 - 排隊狀態查詢失敗或因已有查詢進行中而略過時，`isAdmissionUsedByOrder` 維持 `true`，下一次查得 `Admitted` 才恢復；在此之前查得 `Expired` 時無法分辨是到期還是已被訂單用掉，因此不顯示到期說明，加入排隊畫面照常顯示。
 - 買家已離開本頁時，另以 `ElMessage`（10 秒、可關閉）告知；與既有「離頁後訂單成立」的做法一致。
 

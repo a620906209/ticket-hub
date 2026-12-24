@@ -12,7 +12,7 @@ import * as queueApi from '../../api/queue'
 import * as captchaApi from '../../api/captcha'
 import * as membersApi from '../../api/members'
 import QueueWaitingPanel from '../../components/QueueWaitingPanel.vue'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { EventSeat, EventSummary, MemberProfile, QueueStatus, TicketType } from '../../types/apiResponses'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { parseCssBlocks } from '../../styles/cssBlocks'
@@ -372,7 +372,7 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
     vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
     vi.mocked(eventsApi.getEventSeats).mockResolvedValueOnce([buildSeat()]).mockResolvedValue([buildSeat({ status: 'Held' })])
     vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
-    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('座位已被搶'))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(409, { status: 409, title: 'Conflict' }))
     const wrapper = mountPage()
     await flushPromises()
 
@@ -380,7 +380,7 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
     await submitOrder(wrapper)
 
     expectReplacedToSelectionStep()
-    expect(wrapper.text()).toContain('下單失敗')
+    expect(wrapper.text()).toContain('A 區 1 號已無法購買，已從選擇中移除')
     expect(wrapper.text()).toContain('已選 0 個座位')
     expect(eventsApi.getEventById).toHaveBeenCalledTimes(2)
     expect(eventsApi.getEvents).not.toHaveBeenCalled()
@@ -2285,7 +2285,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
   // 重新載入失敗時 event 仍保留上一次的值（loadData 只在全部成功後才寫入），頁面不會變成「找不到活動」。
   async function mountWithPageAndActionErrors(event: EventSummary = buildEvent()) {
     vi.mocked(eventsApi.getEventById).mockResolvedValueOnce(event).mockRejectedValueOnce(new Error('network'))
-    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new Error('座位已被搶'))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict' }))
     const wrapper = mountPage()
     await flushPromises()
 
@@ -2539,7 +2539,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
       '(h) 送出時一般失敗且重新載入成功',
       '下單失敗',
       async () => {
-        vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('座位已被搶'))
+        vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(409, { status: 409, title: 'Conflict' }))
         return mountAndSubmitOneSeat()
       },
     ],
@@ -2934,7 +2934,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     })
 
     it('(d) 記錄的座位變成不可選並重新載入後，Tab 停留點回到第一個可選座位', async () => {
-      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('座位已被搶'))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(409, { status: 409, title: 'Conflict' }))
       const wrapper = mountPage()
       await flushPromises()
       await expandZone(wrapper, 'A')
@@ -3011,7 +3011,7 @@ describe('EventDetailPage 座位分區與排（seat-map-rows）', () => {
 
   // 下單失敗會重新載入座位資料，是頁面內不離開就重新載入的實際途徑。
   async function reloadSeatsByFailedOrder(wrapper: ReturnType<typeof mount>) {
-    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('連線中斷'))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(500, null))
     await submitOrder(wrapper)
     expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
     if (confirmStep(wrapper).exists()) {
@@ -5350,5 +5350,457 @@ describe('EventDetailPage 窄螢幕前往選位（待辦第 14 項）', () => {
     const defaultRuleOffset = styleSource.indexOf('.jump-to-purchase {')
     const mediaBlockOffset = [...styleSource.matchAll(mediaBlockPattern)].find(([block]) => block.includes('.jump-to-purchase {'))!.index
     expect(mediaBlockOffset).toBeGreaterThan(defaultRuleOffset)
+  })
+})
+
+// 逾時或連線中斷時訂單／排隊可能已在後端成立，說成「失敗」會讓買家重複下單。
+describe('EventDetailPage 寫入結果不明（api-request-timeout）', () => {
+  type PlaceOrderResult = Awaited<ReturnType<typeof ordersApi.placeOrder>>
+  const UNKNOWN_RESULT_ERRORS = [
+    { kind: '逾時', error: () => new RequestTimeoutError() },
+    { kind: '連線失敗', error: () => new TypeError('Failed to fetch') },
+    { kind: '502', error: () => new ApiError(502, null) },
+    { kind: '504', error: () => new ApiError(504, null) },
+  ]
+  const ORDER_UNKNOWN = '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+  const REMOVED_NOTE = '部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。'
+  const QUEUE_UNKNOWN = '未收到加入排隊的結果，請再加入一次；若先前已加入，不會影響原本的順位。'
+  const EXPIRED_PROMPT = '入場資格已到期，請重新加入排隊'
+  const NOW = new Date('2026-12-24T10:00:00Z')
+
+  function buildSeats(statuses: Record<string, EventSeat['status']> = {}) {
+    return ['1', '2'].map((seatNumber) =>
+      buildSeat({ eventSeatId: `seat-${seatNumber}`, seatNumber, status: statuses[`seat-${seatNumber}`] ?? 'Available' }),
+    )
+  }
+
+  function mockLatestSeats(statuses: Record<string, EventSeat['status']>) {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats(statuses))
+  }
+
+  function admittedStatus(durationMs: number): QueueStatus {
+    return buildQueueStatus({ status: 'Admitted', admissionExpiresAtUtc: new Date(NOW.getTime() + durationMs).toISOString() })
+  }
+
+  function checkoutSummary(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.checkout-bar [aria-live="polite"]').text()
+  }
+
+  function captchaAnswerInput(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('input[type="text"]')
+  }
+
+  function expectNoFailureWording(wrapper: ReturnType<typeof mount>) {
+    expect(wrapper.text()).not.toContain('下單失敗')
+    expect(wrapper.text()).not.toContain('請重新選擇')
+    expect(wrapper.text()).not.toContain('已無法購買')
+  }
+
+  async function mountOnConfirmStep() {
+    const wrapper = mountPage()
+    await flushPromises()
+    for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+    await countInputFor(wrapper, '站立區').setValue(2)
+    await goToConfirmStep(wrapper)
+    return wrapper
+  }
+
+  async function mountWithUnknownOrderAndFailedReload() {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new RequestTimeoutError())
+    const wrapper = await mountOnConfirmStep()
+    vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network'))
+    await confirmOrder(wrapper)
+    return wrapper
+  }
+
+  function useQueueMode() {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+  }
+
+  async function joinWithCaptcha(wrapper: ReturnType<typeof mount>) {
+    await captchaAnswerInput(wrapper).setValue('TEST')
+    await findButtonByText(wrapper, '加入排隊').trigger('click')
+    await flushPromises()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    mockIsAuthenticated = true
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue(buildSeats())
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType(), buildCountTicketType()])
+    vi.mocked(ordersApi.placeOrder).mockReset()
+    vi.mocked(queueApi.getMyQueueStatus).mockReset()
+    vi.mocked(queueApi.joinQueue).mockReset()
+    vi.mocked(captchaApi.getCaptcha).mockReset().mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'image-1' })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  describe('下單', () => {
+    it.each(UNKNOWN_RESULT_ERRORS)(
+      '[BW-ORDER-UNKNOWN-001] confirmOrder_WhenResultUnknown_RemovesHeldSeatAndAsksToCheckOrders（$kind）',
+      async ({ error }) => {
+        vi.mocked(ordersApi.placeOrder).mockRejectedValue(error())
+        const wrapper = await mountOnConfirmStep()
+        mockLatestSeats({ 'seat-1': 'Held' })
+
+        await confirmOrder(wrapper)
+
+        expectReplacedToSelectionStep()
+        expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+        expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+        expect(pageError(wrapper).exists()).toBe(false)
+        expectNoFailureWording(wrapper)
+        expect(ordersApi.placeOrder).toHaveBeenCalledTimes(1)
+      },
+    )
+
+    it('[BW-ORDER-UNKNOWN-001] confirmOrder_WhenCountStockReduced_AppendsRemovedNote', async () => {
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+      vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType(), buildCountTicketType({ availableQuantity: 1 })])
+
+      await confirmOrder(wrapper)
+
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+      expect(checkoutSummary(wrapper)).toContain('已選 2 個座位、1 張計數票券')
+    })
+
+    it('[BW-ORDER-UNKNOWN-002] confirmOrder_WhenResultUnknownAndNothingInvalid_KeepsSelectionsWithoutRemovedNote', async () => {
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+
+      await confirmOrder(wrapper)
+
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(checkoutSummary(wrapper)).toContain('已選 2 個座位、2 張計數票券')
+    })
+
+    it('[WRT-UNKNOWN-002] confirmOrder_WhenServerRepliesFailure_DoesNotShowUnknownResult', async () => {
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(500, { status: 500, detail: '伺服器發生錯誤' }))
+      const wrapper = await mountOnConfirmStep()
+
+      await confirmOrder(wrapper)
+
+      expect(actionError(wrapper).text()).toBe('伺服器發生錯誤')
+    })
+
+    // 入場資格可能已被這筆訂單用掉，說「已到期」會讓買家以為沒買到。
+    it.each(['NotJoined', 'Expired', 'Waiting'] as const)(
+      '[BW-ORDER-UNKNOWN-003] confirmOrder_WhenAdmissionNoLongerActive_ShowsMessageAtPageTop（%s）',
+      async (status) => {
+        useQueueMode()
+        vi.mocked(queueApi.getMyQueueStatus)
+          .mockResolvedValueOnce(admittedStatus(300_000))
+          .mockResolvedValue(buildQueueStatus({ status }))
+        vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+        const wrapper = await mountOnConfirmStep()
+
+        await confirmOrder(wrapper)
+
+        expect(wrapper.find('.checkout-bar').exists()).toBe(false)
+        expect(pageError(wrapper).text()).toContain(ORDER_UNKNOWN)
+        expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+      },
+    )
+
+    it('[BW-ORDER-UNKNOWN-003] confirmOrder_WhenStillAdmitted_ShowsExpiredPromptLaterWhenAdmissionExpires', async () => {
+      useQueueMode()
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+
+      await confirmOrder(wrapper)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+
+      await vi.advanceTimersByTimeAsync(63_000)
+      expect(wrapper.find('.admission-prompt').text()).toBe(EXPIRED_PROMPT)
+    })
+
+    it('[BW-ORDER-UNKNOWN-003] confirmOrder_WhenQueueStatusUnavailable_DoesNotClaimExpiryLater', async () => {
+      useQueueMode()
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockRejectedValueOnce(new ApiError(500, null))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+
+      await confirmOrder(wrapper)
+      await vi.advanceTimersByTimeAsync(63_000)
+
+      expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(3)
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+    })
+
+    it('[BW-ORDER-UNKNOWN-004] confirmOrder_WhenBuyerLeft_ShowsToastAndStaysVisibleIfLeavingFails', async () => {
+      const messageSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }) as never)
+      let rejectOrder!: (reason: unknown) => void
+      vi.mocked(ordersApi.placeOrder).mockReturnValue(
+        new Promise<PlaceOrderResult>((_resolve, reject) => (rejectOrder = reject)),
+      )
+      const wrapper = await mountOnConfirmStep()
+      await confirmButton(wrapper).trigger('click')
+      pushMock.mockClear()
+      const target = startLeavingPage()
+      mockLatestSeats({ 'seat-1': 'Held' })
+      rejectOrder(new RequestTimeoutError())
+      await flushPromises()
+
+      expect(messageSpy).toHaveBeenCalledTimes(1)
+      expect(messageSpy).toHaveBeenCalledWith({ message: ORDER_UNKNOWN, duration: 10_000, showClose: true })
+      expect(pushMock).not.toHaveBeenCalled()
+      expect(replaceMock).not.toHaveBeenCalled()
+
+      afterEachHook?.(target, {}, { type: 4 })
+      await flushPromises()
+      expect(confirmStep(wrapper).exists()).toBe(false)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    // 重新查詢最長等 30 秒，買家在這段期間離開也必須知道結果不明。
+    it('[BW-ORDER-UNKNOWN-004] confirmOrder_WhenBuyerLeavesDuringReload_ShowsToast', async () => {
+      const messageSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }) as never)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+      let resolveSeats!: (seats: EventSeat[]) => void
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(new Promise((resolve) => (resolveSeats = resolve)))
+      await confirmOrder(wrapper)
+      expect(messageSpy).not.toHaveBeenCalled()
+
+      startLeavingPage()
+      resolveSeats(buildSeats())
+      await flushPromises()
+
+      expect(messageSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('[BW-ORDER-UNKNOWN-005] confirmOrder_WhenReloadFails_KeepsSelectionsWithBothMessages', async () => {
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+
+      expect(checkoutSummary(wrapper)).toContain('已選 2 個座位、2 張計數票券')
+      expect(pageError(wrapper).text()).toContain('載入活動資訊失敗')
+      expect(retryButton(wrapper)).toBeDefined()
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-006] retry_AfterUnknownOrder_RemovesHeldSeatAndKeepsUnknownMessage', async () => {
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+      mockLatestSeats({ 'seat-1': 'Held' })
+
+      await clickRetry(wrapper)
+
+      expect(checkoutSeatList(wrapper).text()).toBe('A-2')
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+      expect(pageError(wrapper).exists()).toBe(false)
+      expectNoFailureWording(wrapper)
+    })
+
+    it('[BW-ORDER-UNKNOWN-006] retry_WhenFailsAgain_KeepsUnknownStateUntilReloaded', async () => {
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network'))
+      await clickRetry(wrapper)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(retryButton(wrapper)).toBeDefined()
+
+      mockLatestSeats({ 'seat-1': 'Held' })
+      await clickRetry(wrapper)
+
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    it('[BW-ORDER-UNKNOWN-006] retry_WhenJoinPromptShown_MovesUnknownMessageToPageTop', async () => {
+      useQueueMode()
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(300_000))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+
+      await clickRetry(wrapper)
+
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(pageError(wrapper).text()).toContain(ORDER_UNKNOWN)
+      expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+    })
+
+    it('[BW-ORDER-UNKNOWN-006] retry_AfterBuyerMovedOnToAnotherOrder_ShowsNormalInvalidSelections', async () => {
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+      vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict' }))
+      await goToConfirmStep(wrapper)
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network'))
+      await confirmOrder(wrapper)
+      mockLatestSeats({ 'seat-1': 'Held' })
+
+      await clickRetry(wrapper)
+
+      expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留')
+    })
+
+    it('[BW-ORDER-UNKNOWN-007] retry_WhenFailsOnJoinPrompt_KeepsRetryAndBothMessages', async () => {
+      useQueueMode()
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      const wrapper = await mountWithUnknownOrderAndFailedReload()
+      await vi.advanceTimersByTimeAsync(63_000)
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(new Error('network'))
+        await clickRetry(wrapper)
+
+        expect(retryButton(wrapper)).toBeDefined()
+        expect(pageError(wrapper).text()).toBe(`載入活動資訊失敗 ${ORDER_UNKNOWN}`)
+      }
+
+      await clickRetry(wrapper)
+
+      expect(retryButton(wrapper)).toBeUndefined()
+      expect(pageError(wrapper).text()).toContain(ORDER_UNKNOWN)
+      expect(pageError(wrapper).text()).not.toContain('載入活動資訊失敗')
+    })
+  })
+
+  describe('加入排隊', () => {
+    beforeEach(useQueueMode)
+
+    it.each(
+      UNKNOWN_RESULT_ERRORS.flatMap(({ kind, error }) =>
+        (['Waiting', 'Admitted'] as const).map((status) => ({ kind, error, status })),
+      ),
+    )('[BW-QUEUE-UNKNOWN-001] join_WhenResultUnknownButJoined_ShowsCurrentStatus（$kind，$status）', async ({ error, status }) => {
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+        .mockResolvedValue(status === 'Admitted' ? admittedStatus(300_000) : buildQueueStatus({ status, waitingCount: 3 }))
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(error())
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await joinWithCaptcha(wrapper)
+
+      expect(pageError(wrapper).exists()).toBe(false)
+      expect(wrapper.findComponent(QueueWaitingPanel).exists()).toBe(status === 'Waiting')
+      expect(wrapper.find('.seat-btn').exists()).toBe(status === 'Admitted')
+      expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(status === 'Waiting' ? 3 : 2)
+      expect(queueApi.joinQueue).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      { result: 'NotJoined', arrange: () => vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'NotJoined' })) },
+      { result: '查詢失敗', arrange: () => vi.mocked(queueApi.getMyQueueStatus).mockRejectedValue(new ApiError(500, null)) },
+    ])('[BW-QUEUE-UNKNOWN-002] join_WhenResultUnknownAndNotJoined_AsksToJoinAgain（$result）', async ({ arrange }) => {
+      vi.mocked(queueApi.getMyQueueStatus).mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+      arrange()
+      vi.mocked(queueApi.joinQueue).mockRejectedValueOnce(new RequestTimeoutError()).mockResolvedValue({ id: 'entry-1' })
+      const wrapper = mountPage()
+      await flushPromises()
+      vi.mocked(captchaApi.getCaptcha).mockResolvedValue({ token: 'captcha-token-2', imageBase64: 'image-2' })
+
+      await joinWithCaptcha(wrapper)
+
+      expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(2)
+      expect(pageError(wrapper).text()).toContain(QUEUE_UNKNOWN)
+      expect(wrapper.text()).not.toContain('查詢排隊狀態失敗')
+      expect((captchaAnswerInput(wrapper).element as HTMLInputElement).value).toBe('')
+      expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+      expect(queueApi.joinQueue).toHaveBeenCalledTimes(1)
+
+      await joinWithCaptcha(wrapper)
+      expect(queueApi.joinQueue).toHaveBeenLastCalledWith('event-1', 'captcha-token-2', 'TEST')
+    })
+
+    it('[BW-QUEUE-UNKNOWN-003] join_WhenResultUnknownAndQueueModeClosed_OpensSeatSelection', async () => {
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+        .mockResolvedValue(buildQueueStatus({ queueModeEnabled: false }))
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await joinWithCaptcha(wrapper)
+
+      expect(wrapper.find('.seat-btn').exists()).toBe(true)
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it('[WRT-UNKNOWN-002] join_WhenServerRepliesFailure_DoesNotRequeryStatus', async () => {
+      vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new ApiError(500, { status: 500, detail: '伺服器發生錯誤' }))
+      const wrapper = mountPage()
+      await flushPromises()
+
+      await joinWithCaptcha(wrapper)
+
+      expect(pageError(wrapper).text()).toContain('伺服器發生錯誤')
+      expect(queueApi.getMyQueueStatus).toHaveBeenCalledTimes(1)
+    })
+
+    // 前一筆訂單用掉資格後重新加入，新的資格到期時仍要說明。
+    it('[BW-QUEUE-UNKNOWN-001] join_AfterUnknownOrder_ShowsExpiredPromptWhenNewAdmissionExpires', async () => {
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(300_000))
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirmStep()
+      await confirmOrder(wrapper)
+
+      await joinWithCaptcha(wrapper)
+      expect(pageError(wrapper).exists()).toBe(false)
+      await vi.advanceTimersByTimeAsync(63_000)
+
+      expect(wrapper.find('.admission-prompt').text()).toBe(EXPIRED_PROMPT)
+    })
+
+    // 上一次資格的到期說明不屬於這次排隊：已重新排上之後又離開佇列時不可再出現。
+    it('[BW-QUEUE-UNKNOWN-001] join_WhenResultUnknownButJoinedAfterExpiry_DropsOldExpiredPrompt', async () => {
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'Expired' }))
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'Waiting', waitingCount: 3 }))
+        .mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = mountPage()
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(63_000)
+      expect(wrapper.find('.admission-prompt').text()).toBe(EXPIRED_PROMPT)
+
+      await joinWithCaptcha(wrapper)
+      await vi.advanceTimersByTimeAsync(5000)
+
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+    })
+
+    // 驗證碼為一次性：不丟掉舊 token，下次出現加入畫面時不會換發，第一次重新加入必定失敗。
+    it('[BW-QUEUE-UNKNOWN-001] join_AfterUnknownResultAndAdmissionExpires_UsesNewCaptcha', async () => {
+      vi.mocked(queueApi.getMyQueueStatus)
+        .mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' }))
+        .mockResolvedValueOnce(admittedStatus(60_000))
+        .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+      vi.mocked(queueApi.joinQueue).mockRejectedValueOnce(new RequestTimeoutError()).mockResolvedValue({ id: 'entry-1' })
+      const wrapper = mountPage()
+      await flushPromises()
+      vi.mocked(captchaApi.getCaptcha).mockResolvedValue({ token: 'captcha-token-2', imageBase64: 'image-2' })
+
+      await joinWithCaptcha(wrapper)
+      await vi.advanceTimersByTimeAsync(63_000)
+      await joinWithCaptcha(wrapper)
+
+      expect(queueApi.joinQueue).toHaveBeenLastCalledWith('event-1', 'captcha-token-2', 'TEST')
+    })
   })
 })

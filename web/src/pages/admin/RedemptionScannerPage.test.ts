@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
@@ -7,6 +7,7 @@ import RedemptionScannerPage from './RedemptionScannerPage.vue'
 import { useRedemptionScanner } from '../../composables/useRedemptionScanner'
 import type { ScanResultKind, ScannerState } from '../../composables/useRedemptionScanner'
 import * as adminApi from '../../api/admin'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
 
 vi.mock('../../composables/useRedemptionScanner')
@@ -24,6 +25,7 @@ function createFakeScanner(initialState: ScannerState = 'scanning') {
     manualInputActive,
     scanResult,
     holderVerification: ref(null),
+    unknownManualTicketId: ref<string | null>(null),
     videoElement: ref(null),
     mount: vi.fn(),
     unmount: vi.fn(),
@@ -162,5 +164,103 @@ describe('RedemptionScannerPage', () => {
     expect(adminApi.redeemTicket).toHaveBeenCalledTimes(1)
     expect(adminApi.redeemTicket).toHaveBeenCalledWith(ticketId, null)
     expect(wrapper.text()).toContain('核銷成功')
+  })
+})
+
+describe('RedemptionScannerPage 核銷結果不明（api-request-timeout）', () => {
+  const UNKNOWN_MESSAGE = '未收到核銷結果，這張票可能已核銷。請再核銷一次確認；若顯示已核銷過，可能就是這次核銷。'
+  const TICKET_ID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301'
+
+  // 用真實 composable，只把相機換成假的，才能量到自動恢復計時與 API 呼叫次數。
+  async function mountWithCamera() {
+    const actual = await vi.importActual<typeof import('../../composables/useRedemptionScanner')>('../../composables/useRedemptionScanner')
+    let scanner!: ReturnType<typeof actual.useRedemptionScanner>
+    vi.mocked(useRedemptionScanner).mockImplementation(() => {
+      scanner = actual.useRedemptionScanner({
+        isCameraCapable: () => true,
+        openCameraStream: () => Promise.resolve({} as MediaStream),
+        stopCameraStream: () => {},
+        requestFrame: () => 1,
+        cancelFrame: () => {},
+      })
+      return scanner
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const wrapper = mountPage()
+    await flushPromises()
+    return { wrapper, scanner }
+  }
+
+  async function click(wrapper: ReturnType<typeof mountPage>, text: string) {
+    await wrapper.findAll('button').find((b) => b.text() === text)!.trigger('click')
+    await flushPromises()
+  }
+
+  async function submitManually(wrapper: ReturnType<typeof mountPage>) {
+    await click(wrapper, '改用手動輸入')
+    await wrapper.find('input').setValue(TICKET_ID)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  function expectUnknownBanner(wrapper: ReturnType<typeof mountPage>) {
+    const banner = wrapper.find('.result-banner')
+    expect(banner.text()).toContain(UNKNOWN_MESSAGE)
+    expect(banner.attributes('role')).toBe('alert')
+    expect(banner.find('.el-alert--warning').exists()).toBe(true)
+  }
+
+  beforeEach(() => {
+    vi.mocked(adminApi.redeemTicket).mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('[ADMIN-REDEEM-SCAN-UNKNOWN] 掃描核銷結果不明時顯示警示訊息並停留，按「立即繼續掃描」才回到相機', async () => {
+    vi.mocked(adminApi.redeemTicket).mockRejectedValue(new RequestTimeoutError())
+    const { wrapper, scanner } = await mountWithCamera()
+
+    scanner.handleDetectedContent(`${TICKET_ID}.the-signature`)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expectUnknownBanner(wrapper)
+    expect(adminApi.redeemTicket).toHaveBeenCalledTimes(1)
+    await click(wrapper, '立即繼續掃描')
+    expect(wrapper.find('video').exists()).toBe(true)
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
+  it('[ADMIN-REDEEM-MANUAL-UNKNOWN] 手動輸入結果不明時停留，按「繼續手動輸入」回到表單並保留 Ticket ID', async () => {
+    vi.mocked(adminApi.redeemTicket).mockRejectedValue(new ApiError(504, null))
+    const { wrapper } = await mountWithCamera()
+
+    await submitManually(wrapper)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expectUnknownBanner(wrapper)
+    expect(adminApi.redeemTicket).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('button').find((b) => b.text() === '立即繼續掃描')).toBeUndefined()
+    await click(wrapper, '繼續手動輸入')
+    expect((wrapper.find('input').element as HTMLInputElement).value).toBe(TICKET_ID)
+    expect(wrapper.find('video').exists()).toBe(false)
+  })
+
+  it.each([
+    ['成功', () => Promise.resolve()],
+    ['已核銷過', () => Promise.reject(new ApiError(409, null))],
+  ])('[ADMIN-REDEEM-MANUAL-UNKNOWN] 手動核銷%s時維持清空輸入並回到相機', async (_label, respond) => {
+    vi.mocked(adminApi.redeemTicket).mockImplementation(respond)
+    const { wrapper } = await mountWithCamera()
+
+    await submitManually(wrapper)
+    await vi.advanceTimersByTimeAsync(4000)
+    await flushPromises()
+
+    expect(wrapper.find('video').exists()).toBe(true)
+    await click(wrapper, '改用手動輸入')
+    expect((wrapper.find('input').element as HTMLInputElement).value).toBe('')
   })
 })

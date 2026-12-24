@@ -3,7 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import RealNamePage from './RealNamePage.vue'
 import * as membersApi from '../../api/members'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { MemberProfile } from '../../types/apiResponses'
 
 vi.mock('../../api/members')
@@ -29,6 +29,14 @@ const unregisteredProfile: MemberProfile = {
 function registeredProfile(realName = '王小明'): MemberProfile {
   return { ...unregisteredProfile, hasRegisteredRealName: true, realName, nationalIdLast4Masked: '**34' }
 }
+
+const UNKNOWN_RESULT_ERRORS: Array<[string, unknown]> = [
+  ['逾時', new RequestTimeoutError()],
+  ['連線失敗', new TypeError('Failed to fetch')],
+  ['502', new ApiError(502, null)],
+  ['504', new ApiError(504, null)],
+]
+const UNKNOWN_REGISTRATION_MESSAGE = '未收到登記結果，實名可能已登記。請稍後重新整理頁面確認，再決定是否重新送出。'
 
 let wrapper: VueWrapper | null = null
 
@@ -309,5 +317,71 @@ describe('RealNamePage 實名資料頁', () => {
 
     expect(page.find('[data-testid="registered-real-name"]').text()).toBe(maliciousName)
     expect(page.find('img').exists()).toBe(false)
+  })
+
+  it.each(UNKNOWN_RESULT_ERRORS)(
+    '[BW-RN-PAGE-013] confirm_WhenResultUnknownButRegistered_ShowsRegisteredState（%s）',
+    async (_kind, error) => {
+      routeQuery.redirect = '/events/event-1'
+      vi.mocked(membersApi.registerRealName).mockRejectedValue(error)
+      const page = await mountPage()
+      await fillAndSubmit(page)
+      vi.mocked(membersApi.getMyProfile).mockResolvedValue(registeredProfile())
+
+      await confirmRegistration(page)
+
+      expect(page.text()).toContain('已登記過實名')
+      expect(page.find('[data-testid="registered-real-name"]').text()).toBe('王小明')
+      expect(page.text()).not.toContain('實名登記失敗')
+      expect(page.text()).not.toContain(UNKNOWN_REGISTRATION_MESSAGE)
+      expect(pushMock).not.toHaveBeenCalled()
+      expect(membersApi.registerRealName).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(UNKNOWN_RESULT_ERRORS)(
+    '[BW-RN-PAGE-014] confirm_WhenResultUnknownAndStillUnregistered_KeepsInputAndShowsUnknownMessage（%s）',
+    async (_kind, error) => {
+      vi.mocked(membersApi.registerRealName).mockRejectedValue(error)
+      const page = await mountPage()
+      await fillAndSubmit(page)
+
+      await confirmRegistration(page)
+
+      expect(membersApi.getMyProfile).toHaveBeenCalledTimes(2)
+      expect(page.text()).toContain(UNKNOWN_REGISTRATION_MESSAGE)
+      expect((page.find('input[name="realName"]').element as HTMLInputElement).value).toBe('王小明')
+      expect((page.find('input[name="nationalIdLast4"]').element as HTMLInputElement).value).toBe('1234')
+      expect(membersApi.registerRealName).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(UNKNOWN_RESULT_ERRORS)(
+    '[BW-RN-PAGE-014] confirm_WhenResultUnknownAndProfileQueryFails_KeepsFormAndShowsUnknownMessage（%s）',
+    async (_kind, error) => {
+      vi.mocked(membersApi.registerRealName).mockRejectedValue(error)
+      const page = await mountPage()
+      await fillAndSubmit(page)
+      vi.mocked(membersApi.getMyProfile).mockRejectedValue(new ApiError(500, null))
+
+      await confirmRegistration(page)
+
+      expect(page.text()).toContain(UNKNOWN_REGISTRATION_MESSAGE)
+      expect((page.find('input[name="realName"]').element as HTMLInputElement).value).toBe('王小明')
+      expect((page.find('input[name="nationalIdLast4"]').element as HTMLInputElement).value).toBe('1234')
+      expect(membersApi.registerRealName).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('[WRT-UNKNOWN-002] confirm_WhenServerRepliesFailure_DoesNotQueryProfileAgain', async () => {
+    vi.mocked(membersApi.registerRealName).mockRejectedValue(new ApiError(500, null))
+    const page = await mountPage()
+    await fillAndSubmit(page)
+
+    await confirmRegistration(page)
+
+    expect(membersApi.getMyProfile).toHaveBeenCalledTimes(1)
+    expect(page.text()).toContain('API 請求失敗（狀態碼 500）')
+    expect(page.text()).not.toContain(UNKNOWN_REGISTRATION_MESSAGE)
   })
 })

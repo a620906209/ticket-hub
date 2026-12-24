@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { approveOrganizer, getPendingOrganizers, rejectOrganizer } from '../../api/organizers'
 import type { PendingOrganizer } from '../../types/apiResponses'
-import { toErrorMessage } from '../../utils/errors'
+import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 
 const organizers = ref<PendingOrganizer[]>([])
 const loading = ref(false)
@@ -24,6 +24,16 @@ async function loadPending(): Promise<void> {
 
 onMounted(loadPending)
 
+// 結果不明時以最新清單為準；已處理的申請後端回 409，再審核一次不會重複生效。
+async function handleActionFailure(actError: unknown, fallback: string): Promise<void> {
+  if (!isUnknownResult(actError)) {
+    ElMessage.error(toErrorMessage(actError, fallback))
+    return
+  }
+  await loadPending()
+  ElMessage.warning('未收到審核結果，請依最新清單確認；申請仍在清單中時可再審核一次。')
+}
+
 async function handleApprove(organizer: PendingOrganizer): Promise<void> {
   actingId.value = organizer.id
   try {
@@ -31,7 +41,7 @@ async function handleApprove(organizer: PendingOrganizer): Promise<void> {
     ElMessage.success('已核准')
     await loadPending()
   } catch (actError) {
-    ElMessage.error(toErrorMessage(actError, '核准失敗'))
+    await handleActionFailure(actError, '核准失敗')
   } finally {
     actingId.value = ''
   }
@@ -44,7 +54,7 @@ async function handleReject(organizer: PendingOrganizer): Promise<void> {
     ElMessage.success('已駁回')
     await loadPending()
   } catch (actError) {
-    ElMessage.error(toErrorMessage(actError, '駁回失敗'))
+    await handleActionFailure(actError, '駁回失敗')
   } finally {
     actingId.value = ''
   }

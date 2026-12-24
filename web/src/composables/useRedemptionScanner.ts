@@ -108,6 +108,8 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
   const manualInputActive = ref(false)
   const scanResult: Ref<ScanResultKind | null> = ref(null)
   const holderVerification: Ref<HolderVerification | null> = ref(null)
+  // 手動輸入結果不明時記下送出的 Ticket ID，讓操作者繼續後能原地再核銷一次確認。
+  const unknownManualTicketId: Ref<string | null> = ref(null)
   const videoElement: Ref<HTMLVideoElement | null> = ref(null)
 
   // result 顯示期間 <video> 會因為 RedemptionScannerPage.vue 的 v-if="scanResult" 被 Vue 卸載，
@@ -252,6 +254,9 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
       enterHolderVerification(ticketId, signature)
       return
     }
+    if (outcome.kind === 'unknown-result' && signature === null) {
+      unknownManualTicketId.value = ticketId
+    }
     showResult(outcome.kind)
   }
 
@@ -305,6 +310,9 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
     }
     if (holderVerification.value !== current) return
     holderVerification.value = null
+    if (kind === 'unknown-result' && current.isManualEntry) {
+      unknownManualTicketId.value = current.ticketId
+    }
     showResult(kind)
   }
 
@@ -339,15 +347,22 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
   function applyResult(kind: ScanResultKind): void {
     scanResult.value = kind
     state.value = 'result'
-    const durationMs = kind === 'success' ? 1500 : 4000
+    startResumeTimer()
+  }
+
+  function startResumeTimer(): void {
     clearResultTimer()
-    resultTimer = setTimeout(() => resumeScanningFromResult(), durationMs)
+    // 結果不明時操作者要先決定是否再核銷一次，不得自動恢復。
+    if (scanResult.value === 'unknown-result') return
+    resultTimer = setTimeout(() => resumeScanningFromResult(), scanResult.value === 'success' ? 1500 : 4000)
   }
 
   function resumeScanningFromResult(): void {
     clearResultTimer()
     scanResult.value = null
     lastSubmittedContent = null // 決策 7：恢復 scanning 立即清除當輪 dedupe 記憶
+    const isResumingManualEntry = unknownManualTicketId.value !== null
+    unknownManualTicketId.value = null
 
     if (resumeTargetState !== 'scanning') {
       state.value = resumeTargetState
@@ -358,6 +373,10 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
       startDecodeLoop()
     } else {
       void attemptInitializeCamera()
+    }
+    // 放在最後：attemptInitializeCamera() 會先把 manualInputActive 重設為 false。
+    if (isResumingManualEntry) {
+      manualInputActive.value = true
     }
   }
 
@@ -457,8 +476,7 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
         return
       case 'result':
         // 保留已顯示的結果，重啟倒數；結果顯示完才由 resumeScanningFromResult() 重新初始化相機。
-        clearResultTimer()
-        resultTimer = setTimeout(() => resumeScanningFromResult(), scanResult.value === 'success' ? 1500 : 4000)
+        startResumeTimer()
         return
       case 'unsupported':
       case 'permission-denied':
@@ -497,6 +515,7 @@ export function useRedemptionScanner(overrides: Partial<RedemptionScannerDeps> =
     manualInputActive,
     scanResult,
     holderVerification,
+    unknownManualTicketId,
     videoElement,
     mount,
     unmount,

@@ -6,7 +6,7 @@ import type { FormInstance, FormItemRule } from 'element-plus'
 import { createEvent, getVenueById, getVenues } from '../../api/admin'
 import type { VenueSummary } from '../../types/apiResponses'
 import { maxLengthRule, optionalPositiveIntegerRule, requiredRule } from '../../utils/validators'
-import { toErrorMessage } from '../../utils/errors'
+import { toErrorMessage, toWriteErrorMessage } from '../../utils/errors'
 import { buildSeatMapOptions, type SeatMapOption } from '../../utils/seatMapLabel'
 import { SYSTEM_MAX_TICKETS_PER_ORDER } from '../../utils/orderLimits'
 
@@ -141,6 +141,7 @@ watch(
 function toOptionalIsoString(value: Date | string | null): string | undefined {
   return value ? new Date(value).toISOString() : undefined
 }
+const UNKNOWN_RESULT_MESSAGE = '未收到建立結果，活動可能已建立。請先到活動列表確認，再決定是否重新建立。'
 const eventSubmitting = ref(false)
 const eventError = ref('')
 
@@ -166,7 +167,7 @@ async function handleCreateEvent(): Promise<void> {
     ElMessage.success('活動建立成功')
     await router.push({ name: 'admin-events' })
   } catch (error) {
-    eventError.value = toErrorMessage(error, '建立活動失敗，請確認場館/座位圖是否存在')
+    eventError.value = toWriteErrorMessage(error, '建立活動失敗，請確認場館/座位圖是否存在', UNKNOWN_RESULT_MESSAGE)
   } finally {
     eventSubmitting.value = false
   }

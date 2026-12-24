@@ -3,7 +3,7 @@ import { enableAutoUnmount, mount, flushPromises, type DOMWrapper, type VueWrapp
 import ElementPlus from 'element-plus'
 import VenueListPage from './VenueListPage.vue'
 import * as adminApi from '../../api/admin'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import type { VenueDetail, VenueSummary } from '../../types/apiResponses'
 import { addBatch, clickButton, fillField, findVisibleButton } from './seatMapTestActions'
 
@@ -122,6 +122,25 @@ describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
     expect(seatChipsOf(wrapper)).toEqual(['A-1'])
     expect(summaryOf(wrapper).find('.el-alert').exists()).toBe(false)
     expect(findVisibleButton(wrapper, '重試')).toBeUndefined()
+  })
+
+  it('[WRT-MESSAGE-001] 座位清單查詢逾時後載入文字消失，說明逾時並可重試', async () => {
+    vi.mocked(adminApi.getVenueById).mockResolvedValue(detailWith(seatMap))
+    let rejectRequest: (error: unknown) => void = () => {}
+    vi.mocked(adminApi.getSeatMapById)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectRequest = reject)))
+      .mockResolvedValueOnce(seatMapDetail)
+    const wrapper = await mountAndSelectVenue()
+    await toggleSeatMap(wrapper)
+    expect(summaryOf(wrapper).text()).toContain('載入座位清單中…')
+
+    rejectRequest(new RequestTimeoutError())
+    await flushPromises()
+    expect(summaryOf(wrapper).text()).not.toContain('載入座位清單中…')
+    expect(summaryOf(wrapper).find('.el-alert').text()).toContain('載入座位清單失敗（等候伺服器回應逾時）')
+
+    await clickButton(wrapper, '重試')
+    expect(seatChipsOf(wrapper)).toEqual(['A-1'])
   })
 
   it('[AWU-SEATMAP-RETRY-002] 重試仍失敗時顯示這次的錯誤，並可再次重試', async () => {

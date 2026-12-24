@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as adminApi from '../api/admin'
-import { ApiError } from '../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../api/httpClient'
 import { lookupTicketHolder, performRedemption } from './ticketRedemptionOutcome'
 import { parseTicketIdFromQrContent } from './ticketRedemptionParsing'
 
@@ -71,13 +71,26 @@ describe('performRedemption', () => {
   })
 
   // 對應 AC: ADMIN-REDEEM-SCAN-SYSTEM-ERROR（網路例外，非 ApiError）
-  it('[ADMIN-REDEEM-SCAN-SYSTEM-ERROR] 網路例外（非 ApiError）回傳 system-error，不自動重試', async () => {
-    vi.mocked(adminApi.redeemTicket).mockRejectedValue(new TypeError('Failed to fetch'))
+  it.each([
+    ['逾時', new RequestTimeoutError()],
+    ['網路中斷', new TypeError('Failed to fetch')],
+    ['502', new ApiError(502, null)],
+    ['504', new ApiError(504, null)],
+  ])('[ADMIN-REDEEM-SCAN-UNKNOWN] %s 回傳 unknown-result，不自動重送', async (_kind, error) => {
+    vi.mocked(adminApi.redeemTicket).mockRejectedValue(error)
 
-    const outcome = await performRedemption(TICKET_ID, 'sig')
+    const outcome = await performRedemption(TICKET_ID, 'signature')
+
+    expect(outcome).toEqual({ kind: 'unknown-result' })
+    expect(adminApi.redeemTicket).toHaveBeenCalledTimes(1)
+  })
+
+  it('[ADMIN-REDEEM-SCAN-SYSTEM-ERROR] 503 仍回傳 system-error', async () => {
+    vi.mocked(adminApi.redeemTicket).mockRejectedValue(new ApiError(503, null))
+
+    const outcome = await performRedemption(TICKET_ID, 'signature')
 
     expect(outcome).toEqual({ kind: 'system-error' })
-    expect(adminApi.redeemTicket).toHaveBeenCalledTimes(1)
   })
 
   // 對應 AC: ADMIN-REDEEM-SCAN-DISPATCH（解析出的 ticketId／signature 原封不動送入呼叫，未被中途轉換或遺漏）

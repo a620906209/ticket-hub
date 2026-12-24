@@ -1,11 +1,14 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import LoginPage from './LoginPage.vue'
-import { ApiError } from '../../api/httpClient'
+import { ApiError, RequestTimeoutError } from '../../api/httpClient'
+import * as authApi from '../../api/auth'
 import * as captchaApi from '../../api/captcha'
 
 vi.mock('../../api/captcha')
+vi.mock('../../api/auth')
 
 const pushMock = vi.fn()
 let mockRouteQuery: Record<string, string> = {}
@@ -15,14 +18,30 @@ vi.mock('vue-router', () => ({
 }))
 
 const loginMock = vi.fn()
-vi.mock('../../stores/auth', () => ({
-  useAuthStore: () => ({
-    login: loginMock,
-    get isAdmin() {
-      return false
-    },
-  }),
-}))
+// 多數案例只關心頁面行為而用假 store；個人資料查詢失敗的案例需要真實 store 的清除邏輯。
+const authStoreMode = vi.hoisted(() => ({ isReal: false }))
+vi.mock('../../stores/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../stores/auth')>()
+  return {
+    useAuthStore: () =>
+      authStoreMode.isReal
+        ? actual.useAuthStore()
+        : {
+            login: loginMock,
+            get isAdmin() {
+              return false
+            },
+          },
+  }
+})
+
+const UNKNOWN_RESULT_ERRORS: Array<[string, unknown]> = [
+  ['逾時', new RequestTimeoutError()],
+  ['連線失敗', new TypeError('Failed to fetch')],
+  ['502', new ApiError(502, null)],
+  ['504', new ApiError(504, null)],
+]
+const UNKNOWN_LOGIN_MESSAGE = '未收到登入結果，請輸入新的驗證碼後再登入一次。'
 
 function mountPage() {
   return mount(LoginPage, {
@@ -45,6 +64,8 @@ describe('LoginPage', () => {
     loginMock.mockReset()
     pushMock.mockReset()
     mockRouteQuery = {}
+    authStoreMode.isReal = false
+    localStorage.clear()
     vi.mocked(captchaApi.getCaptcha).mockReset()
     vi.mocked(captchaApi.getCaptcha).mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'base64-image-1' })
   })
@@ -154,5 +175,52 @@ describe('LoginPage', () => {
     expect(submitButton.attributes('disabled')).toBeDefined()
     expect((wrapper.find('input[type="email"]').element as HTMLInputElement).value).toBe('user@example.com')
     expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe('Password123')
+  })
+
+  function expectUnknownLoginState(wrapper: ReturnType<typeof mount>) {
+    const value = (selector: string) => (wrapper.find(selector).element as HTMLInputElement).value
+    expect(wrapper.text()).toContain(UNKNOWN_LOGIN_MESSAGE)
+    expect(value('input[type="email"]')).toBe('user@example.com')
+    expect(value('input[type="password"]')).toBe('Password123')
+    expect(value('input[type="text"]')).toBe('')
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(pushMock).not.toHaveBeenCalled()
+  }
+
+  it.each(UNKNOWN_RESULT_ERRORS)(
+    '[BW-AUTH-UNKNOWN-002] submit_WhenResultUnknown_ShowsMessageAndRenewsCaptcha（%s）',
+    async (_kind, error) => {
+      loginMock.mockRejectedValue(error)
+      const wrapper = mountPage()
+
+      await fillAndSubmit(wrapper)
+
+      expectUnknownLoginState(wrapper)
+      expect(loginMock).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('[BW-AUTH-UNKNOWN-003] submit_WhenProfileQueryTimesOut_ShowsUnknownMessageAndKeepsNoToken', async () => {
+    authStoreMode.isReal = true
+    setActivePinia(createPinia())
+    vi.mocked(authApi.login).mockReset().mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+    vi.mocked(authApi.getMyProfile).mockReset().mockRejectedValue(new RequestTimeoutError())
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expectUnknownLoginState(wrapper)
+    expect(localStorage.getItem('ticketing.refreshToken')).toBeNull()
+  })
+
+  it('[WRT-UNKNOWN-002] submit_WhenServerRepliesFailure_KeepsMessageAndCaptcha', async () => {
+    loginMock.mockRejectedValue(new ApiError(500, null))
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.text()).toContain('API 請求失敗（狀態碼 500）')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('TEST')
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(1)
   })
 })
