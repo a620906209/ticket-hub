@@ -1049,7 +1049,7 @@ onUnmounted(() => {
         </aside>
 
         <section ref="purchaseColumnRef" class="purchase-column">
-          <h2>選位購票</h2>
+          <h2 v-if="!showConfirmStep">選位購票</h2>
 
           <el-alert
             v-if="salesPromptKind"

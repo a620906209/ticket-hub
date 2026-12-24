@@ -3244,6 +3244,36 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     expect(document.activeElement).toBe(heading.element)
   })
 
+  // 兩個同級標題並列時，買家分不清目前在選位還是確認。
+  it('[BW-CONFIRM-021] purchaseColumn_WhenSwitchingSteps_ShowsOnlyCurrentStepHeading', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const headings = () => wrapper.findAll('.purchase-column > h2, .confirm-step h2').map((heading) => heading.text())
+    expect(headings()).toEqual(['選位購票'])
+
+    await selectSeatAndCount(wrapper)
+    await nextButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(headings()).toEqual(['確認訂單內容'])
+
+    await backToSelectionButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(headings()).toEqual(['選位購票'])
+  })
+
+  it.each(['NotJoined', 'Waiting'] as const)(
+    '[BW-CONFIRM-021] purchaseColumn_WhenQueueStatusIs%s_KeepsSelectionHeading',
+    async (status) => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+      vi.mocked(queueApi.getMyQueueStatus).mockResolvedValue(buildQueueStatus({ status, waitingCount: 2 }))
+      const wrapper = mountPage()
+      await flushPromises()
+
+      expect(wrapper.find('.seat-btn').exists()).toBe(false)
+      expect(wrapper.findAll('.purchase-column > h2').map((heading) => heading.text())).toEqual(['選位購票'])
+    },
+  )
+
   it.each([
     { isRealNameRequired: true, shouldShow: true },
     { isRealNameRequired: false, shouldShow: false },
