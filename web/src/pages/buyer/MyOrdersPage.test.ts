@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import MyOrdersPage from './MyOrdersPage.vue'
 import * as ordersApi from '../../api/orders'
 import { ApiError } from '../../api/httpClient'
-import type { PagedResult } from '../../types/apiResponses'
+import type { MyOrderSummary, PagedResult } from '../../types/apiResponses'
 
 function pagedResult<T>(items: T[], overrides: Partial<PagedResult<T>> = {}): PagedResult<T> {
   return { items, page: 1, pageSize: 20, totalCount: items.length, ...overrides }
@@ -308,5 +308,89 @@ describe('MyOrdersPage 分頁（order-list-pagination）', () => {
     expect(wrapper.text()).not.toContain('過期的失敗')
     expect(rowTexts(wrapper)).toContain('Event 3-1')
     expect(activePage(wrapper)).toBe('3')
+  })
+})
+
+describe('MyOrdersPage 待付款訂單倒數（countdown-hints）', () => {
+  const NOW = new Date('2026-12-24T10:00:00Z')
+  const getList = () => vi.mocked(ordersApi.getMyOrders)
+
+  function buildOrder(id: string, status: string, remainingMs: number): MyOrderSummary {
+    return { id, eventId: 'event-1', eventTitle: id, status, heldUntilUtc: new Date(NOW.getTime() + remainingMs).toISOString() }
+  }
+
+  // el-table 依欄位內容渲染每列，以活動名稱找列，不依賴順序。
+  function countdownOf(wrapper: VueWrapper, orderId: string) {
+    const row = wrapper.findAll('.el-table__body tr').find((item) => item.text().includes(orderId))
+    if (!row) throw new Error(`找不到訂單列：${orderId}`)
+    return row.find('.hold-countdown')
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    getList().mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('[BW-MYORDER-COUNTDOWN-001] countdown_WhenMultiplePending_ShowsEachRemainingOutsideLiveRegion', async () => {
+    getList().mockResolvedValue(pagedResult([
+      buildOrder('order-a', 'Pending', 570_000),
+      buildOrder('order-b', 'Pending', 120_000),
+      buildOrder('order-c', 'Paid', 300_000),
+    ]))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(countdownOf(wrapper, 'order-a').text()).toBe('剩餘 09:30')
+    expect(countdownOf(wrapper, 'order-b').text()).toBe('剩餘 02:00')
+    expect(countdownOf(wrapper, 'order-c').exists()).toBe(false)
+    for (const orderId of ['order-a', 'order-b']) {
+      for (let element: Element | null = countdownOf(wrapper, orderId).element; element; element = element.parentElement) {
+        expect(element.hasAttribute('aria-live')).toBe(false)
+        expect(['status', 'alert']).not.toContain(element.getAttribute('role'))
+      }
+    }
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(countdownOf(wrapper, 'order-a').text()).toBe('剩餘 09:29')
+    expect(countdownOf(wrapper, 'order-b').text()).toBe('剩餘 01:59')
+    wrapper.unmount()
+  })
+
+  it('[BW-MYORDER-COUNTDOWN-002] countdown_WhenElapsed_ShowsDeadlineReachedWithoutReloading', async () => {
+    getList().mockResolvedValue(pagedResult([buildOrder('order-a', 'Pending', 5000)]))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(countdownOf(wrapper, 'order-a').text()).toBe('付款期限已到')
+    expect(wrapper.find('.el-table__body .el-tag').text()).toBe('待付款')
+    expect(getList()).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it.each(['重新整理', '換頁'])('[BW-MYORDER-COUNTDOWN-003] countdown_WhenDataReplaced_UsesNewDeadlines（%s）', async (action) => {
+    getList()
+      .mockResolvedValueOnce(pagedResult([buildOrder('order-a', 'Pending', 60_000), buildOrder('order-b', 'Pending', 60_000)], { totalCount: 45 }))
+      .mockResolvedValueOnce(pagedResult([buildOrder('order-a', 'Expired', 60_000), buildOrder('order-b', 'Pending', 300_000)], { totalCount: 45 }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(countdownOf(wrapper, 'order-a').text()).toBe('剩餘 01:00')
+
+    const target = action === '重新整理'
+      ? wrapper.findAll('button').find((item) => item.text().includes('重新整理'))
+      : wrapper.findAll('.el-pager li').find((item) => item.text() === '2')
+    await target!.trigger('click')
+    await flushPromises()
+
+    expect(getList()).toHaveBeenCalledTimes(2)
+    expect(countdownOf(wrapper, 'order-a').exists()).toBe(false)
+    expect(countdownOf(wrapper, 'order-b').text()).toBe('剩餘 05:00')
+    wrapper.unmount()
   })
 })

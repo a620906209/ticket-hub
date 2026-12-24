@@ -34,7 +34,7 @@ public sealed class GetMyQueueStatusHandler
         var entry = await _purchaseQueueRepository.GetCurrentAsync(eventId, memberId, cancellationToken);
         if (entry is null)
         {
-            return Result<QueueStatusDto>.Success(new QueueStatusDto("NotJoined", null, @event.IsQueueModeEnabled));
+            return Result<QueueStatusDto>.Success(new QueueStatusDto("NotJoined", null, @event.IsQueueModeEnabled, null));
         }
 
         var now = _dateTimeProvider.UtcNow;
@@ -42,17 +42,21 @@ public sealed class GetMyQueueStatusHandler
         if (entry.Status == PurchaseQueueEntryStatus.Waiting)
         {
             var waitingCount = await _purchaseQueueRepository.CountWaitingAheadAsync(eventId, entry.JoinedAtUtc, entry.Id, cancellationToken);
-            return Result<QueueStatusDto>.Success(new QueueStatusDto("Waiting", waitingCount, @event.IsQueueModeEnabled));
+            return Result<QueueStatusDto>.Success(new QueueStatusDto("Waiting", waitingCount, @event.IsQueueModeEnabled, null));
         }
 
         if (entry.Status == PurchaseQueueEntryStatus.Admitted)
         {
             // 查詢時即時推導是否已逾時，不落地寫回（design.md 決策 3／purchase-queue spec PQ-STATUS-001）。
-            var status = entry.AdmissionExpiresAtUtc <= now ? "Expired" : "Admitted";
-            return Result<QueueStatusDto>.Success(new QueueStatusDto(status, null, @event.IsQueueModeEnabled));
+            var isExpired = entry.AdmissionExpiresAtUtc <= now;
+            return Result<QueueStatusDto>.Success(new QueueStatusDto(
+                isExpired ? "Expired" : "Admitted",
+                null,
+                @event.IsQueueModeEnabled,
+                isExpired ? null : entry.AdmissionExpiresAtUtc));
         }
 
         // entry.Status == Expired（已被背景服務或自我修復流程標記）。
-        return Result<QueueStatusDto>.Success(new QueueStatusDto("Expired", null, @event.IsQueueModeEnabled));
+        return Result<QueueStatusDto>.Success(new QueueStatusDto("Expired", null, @event.IsQueueModeEnabled, null));
     }
 }

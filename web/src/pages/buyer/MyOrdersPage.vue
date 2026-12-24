@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { getMyOrders } from '../../api/orders'
 import type { MyOrderSummary } from '../../types/apiResponses'
+import HoldCountdown from '../../components/HoldCountdown.vue'
 import OrderStatusTag from '../../components/OrderStatusTag.vue'
 import { toErrorMessage } from '../../utils/errors'
 
@@ -84,7 +85,10 @@ onMounted(reloadCurrentPage)
       </el-table-column>
       <el-table-column label="保留時間">
         <template #default="{ row }">
-          <span v-if="isPending(row)">保留至 {{ new Date(row.heldUntilUtc).toLocaleString() }}</span>
+          <template v-if="isPending(row)">
+            <div>保留至 {{ new Date(row.heldUntilUtc).toLocaleString() }}</div>
+            <HoldCountdown :held-until-utc="row.heldUntilUtc" />
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="120">

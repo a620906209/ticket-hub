@@ -11,7 +11,9 @@ import { getMyQueueStatus, joinQueue } from '../../api/queue'
 import { getMyProfile } from '../../api/members'
 import { ApiError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
+import { useAdmittedPageTitle } from '../../composables/useAdmittedPageTitle'
 import { useCaptcha } from '../../composables/useCaptcha'
+import { useQueueAdmission } from '../../composables/useQueueAdmission'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
 import type { SelectedSeat } from '../../types/ui'
 import { toErrorMessage } from '../../utils/errors'
@@ -116,6 +118,7 @@ watch(salesStatus, (status) => {
 
 const SALES_NOT_OPEN_MESSAGE = '尚未開賣，請於開賣時間後再試'
 const SALES_CLOSED_MESSAGE = '本活動已停售'
+const QUEUE_ADMISSION_REJECTED_MESSAGE = '排隊資格已逾時或尚未入場，請重新等待排隊'
 
 function getSalesWindowErrorTitle(error: unknown): 'SalesNotOpen' | 'SalesClosed' | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
@@ -148,6 +151,30 @@ const canPurchase = computed(
     (!authStore.isAuthenticated || !isQueueModeActive.value || queueStatus.value?.status === 'Admitted') &&
     salesStatus.value === 'Open',
 )
+// 入場資格倒數（countdown-hints）：不適用的情況一律視為沒有到期時間，倒數與到期查詢就都不會發生。
+const admissionExpiresAtUtc = computed(() =>
+  authStore.isAuthenticated && isQueueModeActive.value && queueStatus.value?.status === 'Admitted' && salesStatus.value === 'Open'
+    ? (queueStatus.value.admissionExpiresAtUtc ?? null)
+    : null,
+)
+const isAdmissionShown = computed(() => admissionExpiresAtUtc.value !== null)
+const { remainingText: admissionRemainingText, isElapsed: isAdmissionElapsed } = useQueueAdmission({
+  getExpiresAtUtc: () => admissionExpiresAtUtc.value,
+  // 重新載入本身會查排隊狀態，同時送出的查詢會被 refreshQueueStatus 略過，白白用掉僅有的一次。
+  isBusy: () => submitting.value || loading.value,
+  refetchStatus: refreshQueueStatus,
+})
+useAdmittedPageTitle(() => queueStatus.value?.status ?? null, () => isAdmissionShown.value)
+// 停留期間資格由已入場變為逾時才為 true；初次載入就是 Expired 的買家只看到加入排隊畫面。
+const hasAdmissionExpiredDuringStay = ref(false)
+// 下單成功會用掉入場資格，之後查到的 Expired 是更早的紀錄，不是這次的資格到期。
+let isAdmissionUsedByOrder = false
+const admissionPromptText = computed(() => {
+  if (isAdmissionShown.value) {
+    return isAdmissionElapsed.value ? '入場時間已到，請盡快送出訂單' : '輪到你了，請在時間內選位並送出訂單'
+  }
+  return showJoinPrompt.value && hasAdmissionExpiredDuringStay.value ? '入場資格已到期，請重新加入排隊' : ''
+})
 // 未登入者不套用視覺停用：點選仍須能觸發導向登入頁（design.md 決策 3「未登入者」）。
 const isSalesLocked = computed(() => authStore.isAuthenticated && salesStatus.value !== 'Open')
 
@@ -627,9 +654,21 @@ async function refreshQueueStatus(): Promise<void> {
   isRefreshingQueueStatus = true
   try {
     try {
-      queueStatus.value = await getMyQueueStatus(eventId)
+      const latestStatus = await getMyQueueStatus(eventId)
+      // 下單被拒時頁面頂端已說明資格逾時，不重複顯示。
+      if (
+        queueStatus.value?.status === 'Admitted' &&
+        latestStatus.status === 'Expired' &&
+        !isAdmissionUsedByOrder &&
+        errorMessage.value !== QUEUE_ADMISSION_REJECTED_MESSAGE
+      ) {
+        hasAdmissionExpiredDuringStay.value = true
+      }
+      queueStatus.value = latestStatus
     } catch (error) {
-      showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
+      // 載入失敗的錯誤附帶「重試」，被這則訊息取代後買家就無法重新載入；重試時會一併查排隊狀態。
+      const isShowingLoadError = isLoadFailed.value && errorMessage.value !== ''
+      if (!isShowingLoadError) showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
       return
     }
 
@@ -659,6 +698,8 @@ async function handleJoinQueue(): Promise<void> {
     // 使用者第一次重新加入必定因舊 token 失敗。
     captchaAnswer.value = ''
     captchaToken.value = ''
+    hasAdmissionExpiredDuringStay.value = false
+    isAdmissionUsedByOrder = false
     await refreshQueueStatus()
     if (showJoinPrompt.value) {
       void refreshCaptcha()
@@ -883,6 +924,7 @@ async function handleConfirmOrder(): Promise<void> {
       ...selectedSeats.value.map((s) => ({ eventSeatId: s.eventSeatId, ticketTypeId: s.ticketTypeId })),
       ...countSelections,
     ])
+    isAdmissionUsedByOrder = true
     // 買家已離開本頁時不導頁：不能把買家從他選擇的頁面拉走，只告知訂單已建立。
     if (hasLeftPage) {
       ElMessage.success(ORDER_PLACED_MESSAGE)
@@ -909,7 +951,8 @@ async function handleConfirmOrder(): Promise<void> {
     // 票種資料——這不代表座位或庫存資料有變動（buyer-web-ui spec BW-QUEUE-004，MUST 同時檢查
     // status 與 title 兩者，title 不符時落入下方一般失敗處理，見 BW-QUEUE-006）。
     if (error instanceof ApiError && error.status === 403 && error.problem?.title === 'QueueAdmissionRequired') {
-      showPageError('排隊資格已逾時或尚未入場，請重新等待排隊')
+      showPageError(QUEUE_ADMISSION_REJECTED_MESSAGE)
+      hasAdmissionExpiredDuringStay.value = false
       await returnToSelectionStep()
       await refreshQueueStatus()
       return
@@ -1027,6 +1070,14 @@ onUnmounted(() => {
           <div v-if="showRealNameGuide" class="real-name-guide" role="status">
             <span>購票前需先登記實名</span>
             <router-link :to="realNameRegisterPath" class="real-name-guide-link">前往登記</router-link>
+          </div>
+
+          <div :class="{ 'admission-hint': admissionPromptText }">
+            <!-- 朗讀區域恆存在、內容才變動，螢幕閱讀器才會念出；剩餘時間放在外面，避免每秒朗讀。 -->
+            <p role="status" class="admission-prompt">{{ admissionPromptText }}</p>
+            <p v-if="isAdmissionShown && !isAdmissionElapsed" class="admission-remaining-row">
+              剩餘時間 <span role="timer" class="admission-remaining">{{ admissionRemainingText }}</span>
+            </p>
           </div>
 
           <QueueWaitingPanel v-if="showQueueWaiting" :waiting-count="queueStatus?.waitingCount ?? null" />
@@ -1184,6 +1235,9 @@ onUnmounted(() => {
               {{ checkoutSeatPreview }}
               <template v-if="selectedSeats.length > SEAT_PREVIEW_LIMIT">等 {{ selectedSeats.length }} 個座位</template>
             </p>
+            <p v-if="isAdmissionShown && !isAdmissionElapsed" class="checkout-admission-remaining">
+              入場剩餘 {{ admissionRemainingText }}
+            </p>
             <p aria-live="polite">已選 {{ selectedSeats.length }} 個座位、{{ countTotal }} 張計數票券，總金額 {{ formatCurrency(totalPrice) }}</p>
             <el-button
               ref="nextStepButtonRef"
@@ -1216,6 +1270,32 @@ onUnmounted(() => {
   border-radius: 4px;
   font-size: 13px;
   font-weight: 600;
+}
+.admission-prompt {
+  margin: 0;
+}
+.admission-hint {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 4px;
+  background-color: var(--el-color-warning-light-9);
+  color: var(--color-text);
+}
+.admission-hint .admission-prompt {
+  font-weight: 600;
+}
+.admission-remaining-row {
+  margin: 4px 0 0;
+}
+/* 等寬數字：每秒更新時文字寬度不跳動 */
+.admission-remaining {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.checkout-admission-remaining {
+  font-variant-numeric: tabular-nums;
 }
 .real-name-guide {
   display: flex;

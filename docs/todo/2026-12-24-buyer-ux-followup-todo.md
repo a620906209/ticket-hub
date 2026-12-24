@@ -24,6 +24,14 @@
 
 - [ ] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch` 在一次前端全套中失敗、重跑通過，當次沒有留下斷言訊息。先保留完整失敗輸出再查原因；`expect(vi.getTimerCount()).toBe(0)` 會計入同頁其他元件留下的計時器，是優先懷疑對象（未證實）。
 
+## 排隊
+
+- [ ] 重新排隊入場後，結帳列仍留著上一次操作的錯誤（例如 429 訊息），要到下次操作才清除。
+- [ ] 排隊等待中查詢狀態失敗一次就停止輪詢，買家須重新整理才會更新（既有行為）；應保留等待畫面並繼續或提供重試。
+
+- [ ] 到期查詢已送出、還沒回應時按「確認訂單」，查詢先回 `Expired`、訂單接著成立但導向明細失敗，頁面會多顯示一句「入場資格已到期」（`BW-ADMISSION-013`）。修法：`handleConfirmOrder` 成功後同時清除 `hasAdmissionExpiredDuringStay`，並補測試。
+- [ ] `handleConfirmOrder` 的 `QueueAdmissionRequired` 分支清除 `hasAdmissionExpiredDuringStay` 沒有測試保護（刪掉該行測試仍全過）；補「送出中先查得 `Expired`、之後收到 403」的測試。
+
 ## 座位捲動
 
 - [ ] 用 Tab 進入座位時由瀏覽器自行捲動，仍以樣式表的 160px 估計結帳列高度；結帳列更高時座位可能被擋住（推論，未實測）。

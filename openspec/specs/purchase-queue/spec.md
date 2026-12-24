@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by change rate-limiting-queue. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 買家可加入活動的購票排隊
 系統 SHALL 提供已登入會員加入指定活動排隊的端點 `POST /api/events/{id}/queue/entries`；僅限該活動 `IsQueueModeEnabled = true` 時可加入，`IsQueueModeEnabled = false` 的活動 MUST 拒絕加入請求（回傳 `409 Conflict`）。活動 Id 不存在時 MUST 回傳 `404 Not Found`。此端點只要求已登入（比照既有 `POST /api/orders` 的 `[Authorize]`），不限制會員角色——`MemberRole.Member` 與 `MemberRole.Admin` 皆可呼叫。排隊紀錄綁定的會員身份 MUST 完全取自呼叫者的 JWT Claims，不接受請求 Body 或任何其他輸入指定/覆寫為其他會員 Id。
 
@@ -330,3 +332,17 @@ TBD - created by change rate-limiting-queue. Update Purpose after archive.
 - **WHEN** 會員對 `SalesEndAtUtc` 為 null、`StartAtUtc` 等於或早於當下時間、已開啟熱門搶購模式的活動呼叫加入排隊，並提供正確的驗證碼；該會員在此活動有一筆已逾時的 `Admitted` 紀錄
 - **THEN** 系統回傳 409、`Title = "SalesClosed"`，不建立新紀錄，既有紀錄仍為 `Admitted`（未被轉為 `Expired`）
 
+### Requirement: 排隊狀態查詢回應附帶入場到期時間
+`GET /api/events/{id}/queue/entries/me` 的回應 SHALL 包含 `admissionExpiresAtUtc`。回應的 `status` 為 `Admitted` 時，值為該筆排隊紀錄的入場資格到期時間（UTC）；`status` 為 `NotJoined`、`Waiting` 或 `Expired` 時 MUST 為 `null`，包含資料庫仍為 `Admitted` 但查詢時已推導為 `Expired` 的紀錄。此欄位不受 `queueModeEnabled` 影響。
+
+#### Scenario: PQ-STATUS-009 已入場時回傳到期時間
+- **WHEN** 已登入會員查詢自己狀態為 `Admitted` 且尚未逾時的排隊紀錄
+- **THEN** 回應的 `admissionExpiresAtUtc` 等於該筆紀錄入場時設定的到期時間，並以 UTC 格式序列化
+
+#### Scenario: PQ-STATUS-010 未入場或已逾時時不回傳到期時間
+- **WHEN** 已登入會員的排隊狀態為尚未加入、等待中、已標記逾時，或資料庫仍為 `Admitted` 但到期時間已過
+- **THEN** 回應的 `admissionExpiresAtUtc` 為 `null`
+
+#### Scenario: PQ-STATUS-011 熱門搶購模式關閉後仍如實回傳
+- **WHEN** 會員已入場且尚未逾時，活動的熱門搶購模式被關閉後查詢排隊狀態
+- **THEN** 回應的 `queueModeEnabled` 為 `false`，`status` 為 `Admitted`，`admissionExpiresAtUtc` 為該筆紀錄的到期時間
