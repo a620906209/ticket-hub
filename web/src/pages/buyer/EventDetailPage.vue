@@ -1478,7 +1478,16 @@ onUnmounted(() => {
   }
 }
 .seat-grid {
+  --seat-width: 44px;
+  --seat-height: 44px;
   padding: 12px 0 4px;
+}
+/* 緊湊尺寸只給滑鼠類裝置：判斷不出輸入裝置時維持好點的大尺寸 */
+@media (hover: hover) and (pointer: fine) {
+  .seat-grid {
+    --seat-width: 36px;
+    --seat-height: 28px;
+  }
 }
 .seat-row {
   display: flex;
@@ -1490,7 +1499,7 @@ onUnmounted(() => {
 .seat-row-label {
   flex-shrink: 0;
   min-width: 44px;
-  line-height: 28px;
+  line-height: var(--seat-height);
   font-size: 12px;
   color: var(--color-text-secondary);
   white-space: nowrap;
@@ -1504,12 +1513,12 @@ onUnmounted(() => {
 .seat-btn {
   user-select: none;
   cursor: pointer;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--el-border-color);
   background: var(--color-bg-elevated);
   color: var(--color-text);
   border-radius: 4px;
-  width: 36px;
-  height: 28px;
+  width: var(--seat-width);
+  height: var(--seat-height);
   font-size: 12px;
   padding: 0;
   /* 結帳列的估計高度，供瀏覽器自行捲動（例如 Tab 進入座位）時使用；由程式捲動時改用實際高度 */
@@ -1520,8 +1529,8 @@ onUnmounted(() => {
   .seat-btn:hover {
     border-color: var(--color-primary);
   }
-  .seat-grid--locked .seat-btn:not(.selected):hover {
-    border-color: var(--color-border);
+  .seat-grid--locked .seat-btn:not(.selected):not(.sold):hover {
+    border-color: var(--el-border-color);
   }
 }
 /* 須排在與座位共用的已選／不可選規則之前：特異度相同，放後面時 border 簡寫會蓋掉 dashed 與背景色 */
@@ -1529,7 +1538,7 @@ onUnmounted(() => {
   display: inline-block;
   width: 18px;
   height: 14px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--el-border-color);
   border-radius: 3px;
   background: var(--color-bg-elevated);
 }
