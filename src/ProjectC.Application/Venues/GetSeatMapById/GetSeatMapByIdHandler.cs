@@ -20,7 +20,7 @@ public sealed class GetSeatMapByIdHandler
             return Result<SeatMapDetailDto>.Failure(Error.NotFound($"Seat map '{seatMapId}' was not found."));
         }
 
-        var seats = seatMap.Seats.Select(s => new SeatDto(s.Id, s.ZoneCode, s.SeatNumber)).ToList();
+        var seats = seatMap.Seats.Select(s => new SeatDto(s.Id, s.ZoneCode, s.SeatNumber, s.RowLabel)).ToList();
 
         return Result<SeatMapDetailDto>.Success(new SeatMapDetailDto(seatMap.Id, seatMap.VenueId, seats));
     }

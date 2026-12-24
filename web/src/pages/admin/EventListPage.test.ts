@@ -68,7 +68,7 @@ enableAutoUnmount(afterEach)
 
 function mockDrawerData(): void {
   vi.mocked(adminApi.getSeatMapById).mockReset()
-  vi.mocked(adminApi.getSeatMapById).mockResolvedValue({ id: 'seatmap-a', venueId: 'venue-a', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1' }] })
+  vi.mocked(adminApi.getSeatMapById).mockResolvedValue({ id: 'seatmap-a', venueId: 'venue-a', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1', rowLabel: null }] })
   vi.mocked(adminApi.createTicketType).mockReset()
   vi.mocked(adminApi.createTicketType).mockResolvedValue({ id: 'ticket-type-new' })
   vi.mocked(eventsApi.getTicketTypes).mockReset()

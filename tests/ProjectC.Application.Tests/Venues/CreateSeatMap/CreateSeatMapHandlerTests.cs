@@ -38,6 +38,19 @@ public class CreateSeatMapHandlerTests
     }
 
     [Fact]
+    public async Task HandleAsync_WithRowLabels_StoresThemOnSeats()
+    {
+        var venueId = SeedVenue();
+        var request = new CreateSeatMapRequest([new SeatRequest("A", "1", "VIP"), new SeatRequest("A", "2")]);
+
+        var result = await _handler.HandleAsync(venueId, request, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _seatMapRepository.Data.Single().Seats.Select(s => (s.SeatNumber, s.RowLabel))
+            .Should().Equal(("1", "VIP"), ("2", null));
+    }
+
+    [Fact]
     public async Task HandleAsync_WithDuplicateSeatInRequest_ReturnsConflict()
     {
         var venueId = SeedVenue();

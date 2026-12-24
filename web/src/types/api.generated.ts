@@ -1691,6 +1691,7 @@ export interface components {
         SeatRequest: {
             zoneCode: null | string;
             seatNumber: null | string;
+            rowLabel?: null | string;
         };
         SetEventQueueModeRequest: {
             enabled: null | boolean;

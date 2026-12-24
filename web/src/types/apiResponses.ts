@@ -35,6 +35,8 @@ export interface EventSeat {
   zoneCode: string
   seatNumber: string
   status: string
+  // null 代表沒有排
+  rowLabel: string | null
 }
 
 export interface TicketType {
@@ -162,6 +164,8 @@ export interface SeatDetail {
   id: string
   zoneCode: string
   seatNumber: string
+  // null 代表沒有排
+  rowLabel: string | null
 }
 
 export interface SeatMapDetail {

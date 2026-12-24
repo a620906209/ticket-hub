@@ -124,6 +124,109 @@ describe('SeatMapEditor 批次產生', () => {
   })
 })
 
+describe('SeatMapEditor 排', () => {
+  const inputValue = (wrapper: VueWrapper, label: string) => (formItemInput(wrapper, label).element as HTMLInputElement).value
+  const rowCells = (wrapper: VueWrapper) =>
+    wrapper.findAll('.el-table__body tr.el-table__row').map((tableRow) => tableRow.findAll('td')[3]!.text())
+  const fillManualRowLabel = (wrapper: VueWrapper, index: number, rowLabel: string) =>
+    wrapper.findAll('.seat-row')[index]!.find('input[aria-label="手動座位排（選填）"]').setValue(rowLabel)
+
+  it('[AWU-SEATMAP-ROW-001] 每排 20 席：預覽、表格與送出內容都帶排，加入後保留每排座位數', async () => {
+    const wrapper = mountEditor()
+    await fill(wrapper, '每排座位數（選填）', '20')
+    await fillBatch(wrapper, 'A', 1, 45)
+    expect(wrapper.find('.preview').text()).toBe('將產生 A1~A45，共 45 席，第 1~3 排')
+
+    await button(wrapper, '加入').trigger('click')
+    await flushPromises()
+
+    expect(rowCells(wrapper)).toEqual(['1~3'])
+    expect(inputValue(wrapper, '每排座位數（選填）')).toBe('20')
+    const seats = (await submit(wrapper))!
+    expect(['1', '20', '21', '41', '45'].map((number) => seats.find((seat) => seat.seatNumber === number)?.rowLabel)).toEqual([
+      '1', '1', '2', '3', '3',
+    ])
+  })
+
+  it('[AWU-SEATMAP-ROW-002] 同分區接續排號，刪除前一批後不變', async () => {
+    const wrapper = mountEditor()
+    await fill(wrapper, '每排座位數（選填）', '20')
+    await addBatch(wrapper, 'A', 1, 40)
+    await fillBatch(wrapper, 'A', 41, 60)
+    expect(wrapper.find('.preview').text()).toContain('第 3 排')
+    await addBatch(wrapper, 'A', 41, 60)
+    await addBatch(wrapper, 'B', 1, 20)
+    expect(rowCells(wrapper)).toEqual(['1~2', '3', '1'])
+
+    await button(wrapper, '刪除').trigger('click')
+    await flushPromises()
+
+    expect(rowCells(wrapper)).toEqual(['3', '1'])
+    expect((await submit(wrapper))!.find((seat) => seat.zoneCode === 'A')?.rowLabel).toBe('3')
+  })
+
+  it('[AWU-SEATMAP-ROW-003] 未填每排座位數時沒有排', async () => {
+    const wrapper = mountEditor()
+    await fillBatch(wrapper, 'A', 1, 100)
+    expect(wrapper.find('.preview').text()).toBe('將產生 A1~A100，共 100 席')
+
+    await addBatch(wrapper, 'A', 1, 100)
+
+    expect(rowCells(wrapper)).toEqual(['—'])
+    expect((await submit(wrapper))!.some((seat) => 'rowLabel' in seat)).toBe(false)
+  })
+
+  it('[AWU-SEATMAP-ROW-004] 手動座位的排：去除前後空白、空白不送出', async () => {
+    const wrapper = mountEditor()
+    await addManualRow(wrapper, 'C', '1')
+    await fillManualRowLabel(wrapper, 0, ' VIP ')
+    await addManualRow(wrapper, 'C', '2')
+    await fillManualRowLabel(wrapper, 1, '  ')
+
+    expect(await submit(wrapper)).toStrictEqual([
+      { zoneCode: 'C', seatNumber: '1', rowLabel: 'VIP' },
+      { zoneCode: 'C', seatNumber: '2' },
+    ])
+  })
+
+  it('[AWU-SEATMAP-ROW-004] 手動座位的排超過 10 字時顯示原因且不送出，前後空白不計', async () => {
+    const wrapper = mountEditor()
+    await addManualRow(wrapper, 'C', '1')
+
+    await fillManualRowLabel(wrapper, 0, '12345678901')
+    expect(await submit(wrapper)).toBeNull()
+    expect(wrapper.text()).toContain('排的長度不可超過 10 字')
+
+    await fillManualRowLabel(wrapper, 0, '  1234567890  ')
+    expect((await submit(wrapper))![0]!.rowLabel).toBe('1234567890')
+  })
+
+  it('[AWU-SEATMAP-ROW-004] 只填排的列視為不完整，也視為尚未儲存的內容', async () => {
+    const wrapper = mountEditor()
+    await addManualRow(wrapper, '', '')
+    await fillManualRowLabel(wrapper, 0, '1')
+
+    expect(api(wrapper).hasContent()).toBe(true)
+    expect(await submit(wrapper)).toBeNull()
+    expect(wrapper.find('.seat-row').text()).toContain('此列未填完整')
+  })
+
+  it('[AWU-SEATMAP-ROW-006] 每排座位數只接受正整數，清空代表沒有排', async () => {
+    const wrapper = mountEditor()
+    await fillBatch(wrapper, 'A', 1, 6)
+
+    for (const [typed, corrected, rowText] of [['0', '1', '第 1~6 排'], ['-1', '1', '第 1~6 排'], ['2.5', '3', '第 1~2 排']] as const) {
+      await fill(wrapper, '每排座位數（選填）', typed)
+      expect(inputValue(wrapper, '每排座位數（選填）')).toBe(corrected)
+      expect(wrapper.find('.preview').text()).toContain(rowText)
+    }
+
+    await fill(wrapper, '每排座位數（選填）', '')
+    expect(inputValue(wrapper, '每排座位數（選填）')).toBe('')
+    expect(wrapper.find('.preview').text()).toBe('將產生 A1~A6，共 6 席')
+  })
+})
+
 describe('SeatMapEditor 已加入座位與送出檢查', () => {
   it('手動新增預設收合', () => {
     const wrapper = mountEditor()

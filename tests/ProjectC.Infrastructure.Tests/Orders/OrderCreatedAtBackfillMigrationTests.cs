@@ -46,10 +46,11 @@ public class OrderCreatedAtBackfillMigrationTests
     private static Task MigrateToAsync(ApplicationDbContext dbContext, string? targetMigration = null)
         => dbContext.GetService<IMigrator>().MigrateAsync(targetMigration);
 
-    /// <summary>Events／Members 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入；Orders 以 SQL 寫入（不含 CreatedAtUtc）。</summary>
+    /// <summary>Events／Members 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入；Orders 以 SQL 寫入（不含 CreatedAtUtc）。
+    /// 不建立座位：Seats 之後新增了 RowLabel 欄，以目前的 EF model 寫入舊 schema 會失敗，而這裡的驗證用不到座位。</summary>
     private static async Task<(Guid EventId, Guid BuyerId)> SeedEventAndBuyerAsync(ApplicationDbContext dbContext)
     {
-        var (eventId, _) = await TicketingTestData.SeedEventWithSeatsAsync(dbContext, seatCount: 1);
+        var (eventId, _) = await TicketingTestData.SeedEventWithSeatsAsync(dbContext, seatCount: 0);
         var buyer = Member.Register($"legacy-buyer-{Guid.NewGuid():N}@example.com", "Legacy Buyer", "hash");
         dbContext.Members.Add(buyer);
         await dbContext.SaveChangesAsync();

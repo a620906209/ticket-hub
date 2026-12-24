@@ -14,6 +14,7 @@ import type {
 export interface SeatInput {
   zoneCode: string
   seatNumber: string
+  rowLabel?: string
 }
 
 export function createVenue(name: string): Promise<{ id: string }> {

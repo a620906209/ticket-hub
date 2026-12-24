@@ -3,7 +3,7 @@ import { buildSeatZones } from './seatMapZones'
 import type { SeatDetail, TicketType } from '../types/apiResponses'
 
 function seats(zoneCode: string, count: number): SeatDetail[] {
-  return Array.from({ length: count }, (_, index) => ({ id: `${zoneCode}-${index}`, zoneCode, seatNumber: String(index + 1) }))
+  return Array.from({ length: count }, (_, index) => ({ id: `${zoneCode}-${index}`, zoneCode, seatNumber: String(index + 1), rowLabel: null }))
 }
 
 function ticketType(overrides: Partial<TicketType>): TicketType {

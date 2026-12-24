@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Pinia } from 'pinia'
 import ElementPlus, { ElMessage } from 'element-plus'
 import EventDetailPage from './EventDetailPage.vue'
+import pageSource from './EventDetailPage.vue?raw'
 import * as eventsApi from '../../api/events'
 import * as ordersApi from '../../api/orders'
 import * as queueApi from '../../api/queue'
@@ -186,7 +187,7 @@ function buildEvent(overrides: Partial<EventSummary> = {}): EventSummary {
 }
 
 function buildSeat(overrides: Partial<EventSeat> = {}): EventSeat {
-  return { eventSeatId: 'seat-1', zoneCode: 'A', seatNumber: '1', status: 'Available', ...overrides }
+  return { eventSeatId: 'seat-1', zoneCode: 'A', seatNumber: '1', status: 'Available', rowLabel: null, ...overrides }
 }
 
 function buildSeatTicketType(overrides: Partial<TicketType> = {}): TicketType {
@@ -316,6 +317,22 @@ function checkoutSeatList(wrapper: ReturnType<typeof mount>) {
 
 function selectedSeatCount(wrapper: ReturnType<typeof mount>) {
   return wrapper.findAll('.seat-btn.selected').length
+}
+
+function zoneToggle(wrapper: ReturnType<typeof mount>, zoneCode: string) {
+  const toggle = wrapper.findAll('.zone-block h3 button').find((b) => b.text().startsWith(`${zoneCode} 區`))
+  if (!toggle) throw new Error(`找不到 ${zoneCode} 區的標題按鈕`)
+  return toggle
+}
+
+function zoneGrid(wrapper: ReturnType<typeof mount>, zoneCode: string) {
+  return wrapper.find(`.seat-grid[aria-label="${zoneCode} 區座位"]`)
+}
+
+// 兩個以上的分區預設收合，買家要先展開才看得到座位；測試照實際操作先展開。
+async function expandZone(wrapper: ReturnType<typeof mount>, zoneCode: string) {
+  await zoneToggle(wrapper, zoneCode).trigger('click')
+  expect(zoneGrid(wrapper, zoneCode).isVisible()).toBe(true)
 }
 
 function countInputFor(wrapper: ReturnType<typeof mount>, ticketTypeName: string) {
@@ -2239,6 +2256,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     await flushPromises()
 
     // 先手動選 A-1：它在畫面上更前面，但不是這次抽中的座位，不該成為捲動目標。
+    await expandZone(wrapper, 'A')
     await wrapper.find('[data-seat-id="seat-A1"]').trigger('click')
     await wrapper.find('.quick-pick input[type="number"]').setValue(3)
     const button = quickPickButton(wrapper)
@@ -2754,6 +2772,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     it('(b) 方向鍵、Home、End 只在可選座位間移動、不循環，其他按鍵與修飾鍵組合不攔截', async () => {
       const wrapper = mountAttached()
       await flushPromises()
+      await expandZone(wrapper, 'A')
       ;(zoneSeats(wrapper, 0)[1].element as HTMLElement).focus()
 
       const steps: Array<[string, string]> = [
@@ -2800,6 +2819,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     it('(b2) 焦點停在不可選座位（滑鼠點選 Held 座位）時，方向鍵與 Home／End 不攔截、焦點不移動', async () => {
       const wrapper = mountAttached()
       await flushPromises()
+      await expandZone(wrapper, 'A')
       ;(zoneSeats(wrapper, 0)[3].element as HTMLElement).focus()
 
       for (const key of ['ArrowRight', 'ArrowLeft', 'Home', 'End']) {
@@ -2814,6 +2834,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
     it('(c) 滑鼠點選座位後，Tab 停留點移到該座位', async () => {
       const wrapper = mountPage()
       await flushPromises()
+      await expandZone(wrapper, 'A')
 
       await zoneSeats(wrapper, 0)[4].trigger('click')
 
@@ -2824,6 +2845,7 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
       vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('座位已被搶'))
       const wrapper = mountPage()
       await flushPromises()
+      await expandZone(wrapper, 'A')
       await zoneSeats(wrapper, 0)[4].trigger('click')
       expect(tabStopNumbers(wrapper, 0)).toEqual(['5'])
 
@@ -2833,6 +2855,366 @@ describe('EventDetailPage 結帳列與座位無障礙（purchase-flow-ux）', ()
       expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
       expect(tabStopNumbers(wrapper, 0)).toEqual(['2'])
     })
+  })
+})
+
+describe('EventDetailPage 座位分區與排（seat-map-rows）', () => {
+  const NOW = new Date('2030-01-01T00:00:00.000Z').getTime()
+  const scrollIntoViewMock = vi.fn()
+
+  // 必須掛在 document 上：jsdom 對未掛載元素的樣式快取不會因 v-show 切換而失效，isVisible 會讀到舊值。
+  function mountAttached() {
+    return mountPage({ attachTo: document.body })
+  }
+
+  function seatAt(zoneCode: string, rowLabel: string | null, seatNumber: string, status = 'Available') {
+    return buildSeat({ eventSeatId: `${zoneCode}/${rowLabel ?? '-'}/${seatNumber}`, zoneCode, rowLabel, seatNumber, status })
+  }
+
+  function numberedSeats(zoneCode: string, count: number, status = 'Available') {
+    return Array.from({ length: count }, (_, index) => seatAt(zoneCode, null, String(index + 1), status))
+  }
+
+  function mockEvent(seats: EventSeat[], ticketTypes: TicketType[], event: Partial<EventSummary> = {}) {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent(event))
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats)
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue(ticketTypes)
+  }
+
+  function mockTwoZones(event: Partial<EventSummary> = {}) {
+    mockEvent(
+      [...numberedSeats('A', 2), ...numberedSeats('B', 2)],
+      [buildSeatTicketType({ id: 'tt-a', zoneCode: 'A' }), buildSeatTicketType({ id: 'tt-b', zoneCode: 'B' })],
+      event,
+    )
+  }
+
+  function seatButton(wrapper: ReturnType<typeof mount>, eventSeatId: string) {
+    return wrapper.find(`[data-seat-id="${eventSeatId}"]`)
+  }
+
+  function headingText(wrapper: ReturnType<typeof mount>, zoneCode: string) {
+    return zoneToggle(wrapper, zoneCode)
+      .findAll('span:not([aria-hidden])')
+      .map((part) => part.text())
+      .join(' ')
+  }
+
+  // 依畫面順序列出每一排的標籤（沒有標籤為 null）與座號。
+  function renderedRows(wrapper: ReturnType<typeof mount>, zoneCode: string) {
+    return zoneGrid(wrapper, zoneCode)
+      .findAll('.seat-row')
+      .map((row) => {
+        const label = row.find('.seat-row-label')
+        return [label.exists() ? label.text() : null, row.findAll('.seat-btn').map((button) => button.text())]
+      })
+  }
+
+  function expandedZones(wrapper: ReturnType<typeof mount>) {
+    return wrapper
+      .findAll('.seat-grid')
+      .filter((grid) => grid.isVisible())
+      .map((grid) => grid.attributes('aria-label'))
+  }
+
+  // 下單失敗會重新載入座位資料，是頁面內不離開就重新載入的實際途徑。
+  async function reloadSeatsByFailedOrder(wrapper: ReturnType<typeof mount>) {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new Error('連線中斷'))
+    await submitOrder(wrapper)
+    expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(2)
+    if (confirmStep(wrapper).exists()) {
+      await backToSelectionButton(wrapper).trigger('click')
+      await flushPromises()
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    mockIsAuthenticated = true
+    vi.mocked(eventsApi.getEventById).mockReset()
+    vi.mocked(eventsApi.getEventSeats).mockReset()
+    vi.mocked(eventsApi.getTicketTypes).mockReset()
+    vi.mocked(ordersApi.placeOrder).mockReset()
+    vi.mocked(queueApi.getMyQueueStatus).mockReset().mockResolvedValue(buildQueueStatus({ queueModeEnabled: false }))
+    vi.mocked(membersApi.getMyProfile).mockReset()
+    pushMock.mockClear()
+    scrollIntoViewMock.mockReset()
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+  })
+
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+    vi.useRealTimers()
+  })
+
+  it('[BW-ZONE-001] zoneHeading_WithTicketType_ShowsPriceAndAvailableCountAndSelectedCount', async () => {
+    const seats = [...numberedSeats('A', 37), seatAt('A', null, '38', 'Sold'), seatAt('A', null, '39', 'Sold'), seatAt('A', null, '40', 'Held')]
+    mockEvent(seats, [buildSeatTicketType({ price: 2000 })])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(headingText(wrapper, 'A')).toBe('A 區 · NT$2,000 · 剩 37 位')
+
+    await seatButton(wrapper, 'A/-/1').trigger('click')
+    await seatButton(wrapper, 'A/-/2').trigger('click')
+
+    expect(headingText(wrapper, 'A')).toBe('A 區 · NT$2,000 · 剩 37 位 已選 2')
+  })
+
+  it('[BW-ZONE-001] zoneHeading_WithTwoSeatTicketTypesInZone_ShowsSamePriceAsCheckoutBar', async () => {
+    mockEvent(numberedSeats('A', 1), [
+      buildSeatTicketType({ id: 'tt-1', price: 1000 }),
+      buildSeatTicketType({ id: 'tt-2', price: 1800 }),
+    ])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    await seatButton(wrapper, 'A/-/1').trigger('click')
+
+    const headingPrice = headingText(wrapper, 'A').match(/NT\$[\d,]+/)?.[0]
+    expect(headingPrice).toBeDefined()
+    expect(wrapper.find('.checkout-bar').text()).toContain(headingPrice)
+  })
+
+  it('[BW-ZONE-002] zoneHeading_WhenNoAvailableSeatsOrNoSeatTicketType_ShowsReason', async () => {
+    mockEvent(
+      [seatAt('B', null, '1', 'Sold'), seatAt('B', null, '2', 'Held'), ...numberedSeats('C', 2)],
+      [
+        buildSeatTicketType({ id: 'tt-b', zoneCode: 'B', price: 1500 }),
+        buildCountTicketType({ id: 'tt-count-c', zoneCode: 'C', price: 300 }),
+      ],
+    )
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(headingText(wrapper, 'B')).toBe('B 區 · NT$1,500 · 已無可選座位')
+    expect(headingText(wrapper, 'C')).toBe('C 區 · 尚未設定票種')
+  })
+
+  it('[BW-ZONE-003] zones_WhenOnlyOne_StartExpanded', async () => {
+    mockEvent(numberedSeats('A', 2), [buildSeatTicketType()])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(zoneToggle(wrapper, 'A').attributes('aria-expanded')).toBe('true')
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+  })
+
+  // 分區代碼可含空白，而 aria-controls 以空白分隔多個 id，因此刻意放一個含空白的分區。
+  it('[BW-ZONE-003] zones_WhenSeveral_StartCollapsedWithHeadingsLinkedToTheirSeats', async () => {
+    mockEvent([...numberedSeats('A', 1), ...numberedSeats('B', 1), ...numberedSeats('搖滾 C', 1)], [buildSeatTicketType()])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(expandedZones(wrapper)).toEqual([])
+    for (const zoneCode of ['A', 'B', '搖滾 C']) {
+      const toggle = zoneToggle(wrapper, zoneCode)
+      expect(toggle.isVisible()).toBe(true)
+      expect(toggle.element.parentElement?.tagName).toBe('H3')
+      expect(toggle.attributes('type')).toBe('button')
+      expect(toggle.attributes('aria-expanded')).toBe('false')
+      expect(zoneGrid(wrapper, zoneCode).attributes('id')).toBe(toggle.attributes('aria-controls'))
+      expect(toggle.attributes('aria-controls')).toMatch(/^\S+$/)
+    }
+    expect(new Set(wrapper.findAll('.seat-grid').map((grid) => grid.attributes('id'))).size).toBe(3)
+  })
+
+  it('[BW-ZONE-004] zoneToggle_WhenSignedOut_TogglesOnlyThatZoneWithoutLogin', async () => {
+    mockIsAuthenticated = false
+    mockTwoZones()
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    await zoneToggle(wrapper, 'A').trigger('click')
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+    expect(zoneToggle(wrapper, 'A').attributes('aria-expanded')).toBe('true')
+    expect(zoneToggle(wrapper, 'B').attributes('aria-expanded')).toBe('false')
+
+    await zoneToggle(wrapper, 'A').trigger('click')
+    expect(expandedZones(wrapper)).toEqual([])
+    expect(zoneToggle(wrapper, 'A').attributes('aria-expanded')).toBe('false')
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it('[BW-ZONE-005] zoneExpansion_AfterConfirmStepAndReload_IsKeptWithSelection', async () => {
+    mockTwoZones()
+    const wrapper = mountAttached()
+    await flushPromises()
+    await expandZone(wrapper, 'A')
+    await seatButton(wrapper, 'A/-/1').trigger('click')
+    await zoneToggle(wrapper, 'A').trigger('click')
+    await expandZone(wrapper, 'B')
+
+    const expectKept = () => {
+      expect(expandedZones(wrapper)).toEqual(['B 區座位'])
+      expect(headingText(wrapper, 'A')).toContain('已選 1')
+      expect(seatButton(wrapper, 'A/-/1').classes()).toContain('selected')
+      expect(selectedSeatCount(wrapper)).toBe(1)
+    }
+    await goToConfirmStep(wrapper)
+    await backToSelectionButton(wrapper).trigger('click')
+    await flushPromises()
+    expectKept()
+
+    await reloadSeatsByFailedOrder(wrapper)
+    expectKept()
+  })
+
+  it.each([
+    ['尚未開賣', { salesStartAtUtc: new Date(NOW + 3_600_000).toISOString() }],
+    ['已停售', { salesEndAtUtc: new Date(NOW - 1000).toISOString() }],
+  ])('[BW-ZONE-006] zoneToggle_When%s_StillExpands', async (_label, event) => {
+    mockTwoZones(event)
+    const wrapper = mountAttached()
+    await flushPromises()
+    expect(zoneGrid(wrapper, 'A').classes()).toContain('seat-grid--locked')
+
+    const toggle = zoneToggle(wrapper, 'A')
+    expect(toggle.attributes('disabled')).toBeUndefined()
+    expect(toggle.attributes('aria-disabled')).toBeUndefined()
+    await toggle.trigger('click')
+
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+  })
+
+  it('[BW-ZONE-007] zoneExpandedByQuickPick_AfterConfirmStepAndReload_StaysExpanded', async () => {
+    mockTwoZones()
+    const wrapper = mountAttached()
+    await flushPromises()
+    await wrapper.find('.quick-pick select').setValue('A')
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+
+    await goToConfirmStep(wrapper)
+    await backToSelectionButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+
+    await reloadSeatsByFailedOrder(wrapper)
+    expect(expandedZones(wrapper)).toEqual(['A 區座位'])
+  })
+
+  it('[BW-ROW-001、002] seatGrid_WithAndWithoutRows_GroupsByRowInNaturalOrder', async () => {
+    mockEvent(
+      [
+        seatAt('A', '10', '200'),
+        seatAt('A', '2', '21'),
+        seatAt('A', null, '5'),
+        seatAt('A', '1', '10'),
+        seatAt('A', '1', '2'),
+        ...numberedSeats('B', 2),
+      ],
+      [buildSeatTicketType()],
+    )
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(renderedRows(wrapper, 'A')).toEqual([
+      ['1 排', ['2', '10']],
+      ['2 排', ['21']],
+      ['10 排', ['200']],
+      [null, ['5']],
+    ])
+    expect(renderedRows(wrapper, 'B')).toEqual([[null, ['1', '2']]])
+  })
+
+  it('[BW-ROW-003] seatName_WithRow_IncludesRowAndHidesVisualLabelFromAssistiveTechnology', async () => {
+    mockEvent([seatAt('A', '2', '37'), seatAt('A', null, '99', 'Sold')], [buildSeatTicketType()])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    for (const attribute of ['aria-label', 'title']) {
+      expect(seatButton(wrapper, 'A/2/37').attributes(attribute)).toBe('A 區 2 排 37 號，可選')
+      expect(seatButton(wrapper, 'A/-/99').attributes(attribute)).toBe('A 區 99 號，已售出')
+    }
+    const labels = wrapper.findAll('.seat-row-label')
+    expect(labels.map((label) => [label.text(), label.attributes('aria-hidden')])).toEqual([['2 排', 'true']])
+  })
+
+  // 部署期間新版前端可能遇到還沒有回傳 rowLabel 的舊版 API（design.md「Migration Plan」）。
+  it('seatGrid_WhenResponseOmitsRowLabel_TreatsSeatsAsWithoutRow', async () => {
+    const legacySeat: Partial<EventSeat> = seatAt('A', null, '1')
+    delete legacySeat.rowLabel
+    mockEvent([legacySeat as EventSeat], [buildSeatTicketType()])
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    expect(wrapper.find('.seat-row-label').exists()).toBe(false)
+    expect(wrapper.get('.seat-btn').attributes('aria-label')).toBe('A 區 1 號，可選')
+    expect(wrapper.get('.seat-btn').attributes('title')).toBe('A 區 1 號，可選')
+  })
+
+  it('[BW-ROW-004] arrowKeys_AcrossRows_FollowDisplayOrderNotSeatNumber', async () => {
+    mockEvent([seatAt('A', '2', '3'), seatAt('A', '2', '1'), seatAt('A', '1', '5')], [buildSeatTicketType()])
+    const wrapper = mountAttached()
+    await flushPromises()
+    ;(seatButton(wrapper, 'A/1/5').element as HTMLElement).focus()
+    // Tab 停留點也是畫面上的第一席，不是號碼最小的一席。
+    expect(seatButton(wrapper, 'A/1/5').attributes('tabindex')).toBe('0')
+
+    const focusedIds: Array<string | undefined> = []
+    for (const key of ['ArrowRight', 'End', 'Home']) {
+      ;(document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      await flushPromises()
+      focusedIds.push((document.activeElement as HTMLElement).dataset.seatId)
+    }
+
+    expect(focusedIds).toEqual(['A/2/1', 'A/2/3', 'A/1/5'])
+  })
+
+  it('[BW-QUICK-011] quickPick_WhenZonesCollapsed_ExpandsAllPickedZonesBeforeScrolling', async () => {
+    mockEvent(
+      [seatAt('A', '2', '1'), seatAt('A', '1', '5'), ...numberedSeats('B', 1), ...numberedSeats('C', 2)],
+      // C 區沒有票種、不會被抽中，用來確認其他分區維持原狀。
+      [buildSeatTicketType({ id: 'tt-a', zoneCode: 'A' }), buildSeatTicketType({ id: 'tt-b', zoneCode: 'B' })],
+    )
+    let isTargetVisibleAtScroll: boolean | null = null
+    const wrapper = mountAttached()
+    scrollIntoViewMock.mockImplementation(() => {
+      isTargetVisibleAtScroll = zoneGrid(wrapper, 'A').isVisible()
+    })
+    await flushPromises()
+
+    await wrapper.find('.quick-pick input[type="number"]').setValue(3)
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(selectedSeatCount(wrapper)).toBe(3)
+    expect(expandedZones(wrapper)).toEqual(['A 區座位', 'B 區座位'])
+    expect(scrollIntoViewMock).toHaveBeenCalledOnce()
+    expect(isTargetVisibleAtScroll).toBe(true)
+    // 第 1 排 5 號在畫面最前面；若只看號碼會捲到第 2 排 1 號。
+    expect((scrollIntoViewMock.mock.contexts[0] as HTMLElement).dataset.seatId).toBe('A/1/5')
+  })
+
+  it('[BW-QUICK-011] quickPick_WhenNotEnoughSeats_KeepsZonesCollapsed', async () => {
+    mockTwoZones()
+    const wrapper = mountAttached()
+    await flushPromises()
+
+    await wrapper.find('.quick-pick select').setValue('A')
+    await wrapper.find('.quick-pick input[type="number"]').setValue(3)
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(actionError(wrapper).text()).toContain('A 區沒有足夠的可售座位')
+    expect(expandedZones(wrapper)).toEqual([])
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+  })
+
+  // jsdom 沒有版面，以樣式契約確認；實際排版另以瀏覽器量測。
+  it('[BW-ROW-005] seatRowStyles_WrapWithinRowWithoutHorizontalScroll', () => {
+    const styleOf = (selector: string) => pageSource.match(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`))?.[1] ?? ''
+
+    expect(styleOf('.seat-row-seats')).toContain('flex-wrap: wrap')
+    expect(styleOf('.seat-row-label')).toContain('flex-shrink: 0')
+    expect(styleOf('.zone-toggle')).toContain('min-height: 44px')
+    for (const selector of ['.zone-block', '.seat-grid', '.seat-row', '.seat-row-seats']) {
+      expect(styleOf(selector)).not.toMatch(/overflow(-x)?:/)
+    }
   })
 })
 

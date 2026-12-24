@@ -131,6 +131,77 @@ describe('validateDraft', () => {
   })
 })
 
+describe('批次依每排座位數編排', () => {
+  const rowBatch = (zoneCode: string, start: number, end: number, seatsPerRow: number, firstRow: number): SeatBatch => ({
+    zoneCode, start, end, seatsPerRow, firstRow,
+  })
+  const labels = (batches: SeatBatch[]) => expandSeats(batches, []).map((seat) => seat.rowLabel)
+
+  it('[AWU-SEATMAP-ROW-001] formatBatchPreview_WhenSeatsPerRowIsSet_ShowsRowRange', () => {
+    const preview = (end: number) => formatBatchPreview({ zoneCode: 'A', start: 1, end, seatsPerRow: 20 }, [])
+
+    expect(preview(45)).toBe('將產生 A1~A45，共 45 席，第 1~3 排')
+    expect(preview(40)).toBe('將產生 A1~A40，共 40 席，第 1~2 排')
+    expect(preview(20)).toBe('將產生 A1~A20，共 20 席，第 1 排')
+  })
+
+  it('[AWU-SEATMAP-ROW-001] expandSeats_WhenBatchHasRows_NumbersEveryNSeats', () => {
+    const seats = expandSeats([rowBatch('A', 1, 45, 20, 1)], [])
+    const labelOf = (seatNumber: string) => seats.find((seat) => seat.seatNumber === seatNumber)?.rowLabel
+
+    expect(['1', '20', '21', '40', '41', '45'].map(labelOf)).toEqual(['1', '1', '2', '2', '3', '3'])
+  })
+
+  it('[AWU-SEATMAP-ROW-001] expandSeats_WhenBatchDoesNotStartAtOne_CountsRowsFromItsFirstSeat', () => {
+    expect(labels([rowBatch('A', 11, 14, 2, 1)])).toEqual(['1', '1', '2', '2'])
+  })
+
+  it('[AWU-SEATMAP-ROW-002] addBatch_WhenZoneAlreadyHasRows_ContinuesAfterLargestRow', () => {
+    const added = [rowBatch('A', 41, 60, 20, 3), rowBatch('A', 1, 40, 20, 1), rowBatch('B', 1, 200, 20, 1)]
+
+    expect(addBatch({ zoneCode: ' A ', start: 61, end: 80, seatsPerRow: 20 }, added, []).batch).toEqual(rowBatch('A', 61, 80, 20, 4))
+    expect(addBatch({ zoneCode: 'C', start: 1, end: 20, seatsPerRow: 20 }, added, []).batch).toEqual(rowBatch('C', 1, 20, 20, 1))
+    expect(formatBatchPreview({ zoneCode: 'A', start: 61, end: 80, seatsPerRow: 20 }, added)).toContain('第 4 排')
+  })
+
+  it('[AWU-SEATMAP-ROW-002] addBatch_WhenOnlyManualSeatsOrRowlessBatchesExist_StartsFromRowOne', () => {
+    const manual = [{ ...row('A', '99'), rowLabel: '7' }]
+
+    expect(addBatch({ zoneCode: 'A', start: 11, end: 20, seatsPerRow: 5 }, [batch('A', 1, 10)], manual).batch?.firstRow).toBe(1)
+  })
+
+  it.each([undefined, null])('[AWU-SEATMAP-ROW-003] addBatch_WhenSeatsPerRowIsEmpty_ProducesSeatsWithoutRow %s', (seatsPerRow) => {
+    const draft = { zoneCode: 'A', start: 1, end: 2, seatsPerRow }
+
+    expect(formatBatchPreview(draft, [])).toBe('將產生 A1~A2，共 2 席')
+    const added = addBatch(draft, [], []).batch!
+    expect(expandSeats([added], []).map((seat) => Object.keys(seat))).toEqual([['zoneCode', 'seatNumber'], ['zoneCode', 'seatNumber']])
+  })
+})
+
+describe('手動座位的排', () => {
+  const manual = (rowLabel: string): SeatRow => ({ ...row('C', '1'), rowLabel })
+
+  it('[AWU-SEATMAP-ROW-004] expandSeats_TrimsRowLabelAndOmitsBlank', () => {
+    expect(expandSeats([], [manual(' VIP '), manual('  ')])).toStrictEqual([
+      { zoneCode: 'C', seatNumber: '1', rowLabel: 'VIP' },
+      { zoneCode: 'C', seatNumber: '1' },
+    ])
+  })
+
+  it('[AWU-SEATMAP-ROW-004] validateDraft_LimitsTrimmedRowLabelTo10Characters', () => {
+    expect(validateDraft('', [], [manual('  1234567890  ')]).error).toBe('')
+    expect(validateDraft('', [], [manual('12345678901')]).error).toBe('排的長度不可超過 10 字')
+  })
+
+  it('[AWU-SEATMAP-ROW-004] validateDraft_WhenOnlyRowLabelIsFilled_MarksRowIncomplete', () => {
+    const added = [batch('B', 1, 1)]
+
+    expect(validateDraft('', added, [{ ...row('', ''), rowLabel: '1' }]).incompleteRowIndexes).toEqual([0])
+    expect(validateDraft('', added, [{ ...row('', ''), rowLabel: ' ' }])).toEqual({ error: '', incompleteRowIndexes: [] })
+  })
+})
+
 describe('expandSeats', () => {
   it('expandSeats_ProducesExactlyTheCountedSeats', () => {
     const batches = [batch('A', 2, 4)]

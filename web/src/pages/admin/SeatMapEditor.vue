@@ -5,13 +5,14 @@ import {
   countSeats,
   expandSeats,
   formatBatchPreview,
+  formatRowRange,
   validateDraft,
   type BatchDraft,
   type SeatBatch,
   type SeatRow,
 } from '../../utils/seatMapDraft'
 
-const batchDraft = reactive<BatchDraft>({ zoneCode: '', start: 1, end: 100 })
+const batchDraft = reactive<BatchDraft>({ zoneCode: '', start: 1, end: 100, seatsPerRow: undefined })
 const batches = ref<SeatBatch[]>([])
 const rows = ref<SeatRow[]>([])
 const isManualOpen = ref(false)
@@ -19,7 +20,7 @@ const batchError = ref('')
 const submitError = ref('')
 const incompleteRowIndexes = ref<number[]>([])
 
-const preview = computed(() => formatBatchPreview(batchDraft))
+const preview = computed(() => formatBatchPreview(batchDraft, batches.value))
 const totalSeats = computed(() => countSeats(batches.value, rows.value).toLocaleString('en-US'))
 
 function handleAddBatch(): void {
@@ -31,7 +32,7 @@ function handleAddBatch(): void {
 }
 
 function addRow(): void {
-  rows.value.push({ zoneCode: '', seatNumber: '' })
+  rows.value.push({ zoneCode: '', seatNumber: '', rowLabel: '' })
 }
 
 function toggleManual(): void {
@@ -55,7 +56,7 @@ function takeSeats(): SeatRow[] | null {
 }
 
 function hasContent(): boolean {
-  const hasRowContent = rows.value.some((row) => row.zoneCode.trim() || row.seatNumber.trim())
+  const hasRowContent = rows.value.some((row) => row.zoneCode.trim() || row.seatNumber.trim() || row.rowLabel?.trim())
   return batches.value.length > 0 || hasRowContent || !!batchDraft.zoneCode.trim()
 }
 
@@ -78,6 +79,9 @@ defineExpose({ takeSeats, hasContent })
         <el-form-item label="結束號碼">
           <el-input-number v-model="batchDraft.end" :min="1" :step="1" :precision="0" controls-position="right" />
         </el-form-item>
+        <el-form-item label="每排座位數（選填）">
+          <el-input-number v-model="batchDraft.seatsPerRow" :min="1" :step="1" :precision="0" controls-position="right" />
+        </el-form-item>
       </div>
       <p v-if="preview" class="preview">{{ preview }}</p>
       <el-alert v-if="batchError" :title="batchError" type="error" show-icon :closable="false" class="notice" />
@@ -92,6 +96,9 @@ defineExpose({ takeSeats, hasContent })
       <el-table-column label="席數" min-width="70">
         <template #default="{ row }">{{ (row.end - row.start + 1).toLocaleString('en-US') }}</template>
       </el-table-column>
+      <el-table-column label="排" min-width="70">
+        <template #default="{ row }">{{ formatRowRange(row) || '—' }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="80">
         <template #default="{ $index }">
           <el-button link type="danger" @click="batches.splice($index, 1)">刪除</el-button>
@@ -105,6 +112,7 @@ defineExpose({ takeSeats, hasContent })
       <div v-for="(row, index) in rows" :key="index" class="seat-row">
         <el-input v-model="row.zoneCode" placeholder="分區代碼" aria-label="手動座位分區代碼" />
         <el-input v-model="row.seatNumber" placeholder="座位號碼" aria-label="手動座位號碼" />
+        <el-input v-model="row.rowLabel" placeholder="排（選填）" aria-label="手動座位排（選填）" />
         <el-button link type="danger" @click="removeRow(index)">移除</el-button>
         <span v-if="incompleteRowIndexes.includes(index)" class="row-error">此列未填完整</span>
       </div>

@@ -15,7 +15,7 @@ const eventB = { id: 'event-b', title: '演唱會 B', venueId: 'venue-b', seatMa
 
 function buildSeatMap(zones: Record<string, number>): SeatMapDetail {
   const seats = Object.entries(zones).flatMap(([zoneCode, count]) =>
-    Array.from({ length: count }, (_, index) => ({ id: `${zoneCode}-${index}`, zoneCode, seatNumber: String(index + 1) })),
+    Array.from({ length: count }, (_, index) => ({ id: `${zoneCode}-${index}`, zoneCode, seatNumber: String(index + 1), rowLabel: null })),
   )
   return { id: 'seatmap-a', venueId: 'venue-a', seats }
 }

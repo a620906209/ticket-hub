@@ -78,7 +78,7 @@ describe('[BS-012] 不安裝 Element Plus 全域 plugin 時頁面仍能解析所
   it('後台活動列表：載入中顯示 loading mask，載入後渲染表格與實名標籤，建立票種抽屜的表單元件可解析', async () => {
     const deferred = createDeferred<PagedResult<AdminEventSummary>>()
     vi.mocked(adminApi.getAdminEvents).mockReturnValue(deferred.promise)
-    vi.mocked(adminApi.getSeatMapById).mockResolvedValue({ id: 'seatmap-1', venueId: 'venue-1', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1' }] })
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValue({ id: 'seatmap-1', venueId: 'venue-1', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1', rowLabel: null }] })
     vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([])
     // 抽屜內容須在整份 document 查詢，元件要掛到 document 上
     const wrapper = mountWithoutElementPlus(AdminEventListPage, document.body)

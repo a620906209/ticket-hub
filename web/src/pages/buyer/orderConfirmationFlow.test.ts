@@ -56,7 +56,7 @@ const EVENT: EventSummary = {
   minTicketPrice: null,
   maxTicketPrice: null,
 }
-const SEAT: EventSeat = { eventSeatId: 'seat-1', zoneCode: 'A', seatNumber: '1', status: 'Available' }
+const SEAT: EventSeat = { eventSeatId: 'seat-1', zoneCode: 'A', seatNumber: '1', status: 'Available', rowLabel: null }
 const SEAT_TICKET_TYPE: TicketType = { id: 'tt-seat-a', zoneCode: 'A', price: 1000, requiresSeat: true, availableQuantity: null }
 const COUNT_TICKET_TYPE: TicketType = {
   id: 'tt-count-1',

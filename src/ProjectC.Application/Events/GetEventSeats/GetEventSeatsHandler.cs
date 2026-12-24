@@ -53,7 +53,8 @@ public sealed class GetEventSeatsHandler
                     Error.NotFound($"Seat '{eventSeat.SeatId}' was not found in the seat map."));
             }
 
-            dtos.Add(new EventSeatDto(eventSeat.Id, seatTemplate.ZoneCode, seatTemplate.SeatNumber, eventSeat.GetStatus(now).ToString()));
+            dtos.Add(new EventSeatDto(
+                eventSeat.Id, seatTemplate.ZoneCode, seatTemplate.SeatNumber, eventSeat.GetStatus(now).ToString(), seatTemplate.RowLabel));
         }
 
         return Result<IReadOnlyList<EventSeatDto>>.Success(dtos);

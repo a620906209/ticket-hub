@@ -21,7 +21,7 @@ public class GetSeatMapByIdHandlerTests
     {
         var venueId = Guid.NewGuid();
         var seatMap = new SeatMap(Guid.NewGuid(), venueId);
-        seatMap.AddSeat("A", "1");
+        seatMap.AddSeat("A", "1", "3");
         seatMap.AddSeat("A", "2");
         _seatMapRepository.Data.Add(seatMap);
 
@@ -29,8 +29,8 @@ public class GetSeatMapByIdHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value!.Seats.Should().HaveCount(2);
-        result.Value!.Seats.Should().Contain(s => s.ZoneCode == "A" && s.SeatNumber == "1");
-        result.Value!.Seats.Should().Contain(s => s.ZoneCode == "A" && s.SeatNumber == "2");
+        result.Value!.Seats.Should().Contain(s => s.ZoneCode == "A" && s.SeatNumber == "1" && s.RowLabel == "3");
+        result.Value!.Seats.Should().Contain(s => s.ZoneCode == "A" && s.SeatNumber == "2" && s.RowLabel == null);
     }
 
     [Fact]

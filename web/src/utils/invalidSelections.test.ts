@@ -8,7 +8,7 @@ function selectedSeat(seatNumber: string): SelectedSeat {
 }
 
 function latestSeat(seatNumber: string, status = 'Available'): EventSeat {
-  return { eventSeatId: `seat-${seatNumber}`, zoneCode: 'A', seatNumber, status }
+  return { eventSeatId: `seat-${seatNumber}`, zoneCode: 'A', seatNumber, status, rowLabel: null }
 }
 
 function countTicketType(availableQuantity: number | null): TicketType {

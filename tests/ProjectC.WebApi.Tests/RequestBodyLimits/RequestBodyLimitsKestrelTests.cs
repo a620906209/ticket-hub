@@ -189,6 +189,23 @@ public class RequestBodyLimitsKestrelTests : IClassFixture<KestrelWebApplication
         (await dbContext.Seats.CountAsync(s => s.SeatMapId == seatMapId)).Should().Be(seatCount);
     }
 
+    // 座位數上限內、欄位都用到最長（含排）的請求必須由座位數而不是本文大小決定是否合法；
+    // 只檢查大小與驗證結果，不寫入資料庫，避免數萬筆寫入拖慢全套測試。
+    [Fact]
+    public void CreateSeatMap_WithMaxSeatsAndLongestFields_FitsBodyLimit()
+    {
+        var zoneCode = new string('Z', 50);
+        var rowLabel = new string('9', 10);
+        var request = new CreateSeatMapRequest(Enumerable.Range(1, SeatMapLimits.MaxSeats)
+            .Select(i => new SeatRequest(zoneCode, i.ToString().PadLeft(50, '0'), rowLabel))
+            .ToList());
+
+        var body = JsonSerializer.SerializeToUtf8Bytes(request, JsonSerializerOptions.Web);
+
+        body.Length.Should().BeGreaterThan(7_000_000).And.BeLessThanOrEqualTo((int)BodyLimits.CreateSeatMapBytes);
+        new CreateSeatMapRequestValidator().Validate(request).IsValid.Should().BeTrue();
+    }
+
     [Fact]
     public async Task CreateSeatMap_WhenBodyExceedsEndpointLimit_Returns413AndCreatesNoSeatMap()
     {
