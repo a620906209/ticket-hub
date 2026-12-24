@@ -438,6 +438,13 @@ const confirmCountTicketTypes = computed(() => countTicketTypes.value.filter((t)
 const isNoticeAgreed = ref(false)
 const confirmHeadingRef = ref<HTMLElement | null>(null)
 const purchaseColumnRef = ref<HTMLElement | null>(null)
+const purchaseHeadingRef = ref<HTMLElement | null>(null)
+
+// 不用 #錨點連結：hash 改變會觸發路由導覽，路由的捲動規則會把頁面捲回頁首。
+function scrollToPurchaseColumn(): void {
+  purchaseHeadingRef.value?.scrollIntoView({ block: 'start' })
+  purchaseHeadingRef.value?.focus({ preventScroll: true })
+}
 const checkoutBarRef = ref<HTMLElement | null>(null)
 const nextStepButtonRef = ref<ButtonInstance | null>(null)
 // 錯誤導致的退回不移動焦點，由 role="alert" 公告訊息（design.md 決策 7）；只有買家自己返回時才把焦點交回「下一步」。
@@ -1049,6 +1056,9 @@ onUnmounted(() => {
           <img v-if="event.posterUrl" :src="event.posterUrl" alt="" class="poster" />
           <h1>{{ event.title }}</h1>
           <p class="start-at">{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
+          <el-button v-if="salesStatus === 'Open' && !showConfirmStep" class="jump-to-purchase" @click="scrollToPurchaseColumn">
+            {{ seats.length > 0 ? '前往選位' : '前往購票' }}
+          </el-button>
           <p class="sales-window">
             販售期間：{{ event.salesStartAtUtc ? formatDateTime(event.salesStartAtUtc) : '即日起' }} ～
             {{ formatDateTime(getEffectiveSalesEndAtUtc(event)) }}
@@ -1065,7 +1075,7 @@ onUnmounted(() => {
         </aside>
 
         <section ref="purchaseColumnRef" class="purchase-column">
-          <h2 v-if="!showConfirmStep">選位購票</h2>
+          <h2 v-if="!showConfirmStep" ref="purchaseHeadingRef" tabindex="-1">選位購票</h2>
 
           <el-alert
             v-if="salesPromptKind"
@@ -1400,6 +1410,17 @@ onUnmounted(() => {
 .purchase-column h2 {
   margin-top: 0;
 }
+.jump-to-purchase {
+  display: none;
+}
+@media (max-width: 720px) {
+  .jump-to-purchase {
+    display: flex;
+    width: 100%;
+    height: 44px;
+    margin-bottom: 16px;
+  }
+}
 .limit-hint {
   color: var(--color-text-secondary);
   font-size: 13px;
@@ -1665,6 +1686,7 @@ onUnmounted(() => {
 .confirm-actions .el-button + .el-button {
   margin-left: 0;
 }
+.purchase-column > h2:focus-visible,
 .confirm-step h2:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
