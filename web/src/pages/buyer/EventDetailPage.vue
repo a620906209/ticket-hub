@@ -12,6 +12,7 @@ import { getMyProfile } from '../../api/members'
 import { ApiError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
 import { useAdmittedPageTitle } from '../../composables/useAdmittedPageTitle'
+import { useQueueWaitingAnnouncement } from '../../composables/useQueueWaitingAnnouncement'
 import { useCaptcha } from '../../composables/useCaptcha'
 import { useQueueAdmission } from '../../composables/useQueueAdmission'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
@@ -168,6 +169,7 @@ const { remainingText: admissionRemainingText, isElapsed: isAdmissionElapsed } =
   refetchStatus: refreshQueueStatus,
 })
 useAdmittedPageTitle(() => queueStatus.value?.status ?? null, () => isAdmissionShown.value)
+const queueAnnouncement = useQueueWaitingAnnouncement(() => queueStatus.value, () => showQueueWaiting.value)
 // 停留期間資格由已入場變為逾時才為 true；初次載入就是 Expired 的買家只看到加入排隊畫面。
 const hasAdmissionExpiredDuringStay = ref(false)
 // 下單成功會用掉入場資格，之後查到的 Expired 是更早的紀錄，不是這次的資格到期。
@@ -1095,6 +1097,9 @@ onUnmounted(() => {
             </p>
           </div>
 
+          <!-- 等待畫面是排隊後才插入的，放在裡面的朗讀區域不一定會被念出，因此另放一個恆存在的區域。 -->
+          <p role="status" class="visually-hidden queue-announcement">{{ queueAnnouncement }}</p>
+
           <QueueWaitingPanel v-if="showQueueWaiting" :waiting-count="queueStatus?.waitingCount ?? null" />
 
           <template v-else-if="showJoinPrompt">
@@ -1109,7 +1114,14 @@ onUnmounted(() => {
               <el-button type="default" @click="refreshCaptcha()">看不清楚？換一張</el-button>
             </div>
             <el-alert v-if="captchaLoadError" :title="captchaLoadError" type="warning" show-icon style="margin: 8px 0" />
-            <el-input v-model="captchaAnswer" placeholder="請輸入驗證碼" maxlength="16" style="width: 160px; margin: 8px 0" />
+            <label for="queue-captcha-answer" class="captcha-label">驗證碼輸入</label>
+            <el-input
+              id="queue-captcha-answer"
+              v-model="captchaAnswer"
+              placeholder="請輸入驗證碼"
+              maxlength="16"
+              style="width: 160px; margin: 4px 0 8px"
+            />
             <div>
               <el-button type="primary" :loading="joiningQueue" :disabled="!captchaToken" @click="handleJoinQueue">加入排隊</el-button>
             </div>
@@ -1656,6 +1668,20 @@ onUnmounted(() => {
 .confirm-step h2:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+.captcha-label {
+  display: block;
+  margin-top: 8px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .captcha-row {
   display: flex;
