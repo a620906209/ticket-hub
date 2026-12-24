@@ -4,6 +4,7 @@ import { getMyOrders } from '../../api/orders'
 import type { MyOrderSummary } from '../../types/apiResponses'
 import HoldCountdown from '../../components/HoldCountdown.vue'
 import OrderStatusTag from '../../components/OrderStatusTag.vue'
+import { formatCurrency } from '../../utils/currency'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 
@@ -22,7 +23,7 @@ const totalCount = ref(0)
 let latestRequestSequence = 0
 
 // 換頁、重新整理共用：以遞增序號丟棄過期回應；空頁且 totalCount > 0 時只重試一次改請求最後一頁；
-// 失敗時頁碼退回上一個成功載入的頁，避免分頁元件與表格內容不一致（order-list-pagination design.md 決策 7）。
+// 失敗時頁碼退回上一個成功載入的頁，避免分頁元件與列表內容不一致（order-list-pagination design.md 決策 7）。
 async function loadPage(page: number): Promise<void> {
   const requestSequence = ++latestRequestSequence
   loading.value = true
@@ -79,25 +80,44 @@ onMounted(reloadCurrentPage)
 
     <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon style="margin-bottom: 16px" />
 
-    <el-table v-if="orders.length > 0" v-loading="loading" :data="orders">
-      <el-table-column prop="eventTitle" label="活動" />
-      <el-table-column label="狀態" width="120">
-        <template #default="{ row }"><OrderStatusTag :status="row.status" /></template>
-      </el-table-column>
-      <el-table-column label="保留時間">
-        <template #default="{ row }">
-          <template v-if="isPending(row)">
-            <div>保留至 {{ formatDateTimeWithWeekday(row.heldUntilUtc) }}</div>
-            <HoldCountdown :held-until-utc="row.heldUntilUtc" />
-          </template>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="120">
-        <template #default="{ row }">
-          <router-link :to="`/orders/${row.id}`">查看明細</router-link>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div v-if="orders.length > 0" v-loading="loading">
+      <ul class="order-list">
+        <li v-for="order in orders" :key="order.id" class="order-card">
+          <div class="order-card-header">
+            <h2 class="order-card-title">{{ order.eventTitle }}</h2>
+            <OrderStatusTag :status="order.status" />
+          </div>
+          <dl class="order-card-info">
+            <div>
+              <dt>活動時間</dt>
+              <dd>{{ formatDateTimeWithWeekday(order.eventStartAtUtc) }}</dd>
+            </div>
+            <div>
+              <dt>張數</dt>
+              <dd>{{ order.ticketCount }} 張</dd>
+            </div>
+            <div>
+              <dt>金額</dt>
+              <dd>{{ formatCurrency(order.totalAmount) }}</dd>
+            </div>
+            <div>
+              <dt>下單時間</dt>
+              <dd>{{ formatDateTimeWithWeekday(order.createdAtUtc) }}</dd>
+            </div>
+          </dl>
+          <div v-if="isPending(order)" class="order-card-hold">
+            <span class="order-card-held-until">保留至 {{ formatDateTimeWithWeekday(order.heldUntilUtc) }}</span>
+            <HoldCountdown :held-until-utc="order.heldUntilUtc" />
+          </div>
+          <!-- 用連結而非 el-button：這是換頁，要能開新分頁；只套按鈕外觀 -->
+          <router-link
+            :to="`/orders/${order.id}`"
+            class="el-button el-button--large order-card-link"
+            :class="{ 'el-button--primary': isPending(order) }"
+          >{{ isPending(order) ? '前往付款' : '查看明細' }}</router-link>
+        </li>
+      </ul>
+    </div>
 
     <el-pagination
       v-if="totalCount > pageSize"
@@ -118,6 +138,71 @@ onMounted(reloadCurrentPage)
   max-width: 800px;
   margin: 64px auto;
   padding: 0 16px;
+}
+
+.order-list {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.order-card {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.order-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.order-card-header .el-tag {
+  flex-shrink: 0;
+}
+
+.order-card-title {
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.order-card-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 4px 16px;
+  margin: 12px 0;
+}
+
+.order-card-info div {
+  display: flex;
+  gap: 8px;
+}
+
+.order-card-info dt {
+  flex: 0 0 4em;
+  color: var(--color-text-secondary);
+}
+
+.order-card-info dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-card-hold {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 12px;
+}
+
+.order-card-link {
+  text-decoration: none;
 }
 
 .pagination {

@@ -83,7 +83,10 @@ public sealed class GetMyOrderDetailHandler
             order.Id,
             order.EventId,
             @event.Title,
+            @event.StartAtUtc,
+            order.GetTotalAmount(),
             order.GetStatus(_dateTimeProvider.UtcNow).ToString(),
+            order.CreatedAtUtc,
             order.HeldUntilUtc,
             items);
 

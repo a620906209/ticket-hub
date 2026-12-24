@@ -308,6 +308,19 @@ public class GetMyOrderDetailHandlerTests
         exception.Which.Message.Should().Contain(missingEventSeatId.ToString());
     }
 
+    // [BOQ-DETAIL-INFO-001]
+    [Fact]
+    public async Task HandleAsync_WithSeatAndCountItems_ReturnsTotalAmountAndTimes()
+    {
+        var order = SeedOrder([SeatItem(0), CountItem(2)]);
+
+        var result = await CreateHandler().HandleAsync(order.Id, _buyerId, CancellationToken.None);
+
+        result.Value!.TotalAmount.Should().Be(1100m);
+        result.Value.CreatedAtUtc.Should().Be(order.CreatedAtUtc);
+        result.Value.EventStartAtUtc.Should().Be(_event.StartAtUtc);
+    }
+
     private void AssertNoDisplayQueryWasMade()
     {
         _eventRepository.GetByIdCallCount.Should().Be(0);

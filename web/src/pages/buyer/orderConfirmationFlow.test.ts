@@ -171,7 +171,7 @@ describe('下單成功銜接：活動詳情頁確認訂單 → 訂單明細頁�
     expect(vi.mocked(ordersApi.placeOrder).mock.calls).toStrictEqual([[flowCase.expectedSelections]])
     expect(router.currentRoute.value.fullPath).toBe(`/orders/${flowCase.orderId}`)
     expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([[flowCase.orderId]])
-    expect(wrapper.text()).toContain(`訂單 Id：${flowCase.orderId}`)
+    expect(wrapper.text()).toContain(`訂單編號${flowCase.orderId}`)
     expect(wrapper.text()).toContain('請在期限內完成付款')
   })
 

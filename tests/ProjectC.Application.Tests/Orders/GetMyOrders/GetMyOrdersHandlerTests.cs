@@ -227,19 +227,74 @@ public class GetMyOrdersHandlerTests
         await act.Should().ThrowExactlyAsync<OperationCanceledException>();
     }
 
+    // [BOQ-LIST-INFO-001] 兩場活動開始時間不同：各訂單要對到自己的活動。
+    [Fact]
+    public async Task HandleAsync_WithSeatAndCountItems_ReturnsTicketCountTotalAmountAndTimes()
+    {
+        var buyerId = Guid.NewGuid();
+        var firstEvent = SeedEvent("Spring Concert", Now.AddDays(10));
+        var secondEvent = SeedEvent("Summer Festival", Now.AddDays(20));
+        var createdAtUtc = Now.AddMinutes(-5);
+        var mixedOrder = SeedOrder(buyerId, firstEvent.Id, createdAtUtc, SeatAndCountItems());
+        var otherOrder = SeedOrder(buyerId, secondEvent.Id, Now.AddMinutes(-9));
+
+        var page = (await CreateHandler().HandleAsync(buyerId, FirstPage, CancellationToken.None)).Value!;
+
+        var summary = page.Items.Single(s => s.Id == mixedOrder.Id);
+        summary.TicketCount.Should().Be(4);
+        summary.TotalAmount.Should().Be(2700m);
+        summary.CreatedAtUtc.Should().Be(createdAtUtc);
+        summary.EventStartAtUtc.Should().Be(firstEvent.StartAtUtc);
+        page.Items.Single(s => s.Id == otherOrder.Id).EventStartAtUtc.Should().Be(secondEvent.StartAtUtc);
+    }
+
+    // [BOQ-LIST-INFO-002] 金額是下單當下的紀錄，不因訂單結束而清空。
+    [Theory]
+    [InlineData("Paid")]
+    [InlineData("Cancelled")]
+    [InlineData("Expired")]
+    public async Task HandleAsync_WhenOrderIsPaidCancelledOrExpired_KeepsTicketCountTotalAmountAndCreatedAt(string status)
+    {
+        var buyerId = Guid.NewGuid();
+        var createdAtUtc = Now.AddMinutes(-30);
+        var order = SeedOrder(
+            buyerId, SeedEvent("Spring Concert").Id, createdAtUtc, SeatAndCountItems(), status == "Expired" ? Now.AddMinutes(-15) : null);
+        if (status == "Paid")
+        {
+            order.Confirm();
+        }
+        else if (status == "Cancelled")
+        {
+            order.Cancel();
+        }
+
+        var page = (await CreateHandler().HandleAsync(buyerId, FirstPage, CancellationToken.None)).Value!;
+
+        var summary = page.Items.Should().ContainSingle().Subject;
+        summary.Status.Should().Be(status);
+        summary.TicketCount.Should().Be(4);
+        summary.TotalAmount.Should().Be(2700m);
+        summary.CreatedAtUtc.Should().Be(createdAtUtc);
+    }
+
+    private static OrderItem[] SeatAndCountItems()
+        => [new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1200m), new(Guid.NewGuid(), Guid.NewGuid(), null, 3, 500m)];
+
     private GetMyOrdersHandler CreateHandler()
         => new(_orderRepository, _eventRepository, new FakeDateTimeProvider { UtcNow = Now }, new PageRequestValidator());
 
-    private Event SeedEvent(string title)
+    private Event SeedEvent(string title, DateTime? startAtUtc = null)
     {
-        var @event = new Event(Guid.NewGuid(), title, Now.AddDays(30), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var @event = new Event(Guid.NewGuid(), title, startAtUtc ?? Now.AddDays(30), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         _eventRepository.Data.Add(@event);
         return @event;
     }
 
-    private Order SeedOrder(Guid buyerId, Guid eventId, DateTime? createdAtUtc = null)
+    private Order SeedOrder(
+        Guid buyerId, Guid eventId, DateTime? createdAtUtc = null, IReadOnlyList<OrderItem>? items = null, DateTime? heldUntilUtc = null)
     {
-        var order = new Order(Guid.NewGuid(), eventId, buyerId, createdAtUtc ?? DateTime.UtcNow, Now.AddMinutes(15), [new OrderItem(Guid.NewGuid(), Guid.NewGuid(), null, 1, 500m)]);
+        var order = new Order(Guid.NewGuid(), eventId, buyerId, createdAtUtc ?? DateTime.UtcNow, heldUntilUtc ?? Now.AddMinutes(15),
+            items ?? [new OrderItem(Guid.NewGuid(), Guid.NewGuid(), null, 1, 500m)]);
         _orderRepository.Data.Add(order);
         return order;
     }
