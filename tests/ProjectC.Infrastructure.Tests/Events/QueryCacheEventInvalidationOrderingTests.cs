@@ -20,8 +20,8 @@ namespace ProjectC.Infrastructure.Tests.Events;
 [Collection(PostgresCollection.Name)]
 public class QueryCacheEventInvalidationOrderingTests
 {
-    // 以字面值斷言而非引用正式常數：常數改值後，引用常數的測試無法證明契約是 v2（event-sales-window tasks.md 5.5）。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    // 以字面值斷言而非引用正式常數：常數改值後，引用常數的測試無法證明契約是 v4。
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
     private const string LegacyEventListCacheKey = "query-cache:events:list";
 
     private readonly PostgresFixture _fixture;
@@ -78,15 +78,15 @@ public class QueryCacheEventInvalidationOrderingTests
 
         await using (var readDbContext = _fixture.CreateDbContext())
         {
-            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
+            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), new VenueRepository(readDbContext), new TicketTypeRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
             await getEventsHandler.GetAllOrderedAsync(CancellationToken.None);
         }
-        queryCache.ContainsKey(EventListCacheKeyV3).Should().BeTrue();
+        queryCache.ContainsKey(EventListCacheKeyV4).Should().BeTrue();
 
         Event? committedNewEventSeenDuringCallback = null;
         queryCache.OnRemoveAsync = async key =>
         {
-            if (key != EventListCacheKeyV3)
+            if (key != EventListCacheKeyV4)
             {
                 return;
             }
@@ -119,12 +119,12 @@ public class QueryCacheEventInvalidationOrderingTests
             newEventId = result.Value;
         }
 
-        queryCache.ContainsKey(EventListCacheKeyV3).Should().BeFalse();
-        queryCache.RemoveCalls.Should().Contain(EventListCacheKeyV3).And.NotContain(LegacyEventListCacheKey);
+        queryCache.ContainsKey(EventListCacheKeyV4).Should().BeFalse();
+        queryCache.RemoveCalls.Should().Contain(EventListCacheKeyV4).And.NotContain(LegacyEventListCacheKey);
         committedNewEventSeenDuringCallback.Should().NotBeNull("commit 必須先於 invalidation 發生，否則獨立連線在回呼當下查不到新活動");
 
         await using var verifyDbContext = _fixture.CreateDbContext();
-        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
+        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), new VenueRepository(verifyDbContext), new TicketTypeRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
         var events = await getEventsHandlerAgain.GetAllOrderedAsync(CancellationToken.None);
         events.Should().Contain(e => e.Id == newEventId);
     }
@@ -139,7 +139,7 @@ public class QueryCacheEventInvalidationOrderingTests
 
         await using (var readDbContext = _fixture.CreateDbContext())
         {
-            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
+            var getEventsHandler = new GetEventsHandler(new EventRepository(readDbContext), new VenueRepository(readDbContext), new TicketTypeRepository(readDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
             var initialEvents = await getEventsHandler.GetAllOrderedAsync(CancellationToken.None);
             initialEvents.Should().ContainSingle(e => e.Id == eventId && !e.IsQueueModeEnabled);
         }
@@ -147,7 +147,7 @@ public class QueryCacheEventInvalidationOrderingTests
         bool? committedIsQueueModeEnabledSeenDuringCallback = null;
         queryCache.OnRemoveAsync = async key =>
         {
-            if (key != EventListCacheKeyV3)
+            if (key != EventListCacheKeyV4)
             {
                 return;
             }
@@ -166,12 +166,12 @@ public class QueryCacheEventInvalidationOrderingTests
             result.IsSuccess.Should().BeTrue();
         }
 
-        queryCache.ContainsKey(EventListCacheKeyV3).Should().BeFalse();
-        queryCache.RemoveCalls.Should().Contain(EventListCacheKeyV3).And.NotContain(LegacyEventListCacheKey);
+        queryCache.ContainsKey(EventListCacheKeyV4).Should().BeFalse();
+        queryCache.RemoveCalls.Should().Contain(EventListCacheKeyV4).And.NotContain(LegacyEventListCacheKey);
         committedIsQueueModeEnabledSeenDuringCallback.Should().BeTrue("commit 必須先於 invalidation 發生");
 
         await using var verifyDbContext = _fixture.CreateDbContext();
-        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
+        var getEventsHandlerAgain = new GetEventsHandler(new EventRepository(verifyDbContext), new VenueRepository(verifyDbContext), new TicketTypeRepository(verifyDbContext), queryCache, Options, new PageRequestValidator(), new FakeDateTimeProvider());
         var events = await getEventsHandlerAgain.GetAllOrderedAsync(CancellationToken.None);
         events.Should().ContainSingle(e => e.Id == eventId && e.IsQueueModeEnabled);
     }

@@ -136,7 +136,7 @@ public class EventsListPagingTests : IAsyncLifetime
     private sealed record Schedule(DateTime StartAtUtc, DateTime? SalesStartAtUtc = null, DateTime? SalesEndAtUtc = null);
 
     // API 不接受已過去的開始時間，造不出已停售的活動，所以直接改資料庫；此時不得已有任何 GET /api/events
-    // 寫入 v3 快取，否則更新不會反映（本類別每個測試都在讀取列表前先完成資料準備）。
+    // 寫入 v4 快取，否則更新不會反映（本類別每個測試都在讀取列表前先完成資料準備）。
     private async Task SetScheduleAsync(IReadOnlyList<Guid> eventIds, Func<int, Schedule> scheduleByIndex)
     {
         using var scope = _factory.Services.CreateScope();

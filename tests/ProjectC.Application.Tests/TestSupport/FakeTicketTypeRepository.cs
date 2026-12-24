@@ -25,6 +25,22 @@ public sealed class FakeTicketTypeRepository : ITicketTypeRepository
         return Task.FromResult<IReadOnlyList<TicketType>>(Data.Where(t => t.EventId == eventId).ToList());
     }
 
+    public int GetPriceRangesCallCount { get; private set; }
+    public IReadOnlyList<Guid>? LastGetPriceRangesEventIds { get; private set; }
+    public CancellationToken? LastGetPriceRangesToken { get; private set; }
+
+    public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken)
+    {
+        GetPriceRangesCallCount++;
+        LastGetPriceRangesEventIds = eventIds;
+        LastGetPriceRangesToken = cancellationToken;
+        return Task.FromResult<IReadOnlyList<TicketPriceRange>>(Data
+            .Where(t => eventIds.Contains(t.EventId))
+            .GroupBy(t => t.EventId)
+            .Select(g => new TicketPriceRange(g.Key, g.Min(t => t.Price), g.Max(t => t.Price)))
+            .ToList());
+    }
+
     public void Add(TicketType ticketType) => Data.Add(ticketType);
 
     // 比照真正的 GetForUpdateAsync 契約：不驗證交易、找不到的不補，只回傳實際存在的實體

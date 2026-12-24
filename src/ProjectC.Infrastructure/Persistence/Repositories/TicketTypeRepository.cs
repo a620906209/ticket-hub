@@ -26,6 +26,15 @@ public class TicketTypeRepository : ITicketTypeRepository
     public async Task<IReadOnlyList<TicketType>> GetByEventIdAsync(Guid eventId, CancellationToken cancellationToken)
         => await _dbContext.TicketTypes.Where(t => t.EventId == eventId).ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken)
+        => eventIds.Count == 0
+            ? []
+            : await _dbContext.TicketTypes
+                .Where(t => eventIds.Contains(t.EventId))
+                .GroupBy(t => t.EventId)
+                .Select(g => new TicketPriceRange(g.Key, g.Min(t => t.Price), g.Max(t => t.Price)))
+                .ToListAsync(cancellationToken);
+
     public void Add(TicketType ticketType) => _dbContext.TicketTypes.Add(ticketType);
 
     public async Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken)

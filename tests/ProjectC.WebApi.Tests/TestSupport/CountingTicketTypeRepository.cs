@@ -33,6 +33,9 @@ public sealed class CountingTicketTypeRepository : ITicketTypeRepository
         return _inner.GetByEventIdAsync(eventId, cancellationToken);
     }
 
+    public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken)
+        => _inner.GetPriceRangesByEventIdsAsync(eventIds, cancellationToken);
+
     public void Add(TicketType ticketType) => _inner.Add(ticketType);
 
     public Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken)

@@ -178,6 +178,9 @@ function buildEvent(overrides: Partial<EventSummary> = {}): EventSummary {
     isRealNameRequired: false,
     salesStartAtUtc: null,
     salesEndAtUtc: null,
+    venueName: 'Venue',
+    minTicketPrice: null,
+    maxTicketPrice: null,
     ...overrides,
   }
 }

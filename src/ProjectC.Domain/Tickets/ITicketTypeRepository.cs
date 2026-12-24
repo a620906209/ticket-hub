@@ -11,6 +11,10 @@ public interface ITicketTypeRepository
 
     Task<IReadOnlyList<TicketType>> GetByEventIdAsync(Guid eventId, CancellationToken cancellationToken);
 
+    /// <summary>一次查回多場活動的票價區間，計入所有票種（不論是否售完）。沒有票種的活動不在結果內；
+    /// <paramref name="eventIds"/> 為空清單時直接回傳空清單、不查資料庫。</summary>
+    Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken);
+
     void Add(TicketType ticketType);
 
     /// <summary>

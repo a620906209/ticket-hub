@@ -10,6 +10,9 @@ namespace ProjectC.Application.Tests.Tickets.CreateTicketType;
 
 public class CreateTicketTypeHandlerTests
 {
+    // 以字面值鎖定契約，不引用 GetEventsHandler.CacheKey。
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
+
     private readonly FakeEventRepository _eventRepository = new();
     private readonly FakeSeatMapRepository _seatMapRepository = new();
     private readonly FakeTicketTypeRepository _ticketTypeRepository = new();
@@ -180,5 +183,39 @@ public class CreateTicketTypeHandlerTests
         result.IsSuccess.Should().BeFalse();
         result.Error!.Type.Should().Be(ErrorType.Validation);
         result.Error.FieldErrors.Should().NotBeNullOrEmpty();
+    }
+
+    // QC-EVT-INV-003：票價區間在活動列表快取內，只清票種快取會讓買家列表仍顯示「票價尚未公布」。
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, 10)]
+    public async Task HandleAsync_WhenCreated_RemovesTicketTypeAndEventListCache(bool requiresSeat, int? availableQuantity)
+    {
+        var eventId = SeedEventWithZone("A");
+        var request = new CreateTicketTypeRequest("A", 500m, RequiresSeat: requiresSeat, AvailableQuantity: availableQuantity);
+
+        var result = await _handler.HandleAsync(eventId, OrganizerId, request, CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        _queryCache.RemoveCalls.Should().BeEquivalentTo([GetTicketTypesHandler.BuildCacheKey(eventId), EventListCacheKeyV4]);
+    }
+
+    public enum Rejection { InvalidPrice, UnknownZone, OtherOrganizer }
+
+    // QC-EVT-INV-004
+    [Theory]
+    [InlineData(Rejection.InvalidPrice)]
+    [InlineData(Rejection.UnknownZone)]
+    [InlineData(Rejection.OtherOrganizer)]
+    public async Task HandleAsync_WhenRejected_KeepsEventListCache(Rejection rejection)
+    {
+        var eventId = SeedEventWithZone("A");
+        var request = new CreateTicketTypeRequest(rejection == Rejection.UnknownZone ? "B" : "A", rejection == Rejection.InvalidPrice ? 0m : 500m);
+        var callerOrganizerId = rejection == Rejection.OtherOrganizer ? Guid.NewGuid() : OrganizerId;
+
+        var result = await _handler.HandleAsync(eventId, callerOrganizerId, request, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        _queryCache.RemoveCalls.Should().BeEmpty();
     }
 }
