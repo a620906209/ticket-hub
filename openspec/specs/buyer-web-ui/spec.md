@@ -814,6 +814,7 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 - 通過前置檢查後，SHALL 清除確認步驟錯誤區與頁面頂端的錯誤訊息。
 - 送出中「確認訂單」SHALL 顯示載入中且不可再次觸發，「返回改選」SHALL 停用；同一次確認只呼叫一次下單 API。
 - 「返回改選」與瀏覽器上一頁 SHALL 回到選位步驟，保留已選座位與計數數量，焦點移到「下一步」按鈕。
+- 購票欄 SHALL 只顯示目前步驟的標題：確認步驟為「確認訂單內容」，其他畫面為「選位購票」。
 - 進入確認步驟時，焦點 SHALL 移到確認步驟標題。
 
 確認步驟只在以下條件同時成立時存在：
@@ -923,6 +924,10 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 #### Scenario: BW-CONFIRM-020 下單回應後換頁才失敗
 - **WHEN** 買家按「確認訂單」後點擊換頁連結，換頁尚未完成時下單 API 回應，之後換頁失敗、仍停在活動詳情頁
 - **THEN** 回應成功時不顯示確認步驟、網址不帶 `step`，已選內容清空、座位與票種資料重新載入，不能再按「確認訂單」重複下單；回應為依錯誤分流應退回選位（例如 403 RealNameRequired）、一般下單失敗，或使確認步驟無法顯示的失敗時，網址同樣不帶 `step`，不停在確認步驟；回應為 429 或 `409 SalesNotOpen` 時依 BW-CONFIRM-006 停在確認步驟，可再按「確認訂單」
+
+#### Scenario: BW-CONFIRM-021 只顯示目前步驟的標題
+- **WHEN** 買家從選位步驟進入確認步驟，再返回改選
+- **THEN** 確認步驟只顯示「確認訂單內容」標題，不顯示「選位購票」；返回後步驟標題恢復為「選位購票」，不顯示「確認訂單內容」（「計數購票」區塊標題照常顯示）
 
 ### Requirement: 舊的下單結果頁網址導向訂單明細頁
 前端 SHALL 將 `/order-result/{id}` 導向 `/orders/{id}`，`{id}` 原值保留（不檢查格式、不在導向時查詢訂單）。導向後的登入要求、權限與找不到訂單的處理，依訂單明細頁既有規則（BW-MYORDER-NOTFOUND-001、BW-MYORDER-FORBIDDEN-001、BW-MYORDER-INVALID-ID-001）：不存在或非 GUID 的 Id 顯示找不到提示，非本人的訂單顯示無權限提示且不顯示訂單內容。
