@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -136,6 +137,31 @@ public class EventQueueControllerTests : IClassFixture<CustomWebApplicationFacto
         var response = await memberClient.GetAsync($"/api/events/{eventId}/queue/entries/me");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    // [PQ-STATUS-009] 前端以 Date.parse 計算倒數：JSON 少了結尾的 Z 會被當成當地時間，倒數就差了時區的時數。
+    [Fact]
+    public async Task GetMyQueueStatus_WhenAdmitted_SerializesAdmissionExpiresAtUtcAsUtc()
+    {
+        var adminClient = await AuthTestHelper.CreateAuthenticatedAdminWithOrganizerContextClientAsync(_factory);
+        var eventId = await SeedQueueModeEnabledEventAsync(adminClient);
+        var memberClient = await CreateAuthenticatedMemberClientAsync();
+        var memberId = await ReadOwnMemberIdAsync(memberClient);
+        var now = TruncateToSeconds(DateTime.UtcNow);
+        var admissionExpiresAtUtc = now.AddMinutes(30);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var entry = new PurchaseQueueEntry(Guid.NewGuid(), eventId, memberId, now.AddMinutes(-1));
+            entry.Admit(now, admissionExpiresAtUtc);
+            dbContext.PurchaseQueueEntries.Add(entry);
+            await dbContext.SaveChangesAsync();
+        }
+
+        var body = await memberClient.GetFromJsonAsync<JsonElement>($"/api/events/{eventId}/queue/entries/me");
+
+        body.GetProperty("status").GetString().Should().Be("Admitted");
+        body.GetProperty("admissionExpiresAtUtc").GetString().Should().Be(admissionExpiresAtUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"));
     }
 
     // factory 內真實的 PurchaseQueueAdmissionService 會定期推進；先以 Admitted 紀錄佔滿入場名額，

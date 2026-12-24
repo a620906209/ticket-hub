@@ -22,6 +22,8 @@ export interface QueueStatus {
   status: string
   waitingCount: number | null
   queueModeEnabled: boolean
+  // 入場資格到期時間，只有未逾時的 Admitted 有值。
+  admissionExpiresAtUtc: string | null
 }
 
 export interface EventSeat {

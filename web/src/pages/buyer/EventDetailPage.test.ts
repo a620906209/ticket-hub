@@ -194,7 +194,7 @@ function buildCountTicketType(overrides: Partial<TicketType> = {}): TicketType {
 }
 
 function buildQueueStatus(overrides: Partial<QueueStatus> = {}): QueueStatus {
-  return { status: 'NotJoined', waitingCount: null, queueModeEnabled: true, ...overrides }
+  return { status: 'NotJoined', waitingCount: null, queueModeEnabled: true, admissionExpiresAtUtc: null, ...overrides }
 }
 
 // 需要斷言焦點的測試才傳 attachTo：jsdom 只有掛在 document 上的元素能取得焦點。
@@ -4319,5 +4319,428 @@ describe('EventDetailPage 以單一活動 API 載入（public-event-detail-endpo
     expect(retryButton(wrapper)).toBeUndefined()
     pendingEvent.resolve(buildEvent())
     await flushPromises()
+  })
+})
+
+describe('EventDetailPage 入場資格倒數（countdown-hints）', () => {
+  const ADMITTED_PROMPT = '輪到你了，請在時間內選位並送出訂單'
+  const ELAPSED_PROMPT = '入場時間已到，請盡快送出訂單'
+  const EXPIRED_PROMPT = '入場資格已到期，請重新加入排隊'
+  const MINUTE_MS = 60_000
+  const NOW = new Date('2026-12-24T10:00:00Z')
+
+  const getStatusMock = () => vi.mocked(queueApi.getMyQueueStatus)
+
+  function expiresIn(durationMs: number): string {
+    return new Date(NOW.getTime() + durationMs).toISOString()
+  }
+
+  function admittedStatus(durationMs: number): QueueStatus {
+    return buildQueueStatus({ status: 'Admitted', admissionExpiresAtUtc: expiresIn(durationMs) })
+  }
+
+  function admissionPrompt(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.admission-prompt')
+  }
+
+  function admissionRemaining(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.admission-remaining')
+  }
+
+  function checkoutRemaining(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.checkout-bar .checkout-admission-remaining')
+  }
+
+  function expectNoAdmissionHint(wrapper: ReturnType<typeof mount>) {
+    expect(admissionPrompt(wrapper).text()).toBe('')
+    expect(admissionRemaining(wrapper).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('入場剩餘')
+  }
+
+  // 每秒更新的文字若在即時朗讀區域內，螢幕閱讀器會每秒朗讀；祖先是朗讀區域也一樣，所以往上檢查到頂。
+  function expectOutsideLiveRegion(element: Element) {
+    for (let current: Element | null = element; current; current = current.parentElement) {
+      expect(current.hasAttribute('aria-live')).toBe(false)
+      expect(['status', 'alert']).not.toContain(current.getAttribute('role'))
+    }
+  }
+
+  function setVisibility(state: DocumentVisibilityState) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  async function selectSeats(wrapper: ReturnType<typeof mount>, count: number) {
+    for (const seat of wrapper.findAll('.seat-btn').slice(0, count)) await seat.trigger('click')
+    expect(selectedSeatCount(wrapper)).toBe(count)
+  }
+
+  async function mountLoadedPage() {
+    const wrapper = mountPage()
+    await flushPromises()
+    return wrapper
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    mockIsAuthenticated = true
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(eventsApi.getEventSeats)
+      .mockReset()
+      .mockResolvedValue([buildSeat(), buildSeat({ eventSeatId: 'seat-2', seatNumber: '2' })])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType()])
+    vi.mocked(ordersApi.placeOrder).mockReset()
+    vi.mocked(queueApi.joinQueue).mockReset().mockResolvedValue({ id: 'entry-1' })
+    vi.mocked(captchaApi.getCaptcha).mockReset().mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'image-1' })
+    getStatusMock().mockReset()
+    document.title = '售票平台'
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, 'visibilityState')
+    vi.useRealTimers()
+  })
+
+  it('[BW-ADMISSION-001] admission_WhenAdmittedByPolling_ShowsRemainingInBothPlacesOutsideLiveRegion', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Waiting', waitingCount: 1 }))
+      .mockResolvedValue(admittedStatus(5 * MINUTE_MS + 5000))
+    const wrapper = await mountLoadedPage()
+    // 朗讀區域要在內容出現前就存在，螢幕閱讀器才會念出後來放入的文字。
+    expectNoAdmissionHint(wrapper)
+    const promptBeforeAdmission = admissionPrompt(wrapper).element
+    expect(promptBeforeAdmission.getAttribute('role')).toBe('status')
+
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect(admissionPrompt(wrapper).text()).toBe(ADMITTED_PROMPT)
+    expect(admissionPrompt(wrapper).element).toBe(promptBeforeAdmission)
+    expect(admissionRemaining(wrapper).text()).toBe('05:00')
+    expect(checkoutRemaining(wrapper).text()).toBe('入場剩餘 05:00')
+    expectOutsideLiveRegion(admissionRemaining(wrapper).element)
+    expectOutsideLiveRegion(checkoutRemaining(wrapper).element)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(admissionRemaining(wrapper).text()).toBe('04:59')
+    expect(checkoutRemaining(wrapper).text()).toBe('入場剩餘 04:59')
+  })
+
+  it('[BW-ADMISSION-002、003] admission_WhenAlreadyAdmittedOnLoad_ShowsActualRemainingInBothSteps', async () => {
+    getStatusMock().mockResolvedValue(admittedStatus(2 * MINUTE_MS))
+    const wrapper = await mountLoadedPage()
+    expect(admissionRemaining(wrapper).text()).toBe('02:00')
+
+    await selectSeats(wrapper, 1)
+    await goToConfirmStep(wrapper)
+
+    expect(admissionPrompt(wrapper).text()).toBe(ADMITTED_PROMPT)
+    expect(admissionRemaining(wrapper).text()).toBe('02:00')
+  })
+
+  it('[BW-ADMISSION-004] admission_WhenExpiredOnConfirmStep_ReturnsToJoinPromptAndKeepsSelections', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(10_000))
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Expired' }))
+      .mockResolvedValue(admittedStatus(5 * MINUTE_MS))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 2)
+    await goToConfirmStep(wrapper)
+
+    await vi.advanceTimersByTimeAsync(13_000)
+
+    expectReplacedToSelectionStep()
+    expect(confirmStep(wrapper).exists()).toBe(false)
+    expect(admissionPrompt(wrapper).text()).toBe(EXPIRED_PROMPT)
+    expect(admissionRemaining(wrapper).exists()).toBe(false)
+
+    await wrapper.find('input[type="text"]').setValue('TEST')
+    await findButtonByText(wrapper, '加入排隊').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+    expect(admissionPrompt(wrapper).text()).toBe(ADMITTED_PROMPT)
+    expect(selectedSeatCount(wrapper)).toBe(2)
+  })
+
+  it('[BW-ADMISSION-004] join_WhenStatusQueryFailsAfterJoining_ClearsExpiredPrompt', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(1000))
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Expired' }))
+      .mockRejectedValue(new ApiError(500, {}))
+    const wrapper = await mountLoadedPage()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(admissionPrompt(wrapper).text()).toBe(EXPIRED_PROMPT)
+
+    await wrapper.find('input[type="text"]').setValue('TEST')
+    await findButtonByText(wrapper, '加入排隊').trigger('click')
+    await flushPromises()
+
+    expect(admissionPrompt(wrapper).text()).toBe('')
+  })
+
+  it('[BW-ADMISSION-004] admission_WhenReloadAfterOrderFailureFindsExpired_ShowsExpiredPrompt', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(MINUTE_MS))
+      .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(409, { status: 409, title: 'Conflict' }))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await submitOrder(wrapper)
+
+    expect(admissionPrompt(wrapper).text()).toBe(EXPIRED_PROMPT)
+    expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+  })
+
+  it('[BW-ADMISSION-004] admission_WhenOrderRejectedByQueueAdmissionRequired_DoesNotRepeatExpiredPrompt', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(MINUTE_MS))
+      .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(403, { status: 403, title: 'QueueAdmissionRequired' }))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await submitOrder(wrapper)
+
+    expect(pageError(wrapper).text()).toContain('排隊資格已逾時或尚未入場')
+    expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+    expect(admissionPrompt(wrapper).text()).toBe('')
+  })
+
+  it('[BW-ADMISSION-004] admission_WhenSalesClosedBeforeExpiredResult_ShowsSalesClosedOnly', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(
+      buildEvent({ isQueueModeEnabled: true, salesEndAtUtc: expiresIn(3500) }),
+    )
+    let resolveStatus!: (status: QueueStatus) => void
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(1000))
+      .mockReturnValue(new Promise((resolve) => (resolveStatus = resolve)))
+    const wrapper = await mountLoadedPage()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    resolveStatus(buildQueueStatus({ status: 'Expired' }))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('本活動已停售')
+    expect(admissionPrompt(wrapper).text()).toBe('')
+    expect(wrapper.findAll('button').some((button) => button.text() === '加入排隊')).toBe(false)
+  })
+
+  it('[BW-ADMISSION-005] admission_WhenStillAdmittedAfterElapsed_KeepsPurchaseAvailable', async () => {
+    getStatusMock().mockResolvedValue(admittedStatus(10_000))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+    expect(admissionPrompt(wrapper).text()).toBe(ELAPSED_PROMPT)
+    expect(admissionRemaining(wrapper).exists()).toBe(false)
+    expect(checkoutRemaining(wrapper).exists()).toBe(false)
+    expect(nextButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('[BW-ADMISSION-006] admission_WhenElapsedWhileSubmitting_QueriesOnceAfterFailure', async () => {
+    getStatusMock().mockResolvedValue(admittedStatus(10_000))
+    let rejectOrder!: (error: unknown) => void
+    vi.mocked(ordersApi.placeOrder).mockReturnValue(new Promise((_, reject) => (rejectOrder = reject)))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await submitOrder(wrapper)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(getStatusMock()).toHaveBeenCalledTimes(1)
+
+    rejectOrder(new ApiError(429, {}))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+    expect(confirmStepError(wrapper).text()).toContain('請求過於頻繁')
+  })
+
+  it('[BW-ADMISSION-006] admission_WhenOrderSucceedsAfterElapsed_DoesNotQueryAgain', async () => {
+    getStatusMock().mockResolvedValue(admittedStatus(10_000))
+    let resolveOrder!: (order: { id: string }) => void
+    vi.mocked(ordersApi.placeOrder).mockReturnValue(new Promise((resolve) => (resolveOrder = resolve)))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await submitOrder(wrapper)
+    await vi.advanceTimersByTimeAsync(20_000)
+    // 真實路由導頁成功時會卸載本頁。
+    replaceMock.mockImplementationOnce(async () => wrapper.unmount())
+
+    resolveOrder({ id: 'order-1' })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    expect(replaceMock).toHaveBeenCalledWith(orderDetailLocation('order-1'))
+    expect(getStatusMock()).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { reason: '網路錯誤', error: new TypeError('Failed to fetch'), message: '查詢排隊狀態失敗' },
+    { reason: '500', error: new ApiError(500, { detail: '系統忙碌中' }), message: '系統忙碌中' },
+  ])('[BW-ADMISSION-007] admission_WhenExpiryQueryFails_KeepsScreenAndDoesNotRetry（$reason）', async ({ error, message }) => {
+    getStatusMock().mockResolvedValueOnce(admittedStatus(10_000)).mockRejectedValue(error)
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 2)
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expect(pageError(wrapper).text()).toContain(message)
+    expect(selectedSeatCount(wrapper)).toBe(2)
+    expect(admissionPrompt(wrapper).text()).toBe(ELAPSED_PROMPT)
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+  })
+
+  it('[BW-ADMISSION-012] admission_WhenExpiryQueryFailsAfterLoadFailure_KeepsLoadErrorAndRetry', async () => {
+    getStatusMock().mockResolvedValueOnce(admittedStatus(10_000)).mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(new ApiError(500, {}))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 2)
+    vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await submitOrder(wrapper)
+    expect(pageError(wrapper).text()).toContain('載入活動資訊失敗')
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+    expect(pageError(wrapper).text()).toContain('載入活動資訊失敗')
+    expect(selectedSeatCount(wrapper)).toBe(2)
+
+    // 重試後資料已載入、只有排隊狀態查不到時，要說明的是排隊狀態，不再顯示重試。
+    await wrapper.find('.load-retry').trigger('click')
+    await flushPromises()
+    expect(pageError(wrapper).text()).toContain('查詢排隊狀態失敗')
+    expect(wrapper.find('.load-retry').exists()).toBe(false)
+  })
+
+  it.each([
+    { reason: '導向訂單明細失敗', isLeaving: false },
+    { reason: '離頁途中成立、離頁失敗', isLeaving: true },
+  ])('[BW-ADMISSION-013] admission_WhenOrderPlacedButStaysOnPage_DoesNotShowExpiredPrompt（$reason）', async ({ isLeaving }) => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(MINUTE_MS))
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Expired' }))
+      .mockResolvedValueOnce(admittedStatus(1000))
+      .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+    let resolveOrder!: (order: { id: string }) => void
+    vi.mocked(ordersApi.placeOrder).mockReturnValue(new Promise((resolve) => (resolveOrder = resolve)))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await submitOrder(wrapper)
+    if (isLeaving) {
+      const target = startLeavingPage()
+      resolveOrder({ id: 'order-1' })
+      await flushPromises()
+      navigationErrorHook?.(new Error('chunk load failed'), target)
+    } else {
+      replaceMock.mockRejectedValueOnce(new Error('chunk load failed'))
+      resolveOrder({ id: 'order-1' })
+    }
+    await flushPromises()
+
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+    expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+    expect(admissionPrompt(wrapper).text()).toBe('')
+
+    // 重新加入後是新的入場資格，到期時仍要說明。
+    await wrapper.find('input[type="text"]').setValue('TEST')
+    await findButtonByText(wrapper, '加入排隊').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(admissionPrompt(wrapper).text()).toBe(EXPIRED_PROMPT)
+  })
+
+  it.each([
+    { reason: '模式已關閉', event: {}, status: { queueModeEnabled: false } },
+    { reason: '已停售', event: { salesEndAtUtc: '2026-12-24T09:00:00Z' }, status: {} },
+    { reason: '回應沒有到期時間欄位', event: {}, status: { admissionExpiresAtUtc: undefined } },
+  ])('[BW-ADMISSION-008] admission_WhenNotApplicable_ShowsNothingAndDoesNotQuery（$reason）', async ({ event, status }) => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true, ...event }))
+    getStatusMock().mockResolvedValue({ ...admittedStatus(10_000), ...status } as QueueStatus)
+    const wrapper = await mountLoadedPage()
+    expectNoAdmissionHint(wrapper)
+
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expectNoAdmissionHint(wrapper)
+    expect(getStatusMock()).toHaveBeenCalledTimes(1)
+  })
+
+  it('[BW-ADMISSION-008] admission_WhenWaiting_ShowsNothing', async () => {
+    getStatusMock().mockResolvedValue(buildQueueStatus({ status: 'Waiting', waitingCount: 2 }))
+    const wrapper = await mountLoadedPage()
+    expectNoAdmissionHint(wrapper)
+  })
+
+  it('[BW-ADMISSION-008] admission_WhenEventIsNotQueueMode_ShowsNothingAndDoesNotQuery', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
+    const wrapper = await mountLoadedPage()
+    await vi.advanceTimersByTimeAsync(MINUTE_MS)
+
+    expectNoAdmissionHint(wrapper)
+    expect(getStatusMock()).not.toHaveBeenCalled()
+  })
+
+  // 重新載入本身會查一次排隊狀態，若到期查詢同時送出會被略過，那一次機會就白白用掉。
+  it('[BW-ADMISSION-006] admission_WhenElapsedDuringReload_StillQueriesAfterReload', async () => {
+    getStatusMock().mockResolvedValue(admittedStatus(10_000))
+    let resolveOrder!: (order: { id: string }) => void
+    vi.mocked(ordersApi.placeOrder).mockReturnValue(new Promise((resolve) => (resolveOrder = resolve)))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    // 離頁途中訂單成立、離頁又失敗時才重新載入：此時已不在送出中，只有重新載入在進行。
+    await submitOrder(wrapper)
+    const target = startLeavingPage()
+    resolveOrder({ id: 'order-1' })
+    await flushPromises()
+    let resolveStatus!: (status: QueueStatus) => void
+    getStatusMock().mockReturnValueOnce(new Promise((resolve) => (resolveStatus = resolve)))
+    navigationErrorHook?.(new Error('chunk load failed'), target)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+
+    resolveStatus(admittedStatus(10_000))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    // 初次載入、重新載入、到期查詢各一次。
+    expect(getStatusMock()).toHaveBeenCalledTimes(3)
+  })
+
+  it('[BW-ADMISSION-010] admission_WhenExpiredWhileLeavingAndLeaveFails_ShowsJoinPromptAndQueriesOnce', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(admittedStatus(10_000))
+      .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+    const wrapper = await mountLoadedPage()
+    await selectSeats(wrapper, 1)
+    await goToConfirmStep(wrapper)
+    const target = startLeavingPage()
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    navigationErrorHook?.(new Error('chunk load failed'), target)
+    await flushPromises()
+
+    expectReplacedToSelectionStep()
+    expect(admissionPrompt(wrapper).text()).toBe(EXPIRED_PROMPT)
+    expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+    expect(getStatusMock()).toHaveBeenCalledTimes(2)
+  })
+
+  it('[BW-ADMISSION-TITLE-001、003] title_WhenAdmittedInBackground_ChangesUntilExpired', async () => {
+    getStatusMock()
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Waiting', waitingCount: 1 }))
+      .mockResolvedValueOnce(admittedStatus(15_000))
+      .mockResolvedValue(buildQueueStatus({ status: 'Expired' }))
+    await mountLoadedPage()
+    setVisibility('hidden')
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(document.title).toBe('輪到你了｜售票平台')
+
+    await vi.advanceTimersByTimeAsync(13_000)
+    expect(document.title).toBe('售票平台')
   })
 })
