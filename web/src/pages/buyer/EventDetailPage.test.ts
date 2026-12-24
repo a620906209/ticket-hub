@@ -15,6 +15,7 @@ import QueueWaitingPanel from '../../components/QueueWaitingPanel.vue'
 import { ApiError } from '../../api/httpClient'
 import type { EventSeat, EventSummary, MemberProfile, QueueStatus, TicketType } from '../../types/apiResponses'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
+import { parseCssBlocks } from '../../styles/cssBlocks'
 
 vi.mock('../../api/events')
 vi.mock('../../api/orders')
@@ -5250,5 +5251,104 @@ describe('EventDetailPage 入場資格倒數（countdown-hints）', () => {
 
     await vi.advanceTimersByTimeAsync(13_000)
     expect(document.title).toBe('售票平台')
+  })
+})
+
+// 單欄版面的購票欄在活動資訊下方，手機首屏看不到座位，需要一個直接到達的入口。
+describe('EventDetailPage 窄螢幕前往選位（待辦第 14 項）', () => {
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  let scrolledElements: Element[] = []
+
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    scrolledElements = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolledElements.push(this)
+    }
+    pushMock.mockReset()
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType()])
+  })
+
+  afterEach(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+    document.body.innerHTML = ''
+  })
+
+  function jumpButton(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.info-column button.jump-to-purchase')
+  }
+
+  it('BW-JUMP-001：按「前往選位」捲到「選位購票」標題，焦點也移到該標題，不改變網址', async () => {
+    const wrapper = mountPage({ attachTo: document.body })
+    await flushPromises()
+    expect(jumpButton(wrapper).text()).toBe('前往選位')
+
+    await jumpButton(wrapper).trigger('click')
+
+    const heading = wrapper.findAll('h2').find((candidate) => candidate.text() === '選位購票')!
+    expect(scrolledElements).toEqual([heading.element])
+    expect(document.activeElement).toBe(heading.element)
+    // 改變網址（含 hash）會觸發路由捲回頁首，按鈕等於失效
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(replaceMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('BW-JUMP-002：只有計數票的活動沒有座位可選，按鈕文字為「前往購票」', async () => {
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildCountTicketType()])
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(jumpButton(wrapper).text()).toBe('前往購票')
+  })
+
+  it.each([
+    ['尚未開賣', { salesStartAtUtc: new Date(Date.now() + 3_600_000).toISOString() }],
+    ['已停售', { salesEndAtUtc: new Date(Date.now() - 3_600_000).toISOString() }],
+  ])('BW-JUMP-003：%s時不顯示', async (_label, overrides) => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent(overrides))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.info-column').exists()).toBe(true)
+    expect(jumpButton(wrapper).exists()).toBe(false)
+  })
+
+  it('BW-JUMP-003：確認步驟不顯示', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.find('.seat-btn').trigger('click')
+    expect(jumpButton(wrapper).exists()).toBe(true)
+
+    await goToConfirmStep(wrapper)
+
+    expect(wrapper.find('.confirm-step').exists()).toBe(true)
+    expect(jumpButton(wrapper).exists()).toBe(false)
+  })
+
+  it('BW-JUMP-004：只在單欄版面（720px 以下）顯示，雙欄版面隱藏', () => {
+    const styleSource = pageSource.slice(pageSource.indexOf('<style scoped>') + '<style scoped>'.length)
+    const mediaBlockPattern = /@media[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g
+    const findDisplays = (css: string) =>
+      parseCssBlocks(css)
+        .filter((block) => block.selector === '.jump-to-purchase')
+        .map((block) => block.properties.get('display'))
+        .filter((display) => display !== undefined)
+
+    expect(findDisplays(styleSource.replace(mediaBlockPattern, ''))).toEqual(['none'])
+    const displaysByQuery = [...styleSource.matchAll(mediaBlockPattern)].map(([block]) => ({
+      query: block.slice(0, block.indexOf('{')).trim(),
+      displays: findDisplays(block.slice(block.indexOf('{') + 1)),
+    }))
+    expect(displaysByQuery.filter(({ displays }) => displays.length > 0)).toEqual([
+      { query: '@media (max-width: 720px)', displays: ['flex'] },
+    ])
+    // 特異度相同時後寫的優先，media 規則必須在預設規則之後才有效
+    const defaultRuleOffset = styleSource.indexOf('.jump-to-purchase {')
+    const mediaBlockOffset = [...styleSource.matchAll(mediaBlockPattern)].find(([block]) => block.includes('.jump-to-purchase {'))!.index
+    expect(mediaBlockOffset).toBeGreaterThan(defaultRuleOffset)
   })
 })
