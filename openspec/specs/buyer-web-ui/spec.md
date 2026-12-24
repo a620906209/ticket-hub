@@ -1254,3 +1254,14 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 #### Scenario: BW-MYORDER-COUNTDOWN-003 重新整理或換頁
 - **WHEN** 買家按「重新整理」或換頁，新資料的訂單與保留時間不同
 - **THEN** 剩餘時間依新資料的保留時間計算，已不是 Pending 的訂單不再顯示剩餘時間
+
+### Requirement: 前台日期時間以固定的中文格式顯示
+活動列表的開始時間、活動詳情頁的開始時間、販售期間與開賣提示，以及「我的訂單」列表與訂單明細的「保留至」時間，SHALL 以瀏覽器當地時區顯示為「年/月/日（週X） 時:分」，採 24 小時制、不顯示秒數。格式 MUST NOT 隨瀏覽器的語系設定改變。
+
+#### Scenario: BW-DATETIME-001 顯示星期與 24 小時制
+- **WHEN** 活動開始時間為當地時間 2027 年 2 月 14 日晚上 7 點
+- **THEN** 活動列表與詳情頁顯示「2027/2/14（週日） 19:00」
+
+#### Scenario: BW-DATETIME-002 瀏覽器語系不是中文
+- **WHEN** 買家的瀏覽器語系為英文
+- **THEN** 日期時間仍以相同的中文格式顯示

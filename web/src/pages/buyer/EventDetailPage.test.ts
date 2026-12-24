@@ -13,6 +13,7 @@ import * as membersApi from '../../api/members'
 import QueueWaitingPanel from '../../components/QueueWaitingPanel.vue'
 import { ApiError } from '../../api/httpClient'
 import type { EventSeat, EventSummary, MemberProfile, QueueStatus, TicketType } from '../../types/apiResponses'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 
 vi.mock('../../api/events')
 vi.mock('../../api/orders')
@@ -1584,7 +1585,7 @@ describe('EventDetailPage 需實名活動的標示與登記引導（real-name-ve
 describe('EventDetailPage 販售期間（event-sales-window-web-ui）', () => {
   const NOW = new Date('2030-01-01T00:00:00.000Z').getTime()
   const iso = (ms: number) => new Date(ms).toISOString()
-  const localized = (ms: number) => new Date(ms).toLocaleString()
+  const localized = (ms: number) => formatDateTimeWithWeekday(iso(ms))
   const SALES_START = NOW + 60_000
   const SALES_END = NOW + 120_000
 
@@ -1694,7 +1695,8 @@ describe('EventDetailPage 販售期間（event-sales-window-web-ui）', () => {
 
     const salesWindow = wrapper.find('.sales-window').text()
     expect(salesWindow).toContain('即日起')
-    expect(salesWindow).toContain(new Date(event.startAtUtc).toLocaleString())
+    expect(salesWindow).toContain(formatDateTimeWithWeekday(event.startAtUtc))
+    expect(wrapper.find('.start-at').text()).toBe(formatDateTimeWithWeekday(event.startAtUtc))
     expect(salesTagText(wrapper)).toBe('販售中')
 
     await wrapper.findAll('.seat-btn')[0].trigger('click')

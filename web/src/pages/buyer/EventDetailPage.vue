@@ -16,6 +16,7 @@ import { useCaptcha } from '../../composables/useCaptcha'
 import { useQueueAdmission } from '../../composables/useQueueAdmission'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
 import type { SelectedSeat } from '../../types/ui'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 import { formatCurrency } from '../../utils/currency'
 import { ORDER_HOLD_MINUTES } from '../../utils/orderHold'
@@ -127,7 +128,7 @@ function getSalesWindowErrorTitle(error: unknown): 'SalesNotOpen' | 'SalesClosed
 }
 
 function formatDateTime(isoString: string | null | undefined): string {
-  return isoString ? new Date(isoString).toLocaleString() : ''
+  return isoString ? formatDateTimeWithWeekday(isoString) : ''
 }
 
 // 一旦已經查詢過排隊狀態，以每次輪詢回應當下的 queueModeEnabled 為準（比活動列表當初讀到的
@@ -1031,7 +1032,7 @@ onUnmounted(() => {
         <aside class="info-column">
           <img v-if="event.posterUrl" :src="event.posterUrl" alt="" class="poster" />
           <h1>{{ event.title }}</h1>
-          <p class="start-at">{{ new Date(event.startAtUtc).toLocaleString() }}</p>
+          <p class="start-at">{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
           <p class="sales-window">
             販售期間：{{ event.salesStartAtUtc ? formatDateTime(event.salesStartAtUtc) : '即日起' }} ～
             {{ formatDateTime(getEffectiveSalesEndAtUtc(event)) }}

@@ -14,10 +14,11 @@ import {
   isButtonDisabled,
   mountOrderPageAt,
 } from './orderPageTestSupport'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 
 vi.mock('../../api/orders')
 
-const HELD_UNTIL_TEXT = `保留至 ${new Date(HELD_UNTIL_UTC).toLocaleString()}`
+const HELD_UNTIL_TEXT = `保留至 ${formatDateTimeWithWeekday(HELD_UNTIL_UTC)}`
 
 const NOW = new Date('2030-01-01T00:00:00Z')
 
@@ -659,7 +660,7 @@ describe('OrderDetailPage 訂單明細', () => {
       const reminder = wrapper.find('.payment-reminder')
       expect(reminder.exists()).toBe(true)
       expect(reminder.text()).toContain('請在期限內完成付款')
-      expect(reminder.text()).toContain(`保留至 ${new Date(heldUntilUtc).toLocaleString()}`)
+      expect(reminder.text()).toContain(`保留至 ${formatDateTimeWithWeekday(heldUntilUtc)}`)
       expect(reminder.find('[role="timer"]').text()).toBe('09:30')
       expect(isButtonDisabled(wrapper, '確認付款')).toBe(false)
 
@@ -752,7 +753,7 @@ describe('OrderDetailPage 訂單明細', () => {
       const reminderText = wrapper.find('.payment-reminder').text()
       expect(reminderText).toContain('付款期限已到')
       expect(reminderText).not.toContain('請在期限內完成付款')
-      expect(reminderText).toContain(`保留至 ${new Date(heldUntilUtc).toLocaleString()}`)
+      expect(reminderText).toContain(`保留至 ${formatDateTimeWithWeekday(heldUntilUtc)}`)
       expect(wrapper.find('[role="timer"]').exists()).toBe(false)
     })
   })

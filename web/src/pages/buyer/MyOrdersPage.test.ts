@@ -5,6 +5,7 @@ import MyOrdersPage from './MyOrdersPage.vue'
 import * as ordersApi from '../../api/orders'
 import { ApiError } from '../../api/httpClient'
 import type { MyOrderSummary, PagedResult } from '../../types/apiResponses'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 
 function pagedResult<T>(items: T[], overrides: Partial<PagedResult<T>> = {}): PagedResult<T> {
   return { items, page: 1, pageSize: 20, totalCount: items.length, ...overrides }
@@ -50,10 +51,10 @@ describe('MyOrdersPage 我的訂單列表', () => {
     expect(rows.map((row) => row.find('td').text())).toEqual(['Event 1', 'Event 2', 'Event 3', 'Event 4'])
     expect(wrapper.text()).toContain('已逾時')
     expect(wrapper.text()).not.toMatch(/Pending|Paid|Cancelled|Expired/)
-    expect(wrapper.text()).toContain(`保留至 ${new Date('2026-12-31T12:00:00Z').toLocaleString()}`)
-    expect(wrapper.text()).not.toContain(new Date('2026-12-31T13:00:00Z').toLocaleString())
-    expect(wrapper.text()).not.toContain(new Date('2026-12-31T14:00:00Z').toLocaleString())
-    expect(wrapper.text()).not.toContain(new Date('2026-12-31T15:00:00Z').toLocaleString())
+    expect(wrapper.text()).toContain(`保留至 ${formatDateTimeWithWeekday('2026-12-31T12:00:00Z')}`)
+    expect(wrapper.text()).not.toContain(formatDateTimeWithWeekday('2026-12-31T13:00:00Z'))
+    expect(wrapper.text()).not.toContain(formatDateTimeWithWeekday('2026-12-31T14:00:00Z'))
+    expect(wrapper.text()).not.toContain(formatDateTimeWithWeekday('2026-12-31T15:00:00Z'))
   })
 
   it('[BW-STATUS-TAG-001] Pending／Paid／Cancelled 分別以警示色、成功色、中性色標籤顯示中文文字', async () => {

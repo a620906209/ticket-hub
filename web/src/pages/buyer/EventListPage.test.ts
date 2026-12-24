@@ -6,6 +6,7 @@ import EventListPage from './EventListPage.vue'
 import * as eventsApi from '../../api/events'
 import { ApiError } from '../../api/httpClient'
 import type { EventSummary, PagedResult } from '../../types/apiResponses'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 
 vi.mock('../../api/events')
 
@@ -71,6 +72,15 @@ describe('EventListPage（買家）販售狀態', () => {
     const cards = wrapper.findAll('.event-card')
     expect(cards.map((card) => card.find('h2').text())).toEqual(['NotOpen Event', 'Open Event', 'Closed Event'])
     expect(cards.map((card) => card.find('.el-tag').text())).toEqual(['尚未開賣', '販售中', '已停售'])
+  })
+
+  it('[BW-DATETIME-001] mount_WhenEventLoaded_ShowsStartTimeWithWeekday', async () => {
+    const event = buildEvent()
+    vi.mocked(eventsApi.getEvents).mockResolvedValue({ items: [event], page: 1, pageSize: 20, totalCount: 1 })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(formatDateTimeWithWeekday(event.startAtUtc))
   })
 
   it('[AWU-EVENT-STATUS-003] 已停售標籤維持淺灰外觀', async () => {
