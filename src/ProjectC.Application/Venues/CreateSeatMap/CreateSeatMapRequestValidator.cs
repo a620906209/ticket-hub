@@ -28,5 +28,7 @@ public sealed class SeatRequestValidator : AbstractValidator<SeatRequest>
     {
         RuleFor(x => x.ZoneCode).NotEmpty().MaximumLength(50);
         RuleFor(x => x.SeatNumber).NotEmpty().MaximumLength(50);
+        // null 代表沒有排；空白不當作沒有排，避免呼叫端以為排已存入。
+        RuleFor(x => x.RowLabel).NotEmpty().MaximumLength(10).When(x => x.RowLabel is not null);
     }
 }

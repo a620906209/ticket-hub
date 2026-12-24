@@ -470,6 +470,10 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("RowLabel")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<Guid>("SeatMapId")
                         .HasColumnType("uuid");
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using ProjectC.Application.Events.CreateEvent;
@@ -142,6 +143,48 @@ public class AdminVenuesControllerTests : IClassFixture<CustomWebApplicationFact
         problem!.Detail.Should().Contain("Seats must not contain null items.");
         var detailResponse = await organizerClient.GetAsync($"/api/admin/venues/{venueId}");
         var detail = await detailResponse.Content.ReadFromJsonAsync<VenueDetailDto>();
+        detail!.SeatMaps.Should().BeEmpty();
+    }
+
+    // 以原始 JSON 送出與讀取：確認欄位名稱，並涵蓋「明確 null」與「未提供」兩種沒有排的寫法。
+    [Fact]
+    public async Task CreateSeatMap_WithRowLabels_ReturnsThemInSeatMapDetail()
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(_factory);
+        var venueId = await CreateVenueAsync(organizerClient);
+
+        var createResponse = await organizerClient.PostAsync(
+            $"/api/admin/venues/{venueId}/seat-maps",
+            new StringContent(
+                """{"seats":[{"zoneCode":"A","seatNumber":"1","rowLabel":"VIP"},{"zoneCode":"A","seatNumber":"2","rowLabel":null},{"zoneCode":"A","seatNumber":"3"}]}""",
+                new MediaTypeHeaderValue("application/json")));
+
+        createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+        var seatMapId = (await createResponse.Content.ReadFromJsonAsync<CreatedResponse>())!.Id;
+        using var detail = JsonDocument.Parse(
+            await organizerClient.GetStringAsync($"/api/admin/venues/{venueId}/seat-maps/{seatMapId}"));
+        detail.RootElement.GetProperty("seats").EnumerateArray()
+            .OrderBy(seat => seat.GetProperty("seatNumber").GetString())
+            .Select(seat => seat.GetProperty("rowLabel").GetString())
+            .Should().Equal("VIP", null, null);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task CreateSeatMap_WithBlankRowLabel_Returns400AndCreatesNoSeatMap(string rowLabel)
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(_factory);
+        var venueId = await CreateVenueAsync(organizerClient);
+
+        var response = await organizerClient.PostAsJsonAsync(
+            $"/api/admin/venues/{venueId}/seat-maps",
+            new CreateSeatMapRequest([new SeatRequest("A", "1", rowLabel)]));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Title.Should().Be("Validation");
+        var detail = await organizerClient.GetFromJsonAsync<VenueDetailDto>($"/api/admin/venues/{venueId}");
         detail!.SeatMaps.Should().BeEmpty();
     }
 

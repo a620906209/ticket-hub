@@ -139,6 +139,27 @@ public class EventsControllerTests : IClassFixture<CustomWebApplicationFactory>
         seats.Should().ContainSingle(s => s.ZoneCode == "A" && s.Status == "Available");
     }
 
+    // 直接讀原始 JSON：反序列化成 DTO 看不出欄位名稱，也分不出 null 與缺欄位。
+    [Fact]
+    public async Task GetEventSeats_WithAndWithoutRowLabel_ReturnsRowLabelInJson()
+    {
+        var adminClient = await AuthTestHelper.CreateAuthenticatedAdminWithOrganizerContextClientAsync(_factory);
+        var venueId = await ReadCreatedIdAsync(
+            await adminClient.PostAsJsonAsync("/api/admin/venues", new CreateVenueRequest("Row Label Venue")));
+        var seatMapId = await ReadCreatedIdAsync(await adminClient.PostAsJsonAsync(
+            $"/api/admin/venues/{venueId}/seat-maps",
+            new CreateSeatMapRequest([new SeatRequest("A", "1", "2"), new SeatRequest("A", "2")])));
+        var eventId = await ReadCreatedIdAsync(await adminClient.PostAsJsonAsync(
+            "/api/admin/events", new CreateEventRequest("Concert", DateTime.UtcNow.AddDays(30), venueId, seatMapId)));
+
+        using var body = JsonDocument.Parse(await _factory.CreateClient().GetStringAsync($"/api/events/{eventId}/seats"));
+
+        body.RootElement.EnumerateArray()
+            .OrderBy(seat => seat.GetProperty("seatNumber").GetString())
+            .Select(seat => seat.GetProperty("rowLabel").GetString())
+            .Should().Equal("2", null);
+    }
+
     [Fact]
     public async Task GetTicketTypes_ReturnsCreatedTicketType()
     {

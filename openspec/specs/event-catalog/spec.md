@@ -17,7 +17,7 @@ TBD - created by archiving change ticketing-core-domain. Update Purpose after ar
 - **THEN** 系統 MUST 拒絕建立並回報錯誤，不產生 Event
 
 ### Requirement: 場地座位圖與座位樣板唯一性
-系統 SHALL 允許為場地建立座位圖（`SeatMap`），座位圖由多個座位樣板（`Seat`）組成，每個座位須包含分區代碼與座位編號；同一場地座位圖內，分區代碼加座位編號的組合 MUST 唯一。座位樣板描述場地的物理座位配置，可被多場活動的座位圖重複使用，本身不記錄任何鎖定或售出狀態。
+系統 SHALL 允許為場地建立座位圖（`SeatMap`），座位圖由多個座位樣板（`Seat`）組成，每個座位須包含分區代碼與座位編號；同一場地座位圖內，分區代碼加座位編號的組合 MUST 唯一。每個座位 MAY 另外記錄所在的排（`RowLabel`，最長 10 字），排只描述位置，MUST NOT 參與唯一性判斷；沒有記錄排的座位其排為 null，只有空白的排 MUST 被拒絕。座位樣板描述場地的物理座位配置，可被多場活動的座位圖重複使用，本身不記錄任何鎖定或售出狀態。
 
 #### Scenario: 建立座位圖時座位編號不重複
 - **WHEN** 為場地座位圖新增多個分區代碼與座位編號皆不同的座位
@@ -26,6 +26,14 @@ TBD - created by archiving change ticketing-core-domain. Update Purpose after ar
 #### Scenario: 建立座位圖時出現重複座位
 - **WHEN** 為同一場地座位圖新增分區代碼與座位編號皆相同的座位
 - **THEN** 系統 MUST 拒絕該筆座位的建立，並回報座位重複錯誤
+
+#### Scenario: EVT-SEAT-ROW-001 不同排的座位編號仍不可重複
+- **WHEN** 為同一場地座位圖新增分區代碼皆為 A、座位編號皆為 5，但排分別為 1 與 2 的兩個座位
+- **THEN** 系統 MUST 拒絕第二筆座位，並回報座位重複錯誤
+
+#### Scenario: EVT-SEAT-ROW-002 既有座位沒有排
+- **WHEN** 查詢在支援排之前建立的座位圖與使用它的活動座位
+- **THEN** 每個座位的排為 null，其他資料不變
 
 ### Requirement: 建立活動時建立專屬座位庫存（EventSeat）
 系統 SHALL 在建立活動時，依其指定的座位圖，為圖中每一個座位樣板建立一筆專屬於該活動的座位庫存記錄（`EventSeat`），初始狀態皆為 Available。不同活動的 `EventSeat` MUST 彼此獨立，即使兩場活動使用同一份場地座位圖，其中一場活動的座位售出或鎖定 MUST NOT 影響另一場活動的座位可售性。

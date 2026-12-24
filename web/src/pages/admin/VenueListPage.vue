@@ -196,7 +196,7 @@ function handleCompleted(venueId: string): void {
             </div>
             <div v-else-if="seatMapDetails[row.id]?.seats" class="seat-detail-list">
               <span v-for="seat in seatMapDetails[row.id]?.seats" :key="seat.id" class="seat-chip">
-                {{ seat.zoneCode }}-{{ seat.seatNumber }}
+                {{ seat.zoneCode }}-{{ seat.seatNumber }}{{ seat.rowLabel ? `（${seat.rowLabel} 排）` : '' }}
               </span>
             </div>
           </template>

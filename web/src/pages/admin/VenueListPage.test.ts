@@ -81,8 +81,8 @@ describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
       id: 'map-1',
       venueId: 'venue-a',
       seats: [
-        { id: 'seat-1', zoneCode: 'A', seatNumber: '1' },
-        { id: 'seat-2', zoneCode: 'B', seatNumber: '12' },
+        { id: 'seat-1', zoneCode: 'A', seatNumber: '21', rowLabel: '2' },
+        { id: 'seat-2', zoneCode: 'B', seatNumber: '1', rowLabel: null },
       ],
     })
     const wrapper = await mountAndSelectVenue()
@@ -91,10 +91,10 @@ describe('VenueListPage 座位圖摘要的空白訊息與展開', () => {
     await flushPromises()
 
     expect(vi.mocked(adminApi.getSeatMapById).mock.calls).toEqual([['venue-a', 'map-1']])
-    expect(summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())).toEqual(['A-1', 'B-12'])
+    expect(summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())).toEqual(['A-21（2 排）', 'B-1'])
   })
 
-  const seatMapDetail = { id: 'map-1', venueId: 'venue-a', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1' }] }
+  const seatMapDetail = { id: 'map-1', venueId: 'venue-a', seats: [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1', rowLabel: null }] }
   const seatMapRequests = () => vi.mocked(adminApi.getSeatMapById).mock.calls
   const seatChipsOf = (wrapper: VueWrapper) => summaryOf(wrapper).findAll('.seat-chip').map((chip) => chip.text())
 

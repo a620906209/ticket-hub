@@ -64,6 +64,28 @@ public class CreateSeatMapRequestValidatorTests
         SeatMapLimits.MaxSeats.Should().Be(50_000);
     }
 
+    // 空白排不視為「沒有排」：靜默改成 null 會讓呼叫端以為排已存入。
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("12345678901")]
+    public void Validate_WhenRowLabelIsInvalid_ReturnsRowLabelError(string rowLabel)
+    {
+        var result = _validator.Validate(new CreateSeatMapRequest([new SeatRequest("A", "1", rowLabel)]));
+
+        result.Errors.Should().ContainSingle().Which.PropertyName.Should().Be("Seats[0].RowLabel");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1234567890")]
+    public void Validate_WhenRowLabelIsNullOrTenCharacters_Passes(string? rowLabel)
+    {
+        var result = _validator.Validate(new CreateSeatMapRequest([new SeatRequest("A", "1", rowLabel)]));
+
+        result.IsValid.Should().BeTrue();
+    }
+
     // 沒有 NotNull 時 FluentValidation 會略過 null 子元素、判為有效，null 進到 Handler 的 GroupBy 回 500。
     [Theory]
     [InlineData(false)]

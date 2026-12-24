@@ -22,6 +22,8 @@ import { formatCurrency } from '../../utils/currency'
 import { ORDER_HOLD_MINUTES } from '../../utils/orderHold'
 import { SEAT_PREVIEW_LIMIT, buildInvalidSelectionMessage, findInvalidSelections } from '../../utils/invalidSelections'
 import { SYSTEM_MAX_TICKETS_PER_ORDER } from '../../utils/orderLimits'
+import { groupSeatsByZone } from '../../utils/seatZoneRows'
+import type { SeatZone } from '../../utils/seatZoneRows'
 import { getEffectiveSalesEndAtUtc, getSalesStatus } from '../../utils/salesWindow'
 import type { SalesStatus } from '../../utils/salesWindow'
 import QueueWaitingPanel from '../../components/QueueWaitingPanel.vue'
@@ -242,7 +244,8 @@ const SEAT_STATUS_LABELS: Record<string, string> = { Available: '可選', Sold: 
 // 狀態用文字表達，不只靠顏色，螢幕閱讀器與色覺辨識困難者才分得出來（design.md 決策 4）。
 function getSeatLabel(seat: EventSeat): string {
   const statusLabel = isSelected(seat) ? '已選' : (SEAT_STATUS_LABELS[seat.status] ?? '不可選')
-  return `${seat.zoneCode} 區 ${seat.seatNumber} 號，${statusLabel}`
+  const position = seat.rowLabel ? ` ${seat.rowLabel} 排` : ''
+  return `${seat.zoneCode} 區${position} ${seat.seatNumber} 號，${statusLabel}`
 }
 
 // 每個分區只有一個 Tab 停留點，避免幾百個座位逐一 Tab；分區內改用方向鍵移動（design.md 決策 5）。
@@ -257,7 +260,7 @@ function getTabStopSeatId(zoneCode: string, zoneSeats: EventSeat[]): string | nu
 
 // 每個分區算一次，不在模板對每個座位各算一次（幾百個座位時會變成平方次的掃描）。
 const tabStopSeatIdByZone = computed(
-  () => new Map(seatsByZone.value.map(([zoneCode, zoneSeats]) => [zoneCode, getTabStopSeatId(zoneCode, zoneSeats)])),
+  () => new Map(seatZones.value.map((zone) => [zone.zoneCode, getTabStopSeatId(zone.zoneCode, zone.seats)])),
 )
 
 function handleSeatFocus(seat: EventSeat): void {
@@ -316,23 +319,33 @@ function scrollSeatAboveCheckoutBar(seatButton: HTMLElement): void {
   seatButton.style.scrollMarginBottom = ''
 }
 
-// 依分區分組顯示，座位數量大時比一整片攤平的清單好瀏覽，也讓每個分區各自是較小的 v-for。
-const seatsByZone = computed(() => {
-  const map = new Map<string, EventSeat[]>()
-  for (const seat of seats.value) {
-    const list = map.get(seat.zoneCode)
-    if (list) {
-      list.push(seat)
-    } else {
-      map.set(seat.zoneCode, [seat])
-    }
+const seatZones = computed(() => groupSeatsByZone(seats.value))
+
+// 只記錄買家切換過或自動選位展開過的分區，其餘依分區數決定；重新載入座位時不清除，避免展開狀態被重設。
+const zoneExpansionOverrides = reactive(new Map<string, boolean>())
+
+function isZoneExpanded(zoneCode: string): boolean {
+  return zoneExpansionOverrides.get(zoneCode) ?? seatZones.value.length === 1
+}
+
+function toggleZone(zoneCode: string): void {
+  zoneExpansionOverrides.set(zoneCode, !isZoneExpanded(zoneCode))
+}
+
+const selectedCountByZone = computed(() => {
+  const counts = new Map<string, number>()
+  for (const { zoneCode } of selectedSeats.value) {
+    counts.set(zoneCode, (counts.get(zoneCode) ?? 0) + 1)
   }
-  // 後端不保證座位順序（event-management spec），未排序時 A-10 會排在 A-2 前或整區亂序，改用自然排序
-  for (const zoneSeats of map.values()) {
-    zoneSeats.sort((a, b) => a.seatNumber.localeCompare(b.seatNumber, undefined, { numeric: true }))
-  }
-  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
+  return counts
 })
+
+function getZoneTitle({ zoneCode, availableCount }: SeatZone): string {
+  const ticketType = ticketTypeByZone.value.get(zoneCode)
+  if (!ticketType) return `${zoneCode} 區 · 尚未設定票種`
+  const availability = availableCount > 0 ? `剩 ${availableCount} 位` : '已無可選座位'
+  return `${zoneCode} 區 · ${formatCurrency(ticketType.price)} · ${availability}`
+}
 
 // 有效限購張數：活動限購（Admin 建立活動時設定，選填）與系統上限取較小值，未設定時為系統上限；本規則生效前
 // 建立、限購值大於系統上限的活動同樣以系統上限計（frontend-order-limit-hints design.md 決策 1）。後端 OrderService.PlaceOrderAsync
@@ -561,7 +574,7 @@ function handleQuickPickCountChange(value: number | null | undefined): void {
 // 放進選項/候選池，buildSelection() 會回傳 null，抽到這種座位就會讓實際下單張數少於
 // 買家要求的張數，重新引入「要求數量與實際下單數量不一致」的問題。
 const zoneOptions = computed(() =>
-  seatsByZone.value.filter(([zoneCode]) => ticketTypeByZone.value.has(zoneCode)).map(([zoneCode]) => zoneCode),
+  seatZones.value.map((zone) => zone.zoneCode).filter((zoneCode) => ticketTypeByZone.value.has(zoneCode)),
 )
 
 function shuffle<T>(items: T[]): T[] {
@@ -611,12 +624,13 @@ function handleQuickPick(): void {
     if (selection) picked.push(selection)
   }
   selectedSeats.value = [...selectedSeats.value, ...picked]
+  for (const { zoneCode } of picked) zoneExpansionOverrides.set(zoneCode, true)
   void scrollToFirstSeat(picked)
 }
 
 // 抽中的座位可能分散各區，只捲到畫面順序最前面的一席，其餘由結帳列列出；焦點留在「自動選位」按鈕上。
 async function scrollToFirstSeat(selections: SelectedSeat[]): Promise<void> {
-  // 等結帳列更新高度後再捲動，否則位置會依舊版面計算。
+  // 等結帳列更新高度、收合的分區展開後再捲動，否則位置會依舊版面計算，收合中的座位也無法捲到。
   await nextTick()
   const seatIds = new Set(selections.map((selection) => selection.eventSeatId))
   const seatButtons = purchaseColumnRef.value?.querySelectorAll<HTMLElement>('[data-seat-id]') ?? []
@@ -1164,38 +1178,61 @@ onUnmounted(() => {
             <el-button :disabled="isSalesLocked" @click="handleQuickPick">自動選位</el-button>
           </div>
 
-          <div v-for="([zoneCode, zoneSeats], zoneIndex) in seatsByZone" :key="zoneCode" class="zone-block">
+          <div v-for="(zone, zoneIndex) in seatZones" :key="zone.zoneCode" class="zone-block">
             <div v-if="zoneIndex === 0" class="seat-legend">
               <span class="seat-legend-item"><span class="seat-swatch" aria-hidden="true"></span>可選</span>
               <span class="seat-legend-item"><span class="seat-swatch seat-swatch--selected" aria-hidden="true"></span>已選</span>
               <span class="seat-legend-item"><span class="seat-swatch seat-swatch--unavailable" aria-hidden="true"></span>不可選</span>
             </div>
-            <h3>{{ zoneCode }} 區</h3>
+            <h3>
+              <!-- id 用分區順序而非代碼：代碼可含空白，aria-controls 會把它拆成多個 id -->
+              <button
+                type="button"
+                class="zone-toggle"
+                :aria-expanded="isZoneExpanded(zone.zoneCode)"
+                :aria-controls="`seat-zone-${zoneIndex}`"
+                @click="toggleZone(zone.zoneCode)"
+              >
+                <span class="zone-toggle-title">{{ getZoneTitle(zone) }}</span>
+                <span v-if="selectedCountByZone.has(zone.zoneCode)" class="zone-toggle-selected">
+                  已選 {{ selectedCountByZone.get(zone.zoneCode) }}
+                </span>
+                <span class="zone-toggle-icon" aria-hidden="true"></span>
+              </button>
+            </h3>
             <div
+              v-show="isZoneExpanded(zone.zoneCode)"
+              :id="`seat-zone-${zoneIndex}`"
               class="seat-grid"
               :class="{ 'seat-grid--locked': isSalesLocked }"
               role="group"
-              :aria-label="`${zoneCode} 區座位`"
-              @keydown="handleSeatGridKeydown($event, zoneSeats)"
+              :aria-label="`${zone.zoneCode} 區座位`"
+              @keydown="handleSeatGridKeydown($event, zone.seats)"
             >
-              <!-- 不用原生 disabled：未登入者點選不可選座位仍要導向登入頁（BW-SEAT-A11Y-004） -->
-              <button
-                v-for="seat in zoneSeats"
-                :key="seat.eventSeatId"
-                type="button"
-                class="seat-btn"
-                :class="{ selected: isSelected(seat), sold: seat.status !== 'Available' }"
-                :data-seat-id="seat.eventSeatId"
-                :tabindex="tabStopSeatIdByZone.get(zoneCode) === seat.eventSeatId ? 0 : -1"
-                :aria-pressed="isSelected(seat)"
-                :aria-label="getSeatLabel(seat)"
-                :title="getSeatLabel(seat)"
-                :aria-disabled="seat.status !== 'Available' ? 'true' : undefined"
-                @focus="handleSeatFocus(seat)"
-                @click="toggleSeat(seat)"
-              >
-                {{ seat.seatNumber }}
-              </button>
+              <div v-for="row in zone.rows" :key="row.rowLabel ?? ''" class="seat-row">
+                <!-- 排已包含在每個座位的名稱裡，標籤只供視覺對照 -->
+                <span v-if="row.rowLabel !== null" class="seat-row-label" aria-hidden="true">{{ row.rowLabel }} 排</span>
+                <div class="seat-row-seats">
+                  <!-- 不用原生 disabled：未登入者點選不可選座位仍要導向登入頁（BW-SEAT-A11Y-004） -->
+                  <button
+                    v-for="seat in row.seats"
+                    :key="seat.eventSeatId"
+                    type="button"
+                    class="seat-btn"
+                    :class="{ selected: isSelected(seat), sold: seat.status !== 'Available' }"
+                    :data-seat-id="seat.eventSeatId"
+                    :tabindex="tabStopSeatIdByZone.get(zone.zoneCode) === seat.eventSeatId ? 0 : -1"
+                    :aria-pressed="isSelected(seat)"
+                    :aria-label="getSeatLabel(seat)"
+                    :title="getSeatLabel(seat)"
+                    :aria-disabled="seat.status !== 'Available' ? 'true' : undefined"
+                    @focus="handleSeatFocus(seat)"
+                    @click="toggleSeat(seat)"
+                  >
+                    {{ seat.seatNumber }}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1392,18 +1429,77 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .zone-block {
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 .zone-block h3 {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 14px;
-  color: var(--color-text-secondary);
+}
+.zone-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.zone-toggle-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.zone-toggle-selected {
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+.zone-toggle-icon {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin: 0 6px 0 auto;
+  border-right: 2px solid var(--color-text-secondary);
+  border-bottom: 2px solid var(--color-text-secondary);
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 150ms ease-out;
+}
+.zone-toggle[aria-expanded='true'] .zone-toggle-icon {
+  transform: translateY(2px) rotate(225deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .zone-toggle-icon {
+    transition: none;
+  }
 }
 .seat-grid {
+  padding: 12px 0 4px;
+}
+.seat-row {
+  display: flex;
+  gap: 8px;
+}
+.seat-row + .seat-row {
+  margin-top: 12px;
+}
+.seat-row-label {
+  flex-shrink: 0;
+  min-width: 44px;
+  line-height: 28px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.seat-row-seats {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 32px;
+  min-width: 0;
 }
 .seat-btn {
   user-select: none;
