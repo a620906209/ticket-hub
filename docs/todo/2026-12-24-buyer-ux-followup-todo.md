@@ -35,3 +35,7 @@
 ## 座位捲動
 
 - [ ] 用 Tab 進入座位時由瀏覽器自行捲動，仍以樣式表的 160px 估計結帳列高度；結帳列更高時座位可能被擋住（推論，未實測）。
+
+## 日期格式
+
+- [ ] 後台訂單列表與明細（`AdminOrderListPage.vue`、`AdminOrderDetailPage.vue`）仍用 `toLocaleString()`，帶秒且隨瀏覽器語系改變；應改用後台既有的日期格式函式。

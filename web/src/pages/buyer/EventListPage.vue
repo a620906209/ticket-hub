@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { getEvents } from '../../api/events'
 import type { EventSummary } from '../../types/apiResponses'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 import { getSalesStatus } from '../../utils/salesWindow'
 import SalesStatusTag from '../../components/SalesStatusTag.vue'
@@ -86,7 +87,7 @@ onMounted(() => loadPage(currentPage.value))
     <div v-else-if="hasLoadedPage || !errorMessage" v-loading="loading" class="event-grid">
       <router-link v-for="event in events" :key="event.id" :to="`/events/${event.id}`" class="event-card">
         <h2>{{ event.title }}</h2>
-        <p>{{ new Date(event.startAtUtc).toLocaleString() }}</p>
+        <p>{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
         <SalesStatusTag class="sales-status" :status="getSalesStatus(event, loadedAtMs)" />
       </router-link>
     </div>

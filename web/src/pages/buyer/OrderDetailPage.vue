@@ -5,6 +5,7 @@ import OrderStatusTag from '../../components/OrderStatusTag.vue'
 import TicketStatusTag from '../../components/TicketStatusTag.vue'
 import { usePendingOrderActions } from '../../composables/usePendingOrderActions'
 import type { MyOrderItem } from '../../types/apiResponses'
+import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 
 const {
@@ -90,7 +91,7 @@ onBeforeUnmount(discardQrCode)
         <p v-if="!isHoldExpired">
           剩餘時間 <span role="timer" class="payment-reminder-remaining">{{ holdRemainingText }}</span>
         </p>
-        <p>保留至 {{ new Date(order.heldUntilUtc).toLocaleString() }}</p>
+        <p>保留至 {{ formatDateTimeWithWeekday(order.heldUntilUtc) }}</p>
       </div>
 
       <el-alert v-if="actionErrorMessage" :title="actionErrorMessage" type="error" show-icon class="page-alert" />
