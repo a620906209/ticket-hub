@@ -12,9 +12,11 @@ namespace ProjectC.Application.Tests.Events.GetEventById;
 public class GetEventByIdHandlerTests
 {
     // 以字面值鎖定列表快取 key：單筆查詢必須與列表共用同一份快取。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
 
     private readonly FakeEventRepository _eventRepository = new();
+    private readonly FakeVenueRepository _venueRepository = new() { FillMissingVenues = true };
+    private readonly FakeTicketTypeRepository _ticketTypeRepository = new();
     private readonly FakeQueryCache _queryCache = new();
     private readonly QueryCacheOptions _options = new() { EventListTtlSeconds = 30, TicketTypesTtlSeconds = 10 };
     private readonly GetEventsHandler _getEventsHandler;
@@ -22,7 +24,7 @@ public class GetEventByIdHandlerTests
 
     public GetEventByIdHandlerTests()
     {
-        _getEventsHandler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator(), new FakeDateTimeProvider());
+        _getEventsHandler = new GetEventsHandler(_eventRepository, _venueRepository, _ticketTypeRepository, _queryCache, _options, new PageRequestValidator(), new FakeDateTimeProvider());
         _handler = new GetEventByIdHandler(_getEventsHandler);
     }
 
@@ -72,8 +74,8 @@ public class GetEventByIdHandlerTests
     [Fact]
     public async Task HandleAsync_WhenListCacheHits_DoesNotCallAnyRepositoryMethod()
     {
-        var cachedDto = new EventDto(Guid.NewGuid(), "Cached", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null);
-        _queryCache.Seed(EventListCacheKeyV3, (IReadOnlyList<EventDto>)[cachedDto]);
+        var cachedDto = new EventDto(Guid.NewGuid(), "Cached", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null, "Cached Venue", null, null);
+        _queryCache.Seed(EventListCacheKeyV4, (IReadOnlyList<EventDto>)[cachedDto]);
 
         var result = await _handler.HandleAsync(cachedDto.Id, CancellationToken.None);
 
@@ -82,6 +84,8 @@ public class GetEventByIdHandlerTests
         _eventRepository.GetByIdCallCount.Should().Be(0);
         _eventRepository.GetByIdsCallCount.Should().Be(0);
         _eventRepository.GetPageCallCount.Should().Be(0);
+        _venueRepository.GetByIdsCallCount.Should().Be(0);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(0);
         _queryCache.SetCalls.Should().BeEmpty();
     }
 
@@ -97,8 +101,10 @@ public class GetEventByIdHandlerTests
         result.Value!.Id.Should().Be(target.Id);
         _eventRepository.GetAllCallCount.Should().Be(1);
         _eventRepository.GetByIdCallCount.Should().Be(0);
+        _venueRepository.GetByIdsCallCount.Should().Be(1);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(1);
         _queryCache.SetCalls.Should().ContainSingle();
-        _queryCache.SetCalls[0].Key.Should().Be(EventListCacheKeyV3);
+        _queryCache.SetCalls[0].Key.Should().Be(EventListCacheKeyV4);
         _queryCache.SetCalls[0].Value.Should().BeAssignableTo<IReadOnlyList<EventDto>>()
             .Subject.Should().ContainSingle(e => e.Id == target.Id);
     }
@@ -113,7 +119,7 @@ public class GetEventByIdHandlerTests
         before.Value!.IsQueueModeEnabled.Should().BeFalse();
 
         target.EnableQueueMode();
-        await _queryCache.RemoveAsync(EventListCacheKeyV3, CancellationToken.None);
+        await _queryCache.RemoveAsync(EventListCacheKeyV4, CancellationToken.None);
         var after = await _handler.HandleAsync(target.Id, CancellationToken.None);
 
         after.Value!.IsQueueModeEnabled.Should().BeTrue();

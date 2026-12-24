@@ -12,4 +12,7 @@ public sealed record EventDto(
     bool IsQueueModeEnabled,
     bool IsRealNameRequired,
     DateTime? SalesStartAtUtc,
-    DateTime? SalesEndAtUtc);
+    DateTime? SalesEndAtUtc,
+    string VenueName,
+    decimal? MinTicketPrice,
+    decimal? MaxTicketPrice);

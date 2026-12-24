@@ -17,7 +17,7 @@
 ## 活動列表排序
 
 - [ ] `AdminEventsControllerTests` 的 `QueryEvents_WhenStoredStartIsUtc_AllQueryEndpointsReturn200` 與 `QueryEvents_WhenStoredMaxTicketsPerOrderExceedsSystemLimit_ListsStillLoad` 假設新活動在公開列表第 1 頁；排序改變後不再保證，應改用 `/api/events?pageSize=100`。
-- [ ] `query-caching` 主 spec：`QC-EVT-VER-004` 標題寫 v2 但內容是 v3，「回滾」段落仍描述 v2。
+- [x] `query-caching` 主 spec：`QC-EVT-VER-004` 標題寫 v2 但內容是 v3，「回滾」段落仍描述 v2。（2026-12-24 完成，event-card-info）
 - [ ] `scripts/verify-test-evidence.sh mutate` 以 `cp -p` 還原會保留舊時間戳，增量建置可能沿用改壞的 dll，還原後應 `touch`；改動後端檔案時，執行中的 `dotnet watch` 也可能因 hot reload 損壞而回 500，須重啟 `api`。
 
 ## 測試穩定性
@@ -49,3 +49,9 @@
 
 - [ ] 列表中多個連結的名稱都是「查看明細」或「前往付款」，單獨瀏覽連結時分不出是哪筆訂單；可用 `aria-describedby` 指向活動名稱。
 - [ ] `list-style: none` 的清單在 Safari／VoiceOver 可能失去清單語意（推論，未實測），可加 `role="list"`。
+
+## 活動卡片資訊
+
+- [ ] 活動詳情頁沒有顯示場館名稱；`GET /api/events/{id}` 已回傳 `venueName`，只需前端顯示。
+- [ ] 正式環境的內容安全政策不允許外站圖片，主辦方填外站海報網址時買家看不到圖片。放寬 `img-src` 前須先評估買家 IP 外流給第三方圖床，其他選項是由本站代理或提供海報上傳。
+- [ ] 建立票種、建立活動等寫入在資料庫提交後才被呼叫端取消時，快取清除會因同一個 `CancellationToken` 而略過，列表最多等 TTL 才更新；屬既有共通寫法，要改須一起評估所有清除點。

@@ -14,6 +14,10 @@ export interface EventSummary {
   isRealNameRequired: boolean
   salesStartAtUtc: string | null
   salesEndAtUtc: string | null
+  venueName: string
+  // 沒有票種時兩者皆為 null
+  minTicketPrice: number | null
+  maxTicketPrice: number | null
 }
 
 // 對應 GET /api/events/{id}/queue/entries/me；status："NotJoined" / "Waiting" / "Admitted" / "Expired"

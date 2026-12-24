@@ -111,6 +111,40 @@ public class QueryCacheTicketTypeInvalidationOrderingTests
         ticketTypesAfter.Value.Should().Contain(t => t.Id == newTicketTypeId);
     }
 
+    // QC-EVT-INV-003：只記錄列表 key 第一次被清除時讀到的結果，避免之後的清除把「提交前就清除」蓋掉。
+    [Fact]
+    public async Task CreateTicketTypeHandler_AfterCommit_InvalidatesEventListCache_AndCommitPrecedesInvalidation()
+    {
+        const string eventListCacheKey = "query-cache:events:list:v4";
+        var eventId = await SeedEventAsync();
+        var queryCache = new FakeQueryCache();
+        bool? isCommittedAtFirstInvalidation = null;
+        queryCache.OnRemoveAsync = async key =>
+        {
+            if (key != eventListCacheKey || isCommittedAtFirstInvalidation is not null) return;
+            await using var independentDbContext = _fixture.CreateDbContext();
+            isCommittedAtFirstInvalidation = await independentDbContext.TicketTypes.AnyAsync(t => t.EventId == eventId && t.ZoneCode == "新票種");
+        };
+
+        await using (var writeDbContext = _fixture.CreateDbContext())
+        {
+            var organizerId = (await writeDbContext.Events.AsNoTracking().SingleAsync(e => e.Id == eventId)).OrganizerId;
+            var handler = new CreateTicketTypeHandler(
+                new EventRepository(writeDbContext),
+                new SeatMapRepository(writeDbContext),
+                new TicketTypeRepository(writeDbContext),
+                new UnitOfWork(writeDbContext),
+                new CreateTicketTypeRequestValidator(),
+                queryCache);
+            var result = await handler.HandleAsync(
+                eventId, organizerId, new CreateTicketTypeRequest("新票種", 500m, RequiresSeat: false, AvailableQuantity: 20), CancellationToken.None);
+            result.IsSuccess.Should().BeTrue();
+        }
+
+        isCommittedAtFirstInvalidation.Should().NotBeNull("建立票種必須清除活動列表快取");
+        isCommittedAtFirstInvalidation.Should().BeTrue("commit 必須先於 invalidation 發生");
+    }
+
     // QC-TT-INV-002（tasks.md 5.5）。
     [Fact]
     public async Task PlaceOrderAsync_WithCountingSelection_AfterCommit_InvalidatesTicketTypesCache_AndCommitPrecedesInvalidation()
@@ -306,6 +340,9 @@ public class QueryCacheTicketTypeInvalidationOrderingTests
 
         public Task<IReadOnlyList<TicketType>> GetByEventIdAsync(Guid eventId, CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyList<TicketType>>([]);
+
+        public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<TicketPriceRange>>([]);
 
         public void Add(TicketType ticketType) => throw new NotSupportedException();
 

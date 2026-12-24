@@ -23,10 +23,11 @@ namespace ProjectC.WebApi.Tests.Events;
 // Redis，會被其他測試方法的殘留快取內容污染（見 CustomWebApplicationFactory 的 Redis 隔離註解）。
 public class QueryCachingComponentTests
 {
-    // 以字面值鎖定 v3 契約，不引用 GetEventsHandler.CacheKey：常數被改回舊值時測試必須失敗（event-sales-window tasks 5.4／5.5）。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    // 以字面值鎖定 v4 契約，不引用 GetEventsHandler.CacheKey：常數被改回舊值時測試必須失敗。
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
     private const string LegacyEventListCacheKey = "query-cache:events:list";
     private const string PreviousEventListCacheKeyV2 = "query-cache:events:list:v2";
+    private const string PreviousEventListCacheKeyV3 = "query-cache:events:list:v3";
 
     private static async Task<Guid> ReadCreatedIdAsync(HttpResponseMessage response)
     {
@@ -73,7 +74,7 @@ public class QueryCachingComponentTests
             firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
             var firstEvents = (await firstResponse.Content.ReadFromJsonAsync<PagedResultDto<EventDto>>())?.Items;
             firstEvents.Should().Contain(e => e.Id == eventId);
-            (await GetRedisDatabase(factory).KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue();
+            (await GetRedisDatabase(factory).KeyExistsAsync(EventListCacheKeyV4)).Should().BeTrue();
 
             var secondResponse = await client.GetAsync("/api/events");
             secondResponse.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -122,7 +123,7 @@ public class QueryCachingComponentTests
         => factory.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
 
     private static Task<bool> EventListCacheKeyExistsAsync(CachingComponentTestWebApplicationFactory factory)
-        => GetRedisDatabase(factory).KeyExistsAsync(EventListCacheKeyV3);
+        => GetRedisDatabase(factory).KeyExistsAsync(EventListCacheKeyV4);
 
     private static async Task<bool> ReadIsQueueModeEnabledFromDatabaseAsync(CachingComponentTestWebApplicationFactory factory, Guid eventId)
     {
@@ -187,9 +188,9 @@ public class QueryCachingComponentTests
 
     // ---- 活動列表快取 key 版本化（event-sales-window QC-EVT-VER-*）----
 
-    // QC-EVT-VER-001：滾動部署期間舊版本寫入的舊 key（list、list:v2）內容未排序，新版本若讀到會回傳錯誤順序或缺少販售期間。
+    // QC-EVT-VER-001：滾動部署期間舊版本寫入的舊 key（list、list:v2、list:v3）缺少新欄位，新版本若讀到會回傳空白場館與「票價尚未公布」。
     [Fact]
-    public async Task GetEvents_WhenOnlyOlderKeysExist_IgnoresThemAndWritesSortedV3()
+    public async Task GetEvents_WhenOnlyOlderKeysExist_IgnoresThemAndWritesSortedV4()
     {
         var factory = new CachingComponentTestWebApplicationFactory();
         await factory.InitializeAsync();
@@ -208,20 +209,23 @@ public class QueryCachingComponentTests
             }));
             var legacyValue = BuildUnsortedOlderValue();
             var previousV2Value = BuildUnsortedOlderValue();
+            var previousV3Value = BuildUnsortedOlderValue();
             await redis.StringSetAsync(LegacyEventListCacheKey, legacyValue);
             await redis.StringSetAsync(PreviousEventListCacheKeyV2, previousV2Value);
-            (await redis.KeyExistsAsync(EventListCacheKeyV3)).Should().BeFalse();
+            await redis.StringSetAsync(PreviousEventListCacheKeyV3, previousV3Value);
+            (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeFalse();
 
             var response = await factory.CreateClient().GetAsync("/api/events");
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var events = (await response.Content.ReadFromJsonAsync<PagedResultDto<EventDto>>())?.Items;
             events!.Select(e => e.Id).Should().Equal(olderEventId, newerEventId);
-            events.Should().OnlyContain(e => e.SalesStartAtUtc == salesStartAtUtc && e.SalesEndAtUtc == salesEndAtUtc);
-            using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV3))!);
+            events.Should().OnlyContain(e => e.SalesStartAtUtc == salesStartAtUtc && e.SalesEndAtUtc == salesEndAtUtc && e.VenueName == "Test Venue");
+            using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV4))!);
             document.RootElement.EnumerateArray().Select(e => e.GetProperty("Id").GetGuid()).Should().Equal(newerEventId, olderEventId);
             ((string?)await redis.StringGetAsync(LegacyEventListCacheKey)).Should().Be(legacyValue);
             ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV2)).Should().Be(previousV2Value);
+            ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV3)).Should().Be(previousV3Value);
         }
         finally
         {
@@ -229,9 +233,9 @@ public class QueryCachingComponentTests
         }
     }
 
-    // QC-EVT-VER-004：v3 讀取時不檢查形狀，正確性依賴「寫入一定是完整形狀」；序列化設定若改成省略 null 屬性，本測試失敗。
+    // QC-EVT-VER-004：v4 讀取時不檢查形狀，正確性依賴「寫入一定是完整形狀」；序列化設定若改成省略 null 屬性，本測試失敗。
     [Fact]
-    public async Task GetEvents_OnCacheMiss_WritesV3WithBothSalesWindowPropertiesEvenWhenNull()
+    public async Task GetEvents_OnCacheMiss_WritesV4WithAllPropertiesEvenWhenNull()
     {
         var factory = new CachingComponentTestWebApplicationFactory();
         await factory.InitializeAsync();
@@ -239,7 +243,8 @@ public class QueryCachingComponentTests
         {
             var salesStartAtUtc = DateTime.UtcNow.Date.AddDays(1);
             var salesEndAtUtc = DateTime.UtcNow.Date.AddDays(20);
-            var (eventXId, _, _) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc);
+            var (eventXId, _, eventXClient) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc);
+            (await eventXClient.PostAsJsonAsync($"/api/admin/events/{eventXId}/ticket-types", new CreateTicketTypeRequest("A", 500m))).EnsureSuccessStatusCode();
             var (eventYId, _, _) = await SeedEventAsync(factory, salesStartAtUtc: salesStartAtUtc, salesEndAtUtc: salesEndAtUtc);
             using (var scope = factory.Services.CreateScope())
             {
@@ -250,12 +255,12 @@ public class QueryCachingComponentTests
                     .SetProperty(e => e.SalesEndAtUtc, (DateTime?)null));
             }
             var redis = GetRedisDatabase(factory);
-            await redis.KeyDeleteAsync(EventListCacheKeyV3);
+            await redis.KeyDeleteAsync(EventListCacheKeyV4);
 
             var response = await factory.CreateClient().GetAsync("/api/events");
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
-            var rawValue = (string?)await redis.StringGetAsync(EventListCacheKeyV3);
+            var rawValue = (string?)await redis.StringGetAsync(EventListCacheKeyV4);
             rawValue.Should().NotBeNull();
             using var document = JsonDocument.Parse(rawValue!);
             var elements = document.RootElement.EnumerateArray().ToList();
@@ -265,13 +270,21 @@ public class QueryCachingComponentTests
             {
                 element.TryGetProperty("SalesStartAtUtc", out _).Should().BeTrue();
                 element.TryGetProperty("SalesEndAtUtc", out _).Should().BeTrue();
+                element.GetProperty("VenueName").GetString().Should().Be("Test Venue");
+                element.TryGetProperty("MinTicketPrice", out _).Should().BeTrue();
+                element.TryGetProperty("MaxTicketPrice", out _).Should().BeTrue();
             }
             eventX.GetProperty("SalesStartAtUtc").GetDateTime().Should().Be(salesStartAtUtc);
             eventX.GetProperty("SalesEndAtUtc").GetDateTime().Should().Be(salesEndAtUtc);
             eventY.GetProperty("SalesStartAtUtc").ValueKind.Should().Be(JsonValueKind.Null);
             eventY.GetProperty("SalesEndAtUtc").ValueKind.Should().Be(JsonValueKind.Null);
+            eventX.GetProperty("MinTicketPrice").GetDecimal().Should().Be(500m);
+            eventX.GetProperty("MaxTicketPrice").GetDecimal().Should().Be(500m);
+            eventY.GetProperty("MinTicketPrice").ValueKind.Should().Be(JsonValueKind.Null);
+            eventY.GetProperty("MaxTicketPrice").ValueKind.Should().Be(JsonValueKind.Null);
             (await redis.KeyExistsAsync(LegacyEventListCacheKey)).Should().BeFalse();
             (await redis.KeyExistsAsync(PreviousEventListCacheKeyV2)).Should().BeFalse();
+            (await redis.KeyExistsAsync(PreviousEventListCacheKeyV3)).Should().BeFalse();
         }
         finally
         {
@@ -279,9 +292,9 @@ public class QueryCachingComponentTests
         }
     }
 
-    // QC-EVT-VER-002：新版本只清除 v3；舊 key（list、list:v2）屬於仍在執行的舊版本，由舊版本自行失效或 TTL 到期。
+    // QC-EVT-VER-002：新版本只清除 v4；舊 key（list、list:v2、list:v3）屬於仍在執行的舊版本，由舊版本自行失效或 TTL 到期。
     [Fact]
-    public async Task CreateEvent_WhenOlderKeysExist_RemovesOnlyV3Key()
+    public async Task CreateEvent_WhenOlderKeysExist_RemovesOnlyV4Key()
     {
         var factory = new CachingComponentTestWebApplicationFactory();
         await factory.InitializeAsync();
@@ -290,15 +303,18 @@ public class QueryCachingComponentTests
             var redis = GetRedisDatabase(factory);
             var legacyValue = $"legacy-{Guid.NewGuid():N}";
             var previousV2Value = $"v2-{Guid.NewGuid():N}";
+            var previousV3Value = $"v3-{Guid.NewGuid():N}";
             await redis.StringSetAsync(LegacyEventListCacheKey, legacyValue);
             await redis.StringSetAsync(PreviousEventListCacheKeyV2, previousV2Value);
-            await redis.StringSetAsync(EventListCacheKeyV3, $"v3-{Guid.NewGuid():N}");
+            await redis.StringSetAsync(PreviousEventListCacheKeyV3, previousV3Value);
+            await redis.StringSetAsync(EventListCacheKeyV4, $"v4-{Guid.NewGuid():N}");
 
             await SeedEventAsync(factory);
 
-            (await redis.KeyExistsAsync(EventListCacheKeyV3)).Should().BeFalse();
+            (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeFalse();
             ((string?)await redis.StringGetAsync(LegacyEventListCacheKey)).Should().Be(legacyValue);
             ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV2)).Should().Be(previousV2Value);
+            ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV3)).Should().Be(previousV3Value);
         }
         finally
         {
@@ -308,7 +324,7 @@ public class QueryCachingComponentTests
 
     // QC-EVT-VER-002
     [Fact]
-    public async Task SetEventQueueMode_WhenOlderKeysExist_RemovesOnlyV3Key()
+    public async Task SetEventQueueMode_WhenOlderKeysExist_RemovesOnlyV4Key()
     {
         var factory = new CachingComponentTestWebApplicationFactory();
         await factory.InitializeAsync();
@@ -318,19 +334,22 @@ public class QueryCachingComponentTests
             var redis = GetRedisDatabase(factory);
             var legacyValue = $"legacy-{Guid.NewGuid():N}";
             var previousV2Value = $"v2-{Guid.NewGuid():N}";
+            var previousV3Value = $"v3-{Guid.NewGuid():N}";
             await redis.StringSetAsync(LegacyEventListCacheKey, legacyValue);
             await redis.StringSetAsync(PreviousEventListCacheKeyV2, previousV2Value);
-            await redis.StringSetAsync(EventListCacheKeyV3, $"v3-{Guid.NewGuid():N}");
+            await redis.StringSetAsync(PreviousEventListCacheKeyV3, previousV3Value);
+            await redis.StringSetAsync(EventListCacheKeyV4, $"v4-{Guid.NewGuid():N}");
             (await redis.KeyExistsAsync(LegacyEventListCacheKey)).Should().BeTrue();
-            (await redis.KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue();
+            (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeTrue();
 
             var response = await ownerClient.PatchAsJsonAsync($"/api/admin/events/{eventId}/queue-mode", new { enabled = true });
 
             response.IsSuccessStatusCode.Should().BeTrue();
-            (await redis.KeyExistsAsync(EventListCacheKeyV3)).Should().BeFalse();
+            (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeFalse();
             (await redis.KeyExistsAsync(LegacyEventListCacheKey)).Should().BeTrue();
             ((string?)await redis.StringGetAsync(LegacyEventListCacheKey)).Should().Be(legacyValue);
             ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV2)).Should().Be(previousV2Value);
+            ((string?)await redis.StringGetAsync(PreviousEventListCacheKeyV3)).Should().Be(previousV3Value);
         }
         finally
         {
@@ -338,7 +357,70 @@ public class QueryCachingComponentTests
         }
     }
 
-    // QC-EVT-VER-003：新版本在任何讀取、寫入、失效路徑上都不得碰觸舊 key（list、list:v2），否則回滾後舊版本會讀到新形狀或被意外清除。
+    // QC-EVT-VER-002
+    [Fact]
+    public async Task CreateTicketType_WhenOlderKeysExist_RemovesOnlyV4Key()
+    {
+        var factory = new CachingComponentTestWebApplicationFactory();
+        await factory.InitializeAsync();
+        try
+        {
+            var (eventId, _, ownerClient) = await SeedEventAsync(factory);
+            var redis = GetRedisDatabase(factory);
+            string[] olderKeys = [LegacyEventListCacheKey, PreviousEventListCacheKeyV2, PreviousEventListCacheKeyV3];
+            foreach (var key in olderKeys)
+            {
+                await redis.StringSetAsync(key, $"old-{key}");
+            }
+            await redis.StringSetAsync(EventListCacheKeyV4, $"v4-{Guid.NewGuid():N}");
+
+            var response = await ownerClient.PostAsJsonAsync($"/api/admin/events/{eventId}/ticket-types", new CreateTicketTypeRequest("A", 500m));
+
+            response.IsSuccessStatusCode.Should().BeTrue();
+            (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeFalse();
+            foreach (var key in olderKeys)
+            {
+                ((string?)await redis.StringGetAsync(key)).Should().Be($"old-{key}");
+            }
+        }
+        finally
+        {
+            await ((IAsyncLifetime)factory).DisposeAsync();
+        }
+    }
+
+    // QC-EVT-INV-003：建立票種後，下一次列表請求立即反映新的票價區間，不等 TTL。
+    [Fact]
+    public async Task CreateTicketType_WhenEventListIsCached_NextRequestReturnsNewPriceRange()
+    {
+        var factory = new CachingComponentTestWebApplicationFactory();
+        await factory.InitializeAsync();
+        try
+        {
+            var (eventId, _, ownerClient) = await SeedEventAsync(factory);
+            var anonymousClient = factory.CreateClient();
+            async Task<(decimal? Min, decimal? Max)> GetPriceRangeAsync()
+            {
+                var page = await anonymousClient.GetFromJsonAsync<PagedResultDto<EventDto>>("/api/events");
+                var item = page!.Items.Single(e => e.Id == eventId);
+                return (item.MinTicketPrice, item.MaxTicketPrice);
+            }
+            (await GetPriceRangeAsync()).Should().Be(((decimal?)null, (decimal?)null));
+            (await EventListCacheKeyExistsAsync(factory)).Should().BeTrue();
+
+            (await ownerClient.PostAsJsonAsync($"/api/admin/events/{eventId}/ticket-types", new CreateTicketTypeRequest("A", 500m))).EnsureSuccessStatusCode();
+            (await GetPriceRangeAsync()).Should().Be(((decimal?)500m, (decimal?)500m));
+            (await ownerClient.PostAsJsonAsync($"/api/admin/events/{eventId}/ticket-types",
+                new CreateTicketTypeRequest("站票", 300m, RequiresSeat: false, AvailableQuantity: 10))).EnsureSuccessStatusCode();
+            (await GetPriceRangeAsync()).Should().Be(((decimal?)300m, (decimal?)500m));
+        }
+        finally
+        {
+            await ((IAsyncLifetime)factory).DisposeAsync();
+        }
+    }
+
+    // QC-EVT-VER-003：新版本在任何讀取、寫入、失效路徑上都不得碰觸舊 key（list、list:v2、list:v3），否則回滾後舊版本會讀到新形狀或被意外清除。
     [Fact]
     public async Task NewVersion_SequenceNeverReadsOrWritesOlderEventListKeys()
     {
@@ -352,6 +434,7 @@ public class QueryCachingComponentTests
             {
                 (await redis.KeyExistsAsync(LegacyEventListCacheKey)).Should().BeFalse($"步驟「{step}」之後舊 key 不得存在");
                 (await redis.KeyExistsAsync(PreviousEventListCacheKeyV2)).Should().BeFalse($"步驟「{step}」之後 v2 key 不得存在");
+                (await redis.KeyExistsAsync(PreviousEventListCacheKeyV3)).Should().BeFalse($"步驟「{step}」之後 v3 key 不得存在");
             }
 
             await AssertLegacyKeyAbsentAsync("初始");
@@ -361,6 +444,8 @@ public class QueryCachingComponentTests
             await AssertLegacyKeyAbsentAsync("GET 命中");
             var (eventId, _, ownerClient) = await SeedEventAsync(factory);
             await AssertLegacyKeyAbsentAsync("建立活動");
+            (await ownerClient.PostAsJsonAsync($"/api/admin/events/{eventId}/ticket-types", new CreateTicketTypeRequest("A", 500m))).EnsureSuccessStatusCode();
+            await AssertLegacyKeyAbsentAsync("建立票種");
             (await ownerClient.PatchAsJsonAsync($"/api/admin/events/{eventId}/queue-mode", new { enabled = true })).EnsureSuccessStatusCode();
             await AssertLegacyKeyAbsentAsync("開啟熱門搶購模式");
             (await ownerClient.PatchAsJsonAsync($"/api/admin/events/{eventId}/queue-mode", new { enabled = false })).EnsureSuccessStatusCode();
@@ -374,9 +459,9 @@ public class QueryCachingComponentTests
         }
     }
 
-    // QC-EVT-VER-005：只請求第 2 頁（pageSize=1）後，v3 仍存放全部活動且已排序，快取內容與請求的分頁無關。
+    // QC-EVT-VER-005：只請求第 2 頁（pageSize=1）後，v4 仍存放全部活動且已排序，快取內容與請求的分頁無關。
     [Fact]
-    public async Task GetEvents_WhenRequestingSecondPage_StoresWholeSortedListInV3()
+    public async Task GetEvents_WhenRequestingSecondPage_StoresWholeSortedListInV4()
     {
         var factory = new CachingComponentTestWebApplicationFactory();
         await factory.InitializeAsync();
@@ -392,7 +477,7 @@ public class QueryCachingComponentTests
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             var page = await response.Content.ReadFromJsonAsync<PagedResultDto<EventDto>>();
             page!.Items.Select(e => e.Id).Should().Equal(newerEventId);
-            using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV3))!);
+            using var document = JsonDocument.Parse((string)(await redis.StringGetAsync(EventListCacheKeyV4))!);
             document.RootElement.EnumerateArray().Select(e => e.GetProperty("Id").GetGuid()).Should().Equal(newerEventId, olderEventId);
         }
         finally
@@ -401,7 +486,7 @@ public class QueryCachingComponentTests
         }
     }
 
-    // 不同 page／pageSize 共用同一個 v3 key：之後的請求（不同分頁參數）命中快取，不再查詢資料庫。
+    // 不同 page／pageSize 共用同一個 v4 key：之後的請求（不同分頁參數）命中快取，不再查詢資料庫。
     [Fact]
     public async Task GetEvents_WithDifferentPagingParameters_SharesSingleCacheEntry()
     {

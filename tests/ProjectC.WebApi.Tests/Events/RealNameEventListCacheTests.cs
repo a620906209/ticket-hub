@@ -17,7 +17,7 @@ namespace ProjectC.WebApi.Tests.Events;
 public class RealNameEventListCacheTests
 {
     // 以字面值而非引用正式常數（event-sales-window tasks.md 5.5／5.9）。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
     private const string IsRealNameRequiredProperty = nameof(EventDto.IsRealNameRequired);
 
     private static async Task RewriteCachedEventListAsync(CustomWebApplicationFactory factory, Action<JsonObject> rewriteEvent)
@@ -26,12 +26,12 @@ public class RealNameEventListCacheTests
         warmUpResponse.EnsureSuccessStatusCode();
 
         var database = factory.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
-        var cached = await database.StringGetAsync(EventListCacheKeyV3);
+        var cached = await database.StringGetAsync(EventListCacheKeyV4);
         cached.HasValue.Should().BeTrue("暖機請求應已寫入活動列表快取，否則以下改寫沒有意義");
         var events = JsonNode.Parse((string)cached!)!.AsArray();
         events.Should().NotBeEmpty();
         foreach (var eventNode in events) rewriteEvent(eventNode!.AsObject());
-        await database.StringSetAsync(EventListCacheKeyV3, events.ToJsonString());
+        await database.StringSetAsync(EventListCacheKeyV4, events.ToJsonString());
     }
 
     private static async Task RunWithIsolatedFactoryAsync(Func<CustomWebApplicationFactory, Task> test)

@@ -28,8 +28,8 @@ namespace ProjectC.Infrastructure.Tests.Caching;
 [Collection(PostgresCollection.Name)]
 public class QueryCacheTtlSafetyNetTests
 {
-    // 以字面值斷言而非引用正式常數：常數改值後，引用常數的測試無法證明契約是 v2（event-sales-window tasks.md 5.5）。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    // 以字面值斷言而非引用正式常數：常數改值後，引用常數的測試無法證明契約是 v4。
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
 
     private readonly PostgresFixture _postgresFixture;
 
@@ -51,10 +51,19 @@ public class QueryCacheTtlSafetyNetTests
         public Task<Event?> GetForShareAsync(Guid eventId, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
+    private sealed class AlwaysThrowingVenueRepository : IVenueRepository
+    {
+        public Task<Venue?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<Venue>> GetByIdsAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
+        public Task<IReadOnlyList<VenueOverview>> GetOverviewsAsync(Guid organizerId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public void Add(Venue venue) => throw new NotSupportedException();
+    }
+
     private sealed class AlwaysThrowingTicketTypeRepository : ITicketTypeRepository
     {
         public Task<IReadOnlyList<TicketType>> GetByIdsAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
         public Task<IReadOnlyList<TicketType>> GetByEventIdAsync(Guid eventId, CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
+        public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
         public void Add(TicketType ticketType) => throw new NotSupportedException();
         public Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
@@ -121,22 +130,22 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), new VenueRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             var (venueId, seatMapId) = await SeedVenueAndSeatMapAsync();
             var newEventId = await SeedEventAsync(venueId, seatMapId);
 
-            await WaitUntilKeyExpiredAsync(connection, EventListCacheKeyV3, TimeSpan.FromSeconds(options.EventListTtlSeconds));
+            await WaitUntilKeyExpiredAsync(connection, EventListCacheKeyV4, TimeSpan.FromSeconds(options.EventListTtlSeconds));
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                var events = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+                var events = await new GetEventsHandler(new EventRepository(dbContext), new VenueRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
                 events.Should().Contain(e => e.Id == newEventId, "TTL 已過期，第二次呼叫應重新查詢資料庫並看到剛新增的活動");
             }
-            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue("重新查詢後應重新寫入 v3 key");
+            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV4)).Should().BeTrue("重新查詢後應重新寫入 v4 key");
 
-            var eventsFromCache = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+            var eventsFromCache = await new GetEventsHandler(new AlwaysThrowingEventRepository(), new AlwaysThrowingVenueRepository(), new AlwaysThrowingTicketTypeRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             eventsFromCache.Should().Contain(e => e.Id == newEventId, "第二次呼叫應已重新寫入快取，第三次呼叫應直接命中，不查詢資料庫");
         }
         finally
@@ -218,7 +227,7 @@ public class QueryCacheTtlSafetyNetTests
             IReadOnlyList<EventDto> firstResult;
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                firstResult = await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+                firstResult = await new GetEventsHandler(new EventRepository(dbContext), new VenueRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             var (venueId, seatMapId) = await SeedVenueAndSeatMapAsync();
@@ -226,11 +235,11 @@ public class QueryCacheTtlSafetyNetTests
 
             await Task.Delay(TimeSpan.FromSeconds(1));
 
-            var secondResult = await new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+            var secondResult = await new GetEventsHandler(new AlwaysThrowingEventRepository(), new AlwaysThrowingVenueRepository(), new AlwaysThrowingTicketTypeRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
 
             secondResult.Should().BeEquivalentTo(firstResult, options => options.WithStrictOrdering(), "TTL 未到期前應持續命中快取，不因時間流逝而提前失效");
             secondResult.Should().NotContain(e => e.Id == newEventId, "第二次呼叫回傳的仍是異動前的舊內容");
-            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue("TTL 內 v3 key 應仍存在");
+            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV4)).Should().BeTrue("TTL 內 v4 key 應仍存在");
         }
         finally
         {
@@ -238,7 +247,7 @@ public class QueryCacheTtlSafetyNetTests
         }
     }
 
-    // QC-TTL-003：活動列表 v3 key，TTL 前後。
+    // QC-TTL-003：活動列表 v4 key，TTL 前後。
     // TTL 邊界（tasks.md 6.2d）：不要求精確命中「剛好等於 TTL」，只要求「明顯小於 TTL 持續命中」與
     // 「明顯大於 TTL、在合理容忍範圍內必定失效」。
     [Fact]
@@ -254,20 +263,20 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), new VenueRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(0.5));
-            var actBeforeExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+            var actBeforeExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), new AlwaysThrowingVenueRepository(), new AlwaysThrowingTicketTypeRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             await actBeforeExpiry.Should().NotThrowAsync("明顯小於 TTL（0.5 秒 < 2 秒）應仍命中快取，不查詢資料庫");
-            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV3)).Should().BeTrue("明顯小於 TTL 時 v3 key 應仍存在");
+            (await connection.GetDatabase().KeyExistsAsync(EventListCacheKeyV4)).Should().BeTrue("明顯小於 TTL 時 v4 key 應仍存在");
 
             // 「合理容忍範圍」以累計等待時間計（WaitUntilKeyExpiredAsync 上限為 TTL + 時鐘回跳餘裕），而非固定 Task.Delay：
             // Redis 以牆上時鐘計算到期，WSL2 時鐘回跳 2–3 秒時固定等待可能不足。
-            await WaitUntilKeyExpiredAsync(connection, EventListCacheKeyV3, TimeSpan.FromSeconds(options.EventListTtlSeconds));
+            await WaitUntilKeyExpiredAsync(connection, EventListCacheKeyV4, TimeSpan.FromSeconds(options.EventListTtlSeconds));
             // 用 AlwaysThrowingEventRepository 證明真的回到資料庫查詢；改前使用真正的 Repository，
             // 命中與未命中都不會拋例外，這個斷言無法失敗。
-            var actAfterExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+            var actAfterExpiry = () => new GetEventsHandler(new AlwaysThrowingEventRepository(), new AlwaysThrowingVenueRepository(), new AlwaysThrowingTicketTypeRepository(), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
             await actAfterExpiry.Should().ThrowAsync<InvalidOperationException>("超過 TTL 後快取已淘汰，應重新查詢資料庫");
         }
         finally
@@ -293,13 +302,13 @@ public class QueryCacheTtlSafetyNetTests
 
             await using (var dbContext = _postgresFixture.CreateDbContext())
             {
-                await new GetEventsHandler(new EventRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
+                await new GetEventsHandler(new EventRepository(dbContext), new VenueRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options, new PageRequestValidator(), new FakeDateTimeProvider()).GetAllOrderedAsync(CancellationToken.None);
                 await new GetTicketTypesHandler(new EventRepository(dbContext), new TicketTypeRepository(dbContext), queryCache, options)
                     .HandleAsync(eventId, CancellationToken.None);
             }
 
             var database = connection.GetDatabase();
-            var eventListTtl = await database.KeyTimeToLiveAsync(EventListCacheKeyV3);
+            var eventListTtl = await database.KeyTimeToLiveAsync(EventListCacheKeyV4);
             eventListTtl.Should().NotBeNull();
             eventListTtl!.Value.Should().BePositive().And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(30));
             var ticketTypesTtl = await database.KeyTimeToLiveAsync(BuildTicketTypesCacheKey(eventId));
@@ -385,7 +394,7 @@ public class QueryCacheTtlSafetyNetTests
             var recordingQueryCache = new RecordingQueryCache(
                 new RedisQueryCache(connection, NullLogger<RedisQueryCache>.Instance),
                 connection,
-                EventListCacheKeyV3,
+                EventListCacheKeyV4,
                 async cancellationToken =>
                 {
                     await using var probeDbContext = _postgresFixture.CreateDbContext();
@@ -396,7 +405,7 @@ public class QueryCacheTtlSafetyNetTests
             var releaseSyncPoint = new TaskCompletionSource();
             await using var rDbContext = _postgresFixture.CreateDbContext();
             var handlerR = new GetEventsHandler(
-                new SlowEventRepository(new EventRepository(rDbContext), reachedSyncPoint, releaseSyncPoint), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider());
+                new SlowEventRepository(new EventRepository(rDbContext), reachedSyncPoint, releaseSyncPoint), new VenueRepository(rDbContext), new TicketTypeRepository(rDbContext), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider());
 
             // (1) R 讀完舊資料後停在同步點。
             var taskR = handlerR.GetAllOrderedAsync(CancellationToken.None);
@@ -430,11 +439,11 @@ public class QueryCacheTtlSafetyNetTests
             await AssertStaleWriteResurrectedThenExpiresWithinTtlAsync(
                 recordingQueryCache,
                 connection,
-                EventListCacheKeyV3,
+                EventListCacheKeyV4,
                 async () =>
                 {
                     await using var queryDbContext = _postgresFixture.CreateDbContext();
-                    var events = await new GetEventsHandler(new EventRepository(queryDbContext), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider())
+                    var events = await new GetEventsHandler(new EventRepository(queryDbContext), new VenueRepository(queryDbContext), new TicketTypeRepository(queryDbContext), recordingQueryCache, options, new PageRequestValidator(), new FakeDateTimeProvider())
                         .GetAllOrderedAsync(CancellationToken.None);
                     return (events.Any(e => e.Title == existingTitle), events.Any(e => e.Title == newTitle));
                 });
@@ -775,6 +784,7 @@ public class QueryCacheTtlSafetyNetTests
         }
 
         public Task<IReadOnlyList<TicketType>> GetByIdsAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken) => _inner.GetByIdsAsync(ticketTypeIds, cancellationToken);
+        public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => _inner.GetPriceRangesByEventIdsAsync(eventIds, cancellationToken);
         public void Add(TicketType ticketType) => _inner.Add(ticketType);
         public Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken)
             => _inner.GetForUpdateAsync(ticketTypeIds, cancellationToken);
@@ -803,6 +813,7 @@ public class QueryCacheTtlSafetyNetTests
             return result;
         }
 
+        public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => _inner.GetPriceRangesByEventIdsAsync(eventIds, cancellationToken);
         public void Add(TicketType ticketType) => _inner.Add(ticketType);
 
         public Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken)

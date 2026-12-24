@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import EventListPage from './EventListPage.vue'
+import pageSource from './EventListPage.vue?raw'
 import * as eventsApi from '../../api/events'
 import { ApiError } from '../../api/httpClient'
 import type { EventSummary, PagedResult } from '../../types/apiResponses'
@@ -26,6 +27,9 @@ function buildEvent(overrides: Partial<EventSummary> = {}): EventSummary {
     isRealNameRequired: false,
     salesStartAtUtc: null,
     salesEndAtUtc: null,
+    venueName: 'Venue',
+    minTicketPrice: null,
+    maxTicketPrice: null,
     ...overrides,
   }
 }
@@ -92,6 +96,121 @@ describe('EventListPage（買家）販售狀態', () => {
     const tag = wrapper.find('.event-card .el-tag')
     expect(tag.text()).toBe('已停售')
     expect(tag.classes()).toContain('el-tag--light')
+  })
+})
+
+describe('EventListPage（買家）卡片資訊', () => {
+  const POSTER_A = 'https://img.example.com/a.jpg'
+  const POSTER_B = 'https://img.example.com/b.jpg'
+
+  beforeEach(() => {
+    vi.mocked(eventsApi.getEvents).mockReset()
+  })
+
+  async function mountWith(...events: EventSummary[]) {
+    vi.mocked(eventsApi.getEvents).mockResolvedValue(buildPage(events, { totalCount: 40 }))
+    const wrapper = mountPage()
+    await flushPromises()
+    return wrapper
+  }
+
+  function posterSources(wrapper: ReturnType<typeof mountPage>) {
+    return wrapper.findAll('.event-card img').map((image) => image.attributes('src'))
+  }
+
+  function cssRule(selector: string): string {
+    const style = pageSource.slice(pageSource.indexOf('<style'))
+    const start = style.indexOf(`\n${selector} {`)
+    expect(start, `找不到樣式 ${selector}`).toBeGreaterThan(-1)
+    return style.slice(start, style.indexOf('}', start))
+  }
+
+  it('[BW-CARD-001] mount_WhenPricesDiffer_ShowsVenueAndPriceRange', async () => {
+    const wrapper = await mountWith(buildEvent({ venueName: '城市音樂廳', minTicketPrice: 1500, maxTicketPrice: 2000 }))
+
+    expect(wrapper.get('.event-card .venue').text()).toBe('城市音樂廳')
+    expect(wrapper.get('.event-card .price').text()).toBe('NT$1,500～NT$2,000')
+  })
+
+  it('[BW-CARD-002] mount_WhenPricesAreEqual_ShowsSinglePrice', async () => {
+    const wrapper = await mountWith(buildEvent({ minTicketPrice: 800, maxTicketPrice: 800 }))
+
+    expect(wrapper.get('.event-card .price').text()).toBe('NT$800')
+  })
+
+  // undefined：滾動更新期間舊版 api 的回應沒有這些欄位，不得顯示壞掉的金額。
+  it.each([null, undefined])('[BW-CARD-003] mount_WhenPricesAre%s_ShowsPriceNotAnnounced', async (price) => {
+    const wrapper = await mountWith(buildEvent({ minTicketPrice: price as null, maxTicketPrice: price as null }))
+
+    expect(wrapper.get('.event-card .price').text()).toBe('票價尚未公布')
+    expect(wrapper.get('.event-card').text()).not.toContain('NT$')
+  })
+
+  it('[BW-CARD-004] mount_WithAndWithoutPoster_ShowsDecorativeImageOnlyWhenSet', async () => {
+    const wrapper = await mountWith(buildEvent({ id: 'a', posterUrl: POSTER_A }), buildEvent({ id: 'b', posterUrl: null }))
+
+    const [withPoster, withoutPoster] = wrapper.findAll('.event-card')
+    const firstChild = withPoster!.element.firstElementChild!
+    expect(firstChild.tagName).toBe('IMG')
+    expect(firstChild.getAttribute('src')).toBe(POSTER_A)
+    expect(firstChild.getAttribute('alt')).toBe('')
+    expect(firstChild.getAttribute('loading')).toBe('lazy')
+    expect(withoutPoster!.find('img').exists()).toBe(false)
+    expect(withoutPoster!.element.firstElementChild!.tagName).toBe('H2')
+    expect(withPoster!.element.tagName).toBe('A')
+    expect(withPoster!.findAll('a, button')).toHaveLength(0)
+    expect(cssRule('.poster')).toContain('aspect-ratio: 16 / 9')
+    expect(cssRule('.poster')).toContain('object-fit: cover')
+  })
+
+  it('[BW-CARD-005] poster_WhenLoadFails_RemovesOnlyThatImageAndRetriesAfterReload', async () => {
+    const events = [
+      buildEvent({ id: 'a', title: 'Event A', posterUrl: POSTER_A, venueName: '城市音樂廳', minTicketPrice: 800, maxTicketPrice: 800 }),
+      buildEvent({ id: 'b', posterUrl: POSTER_B }),
+    ]
+    const wrapper = await mountWith(...events)
+    const failPosterA = () => wrapper.get(`img[src="${POSTER_A}"]`).trigger('error')
+
+    await failPosterA()
+
+    expect(posterSources(wrapper)).toEqual([POSTER_B])
+    const cardText = wrapper.get('.event-card').text()
+    for (const text of ['Event A', formatDateTimeWithWeekday(events[0]!.startAtUtc), '城市音樂廳', 'NT$800', '販售中']) {
+      expect(cardText).toContain(text)
+    }
+
+    // 換頁失敗會保留舊卡片：新資料還沒寫入前不得又出現破圖
+    let rejectPage!: (reason: unknown) => void
+    vi.mocked(eventsApi.getEvents).mockReturnValueOnce(new Promise((_, reject) => { rejectPage = reject }))
+    wrapper.findComponent({ name: 'ElPagination' }).vm.$emit('current-change', 2)
+    await flushPromises()
+    expect(posterSources(wrapper)).toEqual([POSTER_B])
+    rejectPage(new ApiError(500, null))
+    await flushPromises()
+    expect(posterSources(wrapper)).toEqual([POSTER_B])
+
+    await wrapper.get('.load-retry').trigger('click')
+    await flushPromises()
+    expect(posterSources(wrapper)).toEqual([POSTER_A, POSTER_B])
+
+    await failPosterA()
+    wrapper.findComponent({ name: 'ElPagination' }).vm.$emit('current-change', 1)
+    await flushPromises()
+    expect(posterSources(wrapper)).toEqual([POSTER_A, POSTER_B])
+  })
+
+  // jsdom 不排版，實際寬度另以瀏覽器量測；這裡守住「沒有截斷」與「允許換行」的宣告。
+  it('[BW-CARD-006] mount_WithLongNames_KeepsFullTextAndAllowsWrapping', async () => {
+    const title = '長'.repeat(40)
+    const venueName = '館'.repeat(40)
+    const wrapper = await mountWith(buildEvent({ title, venueName }))
+
+    expect(wrapper.get('.event-card h2').text()).toBe(title)
+    expect(wrapper.get('.event-card .venue').text()).toBe(venueName)
+    expect(cssRule('.event-card h2')).toContain('overflow-wrap: anywhere')
+    expect(cssRule('.event-card .venue')).toContain('overflow-wrap: anywhere')
+    const style = pageSource.slice(pageSource.indexOf('<style'))
+    expect(style).not.toMatch(/white-space:\s*nowrap|text-overflow|line-clamp/)
   })
 })
 

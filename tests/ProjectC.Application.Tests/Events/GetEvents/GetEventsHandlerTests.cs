@@ -4,18 +4,23 @@ using ProjectC.Application.Common.Paging;
 using ProjectC.Application.Events.GetEvents;
 using ProjectC.Application.Tests.TestSupport;
 using ProjectC.Domain.Events;
+using ProjectC.Domain.Tickets;
+using ProjectC.Domain.Venues;
 
 namespace ProjectC.Application.Tests.Events.GetEvents;
 
-// query-caching spec QC-EVT-001～004、QC-EVT-VER-005；event-catalog spec EVT-LIST-001～005、EVT-LIST-ORDER-001～005。
+// query-caching spec QC-EVT-001～004、QC-EVT-VER-005；event-catalog spec EVT-LIST-001～005、EVT-LIST-ORDER-001～005、EVT-INFO-001／002／005。
 public class GetEventsHandlerTests
 {
-    // 以字面值鎖定 v3 契約，不引用 GetEventsHandler.CacheKey：常數被改回舊值時測試必須失敗（event-sales-window tasks 5.5）。
-    private const string EventListCacheKeyV3 = "query-cache:events:list:v3";
+    // 以字面值鎖定 v4 契約，不引用 GetEventsHandler.CacheKey：常數被改回舊值時測試必須失敗。
+    private const string EventListCacheKeyV4 = "query-cache:events:list:v4";
     private const string LegacyEventListCacheKey = "query-cache:events:list";
     private const string LegacyEventListCacheKeyV2 = "query-cache:events:list:v2";
+    private const string LegacyEventListCacheKeyV3 = "query-cache:events:list:v3";
 
     private readonly FakeEventRepository _eventRepository = new();
+    private readonly FakeVenueRepository _venueRepository = new() { FillMissingVenues = true };
+    private readonly FakeTicketTypeRepository _ticketTypeRepository = new();
     private readonly FakeQueryCache _queryCache = new();
     private readonly FakeDateTimeProvider _clock = new();
     private readonly QueryCacheOptions _options = new() { EventListTtlSeconds = 30, TicketTypesTtlSeconds = 10 };
@@ -23,7 +28,7 @@ public class GetEventsHandlerTests
 
     public GetEventsHandlerTests()
     {
-        _handler = new GetEventsHandler(_eventRepository, _queryCache, _options, new PageRequestValidator(), _clock);
+        _handler = new GetEventsHandler(_eventRepository, _venueRepository, _ticketTypeRepository, _queryCache, _options, new PageRequestValidator(), _clock);
     }
 
     private static Event NewEvent(DateTime? createdAtUtc = null, Guid? id = null, string title = "Concert") =>
@@ -248,13 +253,15 @@ public class GetEventsHandlerTests
         result.Error!.Type.Should().Be(ErrorType.Validation);
         result.Error.FieldErrors!.Keys.Should().BeEquivalentTo([expectedField]);
         _eventRepository.GetAllCallCount.Should().Be(0);
+        _venueRepository.GetByIdsCallCount.Should().Be(0);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(0);
         _queryCache.GetCalls.Should().BeEmpty();
         _queryCache.SetCalls.Should().BeEmpty();
     }
 
     // QC-EVT-001；QC-TTL-001；QC-EVT-VER-005：單元面
     [Fact]
-    public async Task HandleAsync_WhenCacheMisses_WritesWholeOrderedListToV3KeyWithConfiguredTtl()
+    public async Task HandleAsync_WhenCacheMisses_WritesWholeOrderedListToV4KeyWithConfiguredTtl()
     {
         AddEventsWithDistinctCreatedAt(12);
         _eventRepository.Data.Add(NewEvent(null));
@@ -265,7 +272,7 @@ public class GetEventsHandlerTests
         _eventRepository.GetAllCallCount.Should().Be(1);
         _queryCache.SetCalls.Should().ContainSingle();
         var setCall = _queryCache.SetCalls[0];
-        setCall.Key.Should().Be(EventListCacheKeyV3);
+        setCall.Key.Should().Be(EventListCacheKeyV4);
         setCall.Ttl.Should().Be(TimeSpan.FromSeconds(_options.EventListTtlSeconds));
         var cachedValue = setCall.Value.Should().BeAssignableTo<IReadOnlyList<EventDto>>().Subject;
         cachedValue.Should().HaveCount(13, "快取存整份列表，不是請求的那一頁");
@@ -274,8 +281,8 @@ public class GetEventsHandlerTests
             .Select(e => e.Id);
         cachedValue.Select(e => e.Id).Should().Equal(expectedOrder);
         _queryCache.GetCalls.Should().NotContain(LegacyEventListCacheKey);
-        _queryCache.GetCalls.Should().NotContain(LegacyEventListCacheKeyV2);
-        _queryCache.SetCalls.Should().NotContain(call => call.Key == LegacyEventListCacheKey || call.Key == LegacyEventListCacheKeyV2);
+        _queryCache.GetCalls.Should().NotContain(LegacyEventListCacheKeyV2).And.NotContain(LegacyEventListCacheKeyV3);
+        _queryCache.SetCalls.Should().NotContain(call => call.Key == LegacyEventListCacheKey || call.Key == LegacyEventListCacheKeyV2 || call.Key == LegacyEventListCacheKeyV3);
     }
 
     // QC-EVT-002：單元面
@@ -284,15 +291,17 @@ public class GetEventsHandlerTests
     {
         // 快取內愈後面的活動愈早開始，回應順序須與快取順序相反。
         var cached = Enumerable.Range(0, 7)
-            .Select(i => new EventDto(Guid.NewGuid(), $"Cached {i}", _clock.UtcNow.AddDays(10 - i), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null))
+            .Select(i => new EventDto(Guid.NewGuid(), $"Cached {i}", _clock.UtcNow.AddDays(10 - i), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null, "Cached Venue", null, null))
             .ToList();
-        _queryCache.Seed(EventListCacheKeyV3, (IReadOnlyList<EventDto>)cached);
+        _queryCache.Seed(EventListCacheKeyV4, (IReadOnlyList<EventDto>)cached);
 
         var page = await GetPageAsync(2, 3);
 
         page.Items.Select(e => e.Id).Should().Equal(cached[3].Id, cached[2].Id, cached[1].Id);
         page.TotalCount.Should().Be(7);
         _eventRepository.GetAllCallCount.Should().Be(0);
+        _venueRepository.GetByIdsCallCount.Should().Be(0);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(0);
         _queryCache.SetCalls.Should().BeEmpty();
     }
 
@@ -318,7 +327,7 @@ public class GetEventsHandlerTests
 
         _eventRepository.GetAllCallCount.Should().Be(1, "第二次應命中快取的空列表，不再查詢資料庫");
         _queryCache.SetCalls.Should().ContainSingle("第二次命中快取，不再寫入");
-        _queryCache.SetCalls[0].Key.Should().Be(EventListCacheKeyV3);
+        _queryCache.SetCalls[0].Key.Should().Be(EventListCacheKeyV4);
         _queryCache.SetCalls[0].Value.Should().BeAssignableTo<IReadOnlyList<EventDto>>().Subject.Should().BeEmpty();
     }
 
@@ -333,19 +342,21 @@ public class GetEventsHandlerTests
         var all = await _handler.GetAllOrderedAsync(CancellationToken.None);
 
         all.Select(e => e.Id).Should().Equal(newer.Id, older.Id, legacy.Id);
-        _queryCache.SetCalls.Should().ContainSingle().Which.Key.Should().Be(EventListCacheKeyV3);
+        _queryCache.SetCalls.Should().ContainSingle().Which.Key.Should().Be(EventListCacheKeyV4);
     }
 
     [Fact]
     public async Task GetAllOrderedAsync_WhenCacheHits_ReturnsCachedListWithoutQueryingDatabase()
     {
-        var cachedDto = new EventDto(Guid.NewGuid(), "Cached", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null);
-        _queryCache.Seed(EventListCacheKeyV3, (IReadOnlyList<EventDto>)[cachedDto]);
+        var cachedDto = new EventDto(Guid.NewGuid(), "Cached", DateTime.UtcNow.AddDays(2), Guid.NewGuid(), Guid.NewGuid(), null, null, null, false, false, null, null, "Cached Venue", null, null);
+        _queryCache.Seed(EventListCacheKeyV4, (IReadOnlyList<EventDto>)[cachedDto]);
 
         var all = await _handler.GetAllOrderedAsync(CancellationToken.None);
 
         all.Should().ContainSingle(e => e.Id == cachedDto.Id);
         _eventRepository.GetAllCallCount.Should().Be(0);
+        _venueRepository.GetByIdsCallCount.Should().Be(0);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(0);
     }
 
     // hardener：CancellationToken 原樣傳到快取讀、快取寫與 Repository
@@ -357,6 +368,8 @@ public class GetEventsHandlerTests
 
         await _handler.HandleAsync(new PageRequest(1, 20), cts.Token);
 
+        _venueRepository.LastGetByIdsToken.Should().Be(cts.Token);
+        _ticketTypeRepository.LastGetPriceRangesToken.Should().Be(cts.Token);
         _queryCache.LastGetToken.Should().Be(cts.Token);
         _queryCache.LastSetToken.Should().Be(cts.Token);
         _eventRepository.LastGetAllToken.Should().Be(cts.Token);
@@ -383,5 +396,83 @@ public class GetEventsHandlerTests
         var withoutWindowDto = result.Single(e => e.Id == withoutWindow.Id);
         withoutWindowDto.SalesStartAtUtc.Should().BeNull();
         withoutWindowDto.SalesEndAtUtc.Should().BeNull();
+    }
+
+    private Event AddEventAtVenue(string title, Venue venue)
+    {
+        var @event = new Event(Guid.NewGuid(), title, DateTime.UtcNow.AddDays(1), venue.Id, Guid.NewGuid(), Guid.NewGuid());
+        _eventRepository.Data.Add(@event);
+        return @event;
+    }
+
+    private Venue AddVenue(string name)
+    {
+        var venue = new Venue(Guid.NewGuid(), name);
+        _venueRepository.Data.Add(venue);
+        return venue;
+    }
+
+    // EVT-INFO-001
+    [Fact]
+    public async Task GetAllOrderedAsync_WithVenuesAndTicketTypes_ReturnsVenueNameAndPriceRangePerEvent()
+    {
+        var firstVenue = AddVenue("場館甲");
+        var eventA = AddEventAtVenue("A", firstVenue);
+        var eventB = AddEventAtVenue("B", AddVenue("場館乙"));
+        var eventC = AddEventAtVenue("C", firstVenue);
+        _ticketTypeRepository.Data.Add(eventA.CreateCountBasedTicketType("搖滾區", 2000m, 10));
+        _ticketTypeRepository.Data.Add(eventA.CreateCountBasedTicketType("站票", 1500m, 10));
+        _ticketTypeRepository.Data.Add(eventB.CreateCountBasedTicketType("站票", 800m, 10));
+
+        var all = await _handler.GetAllOrderedAsync(CancellationToken.None);
+
+        all.Select(e => (e.Title, e.VenueName, e.MinTicketPrice, e.MaxTicketPrice)).Should().BeEquivalentTo(new (string, string, decimal?, decimal?)[]
+        {
+            ("A", "場館甲", 1500m, 2000m),
+            ("B", "場館乙", 800m, 800m),
+            ("C", "場館甲", null, null),
+        });
+        _venueRepository.GetByIdsCallCount.Should().Be(1);
+        _venueRepository.LastGetByIdsIds.Should().OnlyHaveUniqueItems("同一場館的多場活動只需查一次");
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(1);
+        _ticketTypeRepository.LastGetPriceRangesEventIds.Should().BeEquivalentTo([eventA.Id, eventB.Id, eventC.Id]);
+    }
+
+    // EVT-INFO-002：null 與 0 對買家是不同意思（尚未公布／免費），不得以 0 表示。
+    [Fact]
+    public async Task GetAllOrderedAsync_WhenEventHasNoTicketType_ReturnsNullPrices()
+    {
+        AddEventAtVenue("A", AddVenue("場館甲"));
+
+        var all = await _handler.GetAllOrderedAsync(CancellationToken.None);
+
+        var dto = all.Should().ContainSingle().Subject;
+        (dto.VenueName, dto.MinTicketPrice, dto.MaxTicketPrice).Should().Be(("場館甲", (decimal?)null, (decimal?)null));
+    }
+
+    // EVT-INFO-005：損毀資料不得寫入快取，否則 TTL 內每個買家都會看到空白場館。
+    [Fact]
+    public async Task GetAllOrderedAsync_WhenVenueIsMissing_ThrowsAndDoesNotCache()
+    {
+        _venueRepository.FillMissingVenues = false;
+        AddEventAtVenue("正常", AddVenue("場館甲"));
+        var orphan = NewEvent();
+        _eventRepository.Data.Add(orphan);
+
+        var act = () => _handler.GetAllOrderedAsync(CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain(orphan.Id.ToString()).And.Contain(orphan.VenueId.ToString());
+        _queryCache.SetCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetAllOrderedAsync_WhenNoEvents_DoesNotQueryVenuesOrTicketTypes()
+    {
+        await _handler.GetAllOrderedAsync(CancellationToken.None);
+
+        _eventRepository.GetAllCallCount.Should().Be(1);
+        _venueRepository.GetByIdsCallCount.Should().Be(0);
+        _ticketTypeRepository.GetPriceRangesCallCount.Should().Be(0);
     }
 }

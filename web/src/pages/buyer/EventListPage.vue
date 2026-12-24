@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { getEvents } from '../../api/events'
 import type { EventSummary } from '../../types/apiResponses'
+import { formatCurrency } from '../../utils/currency'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
 import { getSalesStatus } from '../../utils/salesWindow'
@@ -21,6 +22,8 @@ const failedPage = ref(1)
 let latestRequestSequence = 0
 // 列表只在載入時計算一次販售狀態，不需每秒更新（停留跨越邊界時以詳情頁的即時判斷為準）
 const loadedAtMs = ref(Date.now())
+// 只在新資料寫入時清空：送出請求時就清空的話，等待期間會再出現破圖
+const failedPosterEventIds = ref(new Set<string>())
 
 // 以遞增序號丟棄過期回應；空頁且 totalCount > 0 時只重試一次改請求最後一頁；失敗時頁碼退回上一個成功載入的頁，
 // 避免分頁元件與卡片內容不一致（與後台列表同一套處理，public-event-list-pagination design.md）。
@@ -42,6 +45,7 @@ async function loadPage(page: number): Promise<void> {
       }
     }
     events.value = result.items
+    failedPosterEventIds.value = new Set()
     pageSize.value = result.pageSize
     totalCount.value = result.totalCount
     loadedPage.value = resolvedPage
@@ -73,6 +77,15 @@ async function handleRetry(): Promise<void> {
   await handlePageChange(failedPage.value)
 }
 
+function formatPriceRange({ minTicketPrice, maxTicketPrice }: EventSummary): string {
+  // 滾動更新期間舊版 api 不回傳這兩個欄位，== null 同時涵蓋 undefined
+  if (minTicketPrice == null || maxTicketPrice == null) {
+    return '票價尚未公布'
+  }
+  const minimum = formatCurrency(minTicketPrice)
+  return minTicketPrice === maxTicketPrice ? minimum : `${minimum}～${formatCurrency(maxTicketPrice)}`
+}
+
 onMounted(() => loadPage(currentPage.value))
 </script>
 
@@ -86,8 +99,18 @@ onMounted(() => loadPage(currentPage.value))
     <el-empty v-if="hasLoadedPage && totalCount === 0" description="目前沒有活動" />
     <div v-else-if="hasLoadedPage || !errorMessage" v-loading="loading" class="event-grid">
       <router-link v-for="event in events" :key="event.id" :to="`/events/${event.id}`" class="event-card">
+        <img
+          v-if="event.posterUrl && !failedPosterEventIds.has(event.id)"
+          class="poster"
+          :src="event.posterUrl"
+          alt=""
+          loading="lazy"
+          @error="failedPosterEventIds.add(event.id)"
+        />
         <h2>{{ event.title }}</h2>
         <p>{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
+        <p class="venue">{{ event.venueName }}</p>
+        <p class="price">{{ formatPriceRange(event) }}</p>
         <SalesStatusTag class="sales-status" :status="getSalesStatus(event, loadedAtMs)" />
       </router-link>
     </div>
@@ -141,14 +164,33 @@ onMounted(() => loadPage(currentPage.value))
   border-color: var(--color-primary);
   box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
 }
+.poster {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  margin-bottom: 12px;
+  border-radius: 4px;
+}
 .event-card h2 {
   margin: 0 0 8px;
   font-size: 18px;
+  overflow-wrap: anywhere;
 }
 .event-card p {
   margin: 0;
   color: var(--color-text-secondary);
   font-size: 14px;
+}
+.event-card .venue {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.event-card .price {
+  margin-top: 8px;
+  color: var(--color-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .event-card .sales-status {
   margin-top: 8px;

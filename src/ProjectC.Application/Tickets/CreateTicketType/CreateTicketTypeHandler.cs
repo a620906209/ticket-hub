@@ -2,6 +2,7 @@ using FluentValidation;
 using ProjectC.Application.Common.Validation;
 using ProjectC.Application.Common;
 using ProjectC.Application.Common.Interfaces;
+using ProjectC.Application.Events.GetEvents;
 using ProjectC.Application.Tickets.GetTicketTypes;
 using ProjectC.Domain.Events;
 using ProjectC.Domain.Tickets;
@@ -101,6 +102,8 @@ public sealed class CreateTicketTypeHandler
         await transaction.CommitAsync(cancellationToken);
 
         await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(eventId), cancellationToken);
+        // 活動列表快取含票價區間
+        await _queryCache.RemoveAsync(GetEventsHandler.CacheKey, cancellationToken);
         return Result<Guid>.Success(ticketType.Id);
     }
 }

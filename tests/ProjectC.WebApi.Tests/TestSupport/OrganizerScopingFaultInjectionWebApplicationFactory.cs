@@ -120,6 +120,9 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
         public async Task<IReadOnlyList<TicketType>> GetByEventIdAsync(Guid eventId, CancellationToken cancellationToken)
             => (await inner.GetByEventIdAsync(eventId, cancellationToken)).Where(t => !missingTicketTypeIds.ContainsKey(t.Id)).ToList();
 
+        public Task<IReadOnlyList<TicketPriceRange>> GetPriceRangesByEventIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken)
+            => inner.GetPriceRangesByEventIdsAsync(eventIds, cancellationToken);
+
         public void Add(TicketType ticketType) => inner.Add(ticketType);
 
         public Task<IReadOnlyList<TicketType>> GetForUpdateAsync(IReadOnlyList<Guid> ticketTypeIds, CancellationToken cancellationToken)

@@ -314,6 +314,7 @@ public class EventsControllerTests : IClassFixture<CustomWebApplicationFactory>
         [
             "id", "title", "startAtUtc", "venueId", "seatMapId", "description", "posterUrl",
             "maxTicketsPerOrder", "isQueueModeEnabled", "isRealNameRequired", "salesStartAtUtc", "salesEndAtUtc",
+            "venueName", "minTicketPrice", "maxTicketPrice",
         ];
         foreach (var element in document.RootElement.GetProperty("items").EnumerateArray())
         {
