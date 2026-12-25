@@ -7365,3 +7365,49 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
     })
   })
 })
+
+describe('EventDetailPage 下單時換發暫時失敗（BW-RENEW-005）', () => {
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    pushMock.mockReset()
+    vi.mocked(eventsApi.getEventById).mockReset()
+    vi.mocked(eventsApi.getEventSeats).mockReset()
+    vi.mocked(eventsApi.getTicketTypes).mockReset()
+    vi.mocked(ordersApi.placeOrder).mockReset()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('[BW-RENEW-005] 下單收到 401、換發逾時：頁面顯示無法確認登入狀態，不導向登入頁', async () => {
+    // 下單、換發與 401 處理走真實的 httpClient 與 auth store，只替換 fetch，才驗得到整條路徑
+    const realAuth = await vi.importActual<typeof import('../../stores/auth')>('../../stores/auth')
+    const realOrders = await vi.importActual<typeof import('../../api/orders')>('../../api/orders')
+    localStorage.setItem('ticketing.refreshToken', 'refresh-1')
+    realAuth.useAuthStore()
+    vi.mocked(ordersApi.placeOrder).mockImplementation(realOrders.placeOrder)
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/auth/refresh') throw new RequestTimeoutError()
+      return new Response(JSON.stringify({ status: 401 }), { status: 401 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.find('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await flushPromises()
+
+    expect(pushMock).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/login' }))
+    expect(wrapper.text()).toContain('暫時無法確認登入狀態，請稍後再試一次。')
+    expect(wrapper.text()).not.toContain('未收到下單結果')
+    expect(localStorage.getItem('ticketing.refreshToken')).toBe('refresh-1')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/orders', '/api/auth/refresh'])
+  })
+})

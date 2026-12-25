@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance } from 'element-plus'
-import { ApiError } from '../../api/httpClient'
 import { register } from '../../api/auth'
 import { useCaptcha } from '../../composables/useCaptcha'
 import { emailRules, maxLengthRule, passwordRules, requiredRule } from '../../utils/validators'
+import { isCaptchaUnused } from '../../utils/captcha'
 import { isUnknownResult, toErrorMessage } from '../../utils/errors'
+import { toRedirectQuery } from '../../utils/redirect'
 
+const route = useRoute()
 const router = useRouter()
 const {
   token: captchaToken,
@@ -44,25 +46,16 @@ async function handleSubmit(): Promise<void> {
   try {
     await register(form.email, form.password, form.displayName, captchaToken.value, form.captchaAnswer)
     ElMessage.success('註冊成功，請登入')
-    await router.push('/login')
+    await router.push({ name: 'login', query: toRedirectQuery(route.query.redirect) })
   } catch (error) {
-    // 驗證碼錯誤：顯示提示並自動換發新的驗證碼（CAPTCHA-BW-002）。判斷依據 MUST 是後端回傳的
-    // 可區分 title（"CaptchaInvalid"），不是泛用的 400 狀態碼——Email／密碼／顯示名稱欄位驗證失敗
-    // 也會回傳 400，若只依狀態碼判斷會被誤判成驗證碼錯誤，導致誤清空驗證碼輸入並不必要地換發新圖。
-    if (error instanceof ApiError && error.problem?.title === 'CaptchaInvalid') {
-      errorMessage.value = toErrorMessage(error, '驗證碼錯誤，請重新輸入')
+    // 驗證碼只能使用一次，後端可能已經用掉它時換一張
+    if (!isCaptchaUnused(error)) {
       form.captchaAnswer = ''
       void refreshCaptcha()
-      return
     }
-    if (isUnknownResult(error)) {
-      // 驗證碼為一次性，這次請求可能已消耗它。
-      errorMessage.value = UNKNOWN_RESULT_MESSAGE
-      form.captchaAnswer = ''
-      void refreshCaptcha()
-      return
-    }
-    errorMessage.value = toErrorMessage(error, '註冊失敗，請確認輸入內容')
+    errorMessage.value = isUnknownResult(error)
+      ? UNKNOWN_RESULT_MESSAGE
+      : toErrorMessage(error, '註冊失敗，請確認輸入內容')
   } finally {
     submitting.value = false
   }
@@ -95,7 +88,7 @@ async function handleSubmit(): Promise<void> {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="submitting" :disabled="!captchaToken" native-type="submit">註冊</el-button>
-        <router-link to="/login">已經有帳號？登入</router-link>
+        <router-link :to="{ name: 'login', query: toRedirectQuery(route.query.redirect) }">已經有帳號？登入</router-link>
       </el-form-item>
     </el-form>
   </div>

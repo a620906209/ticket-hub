@@ -8,6 +8,9 @@ import {
   request,
   requestBlob,
 } from './httpClient'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '../stores/auth'
+import { isUnknownResult } from '../utils/errors'
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -163,7 +166,7 @@ describe('requestBlob', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     configureHttpClientAuth(() => null)
-    configureHttpClientRefresh(() => Promise.resolve(false))
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
   })
 
   it('帶入 Authorization Header 並回傳二進位內容', async () => {
@@ -183,7 +186,7 @@ describe('requestBlob', () => {
     configureHttpClientAuth(() => currentToken)
     configureHttpClientRefresh(async () => {
       currentToken = 'new-token'
-      return true
+      return 'renewed' as const
     })
     vi.mocked(fetch).mockImplementation(async (_url, init) => {
       const headers = init?.headers as Record<string, string>
@@ -206,7 +209,7 @@ describe('authorizedRequest single-flight 換發', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     configureHttpClientAuth(() => null)
-    configureHttpClientRefresh(() => Promise.resolve(false))
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
   })
 
   it('多個並發請求同時收到 401 時，只呼叫一次 refresh，全部最終都用新 token 重放成功', async () => {
@@ -216,7 +219,7 @@ describe('authorizedRequest single-flight 換發', () => {
     const refreshHandler = vi.fn(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10))
       currentToken = 'new-token'
-      return true
+      return 'renewed' as const
     })
     configureHttpClientRefresh(refreshHandler)
 
@@ -237,7 +240,7 @@ describe('authorizedRequest single-flight 換發', () => {
 
   it('換發後重試仍 401 時不再觸發第二次換發，直接把錯誤丟出去', async () => {
     configureHttpClientAuth(() => 'expired-token')
-    const refreshHandler = vi.fn().mockResolvedValue(true)
+    const refreshHandler = vi.fn().mockResolvedValue('renewed')
     configureHttpClientRefresh(refreshHandler)
 
     vi.mocked(fetch).mockResolvedValue(jsonResponse(401, { status: 401, detail: 'still expired' }))
@@ -248,7 +251,7 @@ describe('authorizedRequest single-flight 換發', () => {
 
   it('換發失敗時直接把原始 401 錯誤丟出去，不重放請求', async () => {
     configureHttpClientAuth(() => 'expired-token')
-    const refreshHandler = vi.fn().mockResolvedValue(false)
+    const refreshHandler = vi.fn().mockResolvedValue('rejected')
     configureHttpClientRefresh(refreshHandler)
 
     vi.mocked(fetch).mockResolvedValue(jsonResponse(401, { status: 401, detail: 'expired' }))
@@ -316,7 +319,7 @@ describe('請求逾時與取消', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     configureHttpClientAuth(() => null)
-    configureHttpClientRefresh(() => Promise.resolve(false))
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
   })
 
   it.each([
@@ -374,7 +377,7 @@ describe('請求逾時與取消', () => {
   })
 
   it('[WRT-TIMEOUT-005] 401 的內容停住時，到達上限後換發一次並重送', async () => {
-    const refreshHandler = vi.fn().mockResolvedValue(true)
+    const refreshHandler = vi.fn().mockResolvedValue('renewed')
     configureHttpClientRefresh(refreshHandler)
     vi.mocked(fetch)
       .mockImplementationOnce(stalledBody(401))
@@ -389,7 +392,7 @@ describe('請求逾時與取消', () => {
   })
 
   it('[WRT-TIMEOUT-006] 換發後重送重新計時，合計超過 30 秒仍成功', async () => {
-    configureHttpClientRefresh(() => Promise.resolve(true))
+    configureHttpClientRefresh(() => Promise.resolve('renewed'))
     vi.mocked(fetch)
       .mockImplementationOnce(respondAfter(20_000, unauthorized))
       .mockImplementationOnce(respondAfter(20_000, () => jsonResponse(200, { ok: true })))
@@ -401,7 +404,7 @@ describe('請求逾時與取消', () => {
   })
 
   it('[WRT-TIMEOUT-007] 重送的請求逾時後不再換發或重送', async () => {
-    const refreshHandler = vi.fn().mockResolvedValue(true)
+    const refreshHandler = vi.fn().mockResolvedValue('renewed')
     configureHttpClientRefresh(refreshHandler)
     vi.mocked(fetch).mockImplementationOnce(async () => unauthorized()).mockImplementation(neverResponds)
     const state = track(authorizedRequest('/events'))
@@ -414,14 +417,11 @@ describe('請求逾時與取消', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
-  it('[WRT-TIMEOUT-008] 換發請求逾時時，原請求以 401 結束且不重送', async () => {
-    // 與 auth store 的 refreshSession 相同：換發走 request()，任何失敗都回傳 false
-    configureHttpClientRefresh(() =>
-      request('/auth/refresh', { method: 'POST', skipAuth: true }).then(
-        () => true,
-        () => false,
-      ),
-    )
+  it('[WRT-TIMEOUT-008] 換發請求逾時時，保留 Refresh Token，原請求不重送並以暫時無法確認登入狀態結束', async () => {
+    // 用真實 store 提供換發處理，才驗得到「逾時不清除登入狀態」
+    setActivePinia(createPinia())
+    localStorage.setItem('ticketing.refreshToken', 'refresh-1')
+    useAuthStore()
     vi.mocked(fetch).mockImplementationOnce(async () => unauthorized()).mockImplementation(neverResponds)
     const state = track(authorizedRequest('/events'))
 
@@ -429,8 +429,38 @@ describe('請求逾時與取消', () => {
     expect(state.outcome).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
 
-    expect(state.outcome).toMatchObject({ error: { status: 401 } })
+    expect(state.outcome).toMatchObject({
+      error: { status: 503, problem: { title: 'SessionRenewalUnavailable' }, message: '暫時無法確認登入狀態，請稍後再試一次。' },
+    })
+    expect(isUnknownResult((state.outcome as { error: unknown }).error)).toBe(false)
+    expect(localStorage.getItem('ticketing.refreshToken')).toBe('refresh-1')
     expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(['/api/events', '/api/auth/refresh'])
+    localStorage.clear()
+  })
+
+  it('[BW-RENEW-001][BW-RENEW-002] 換發暫時失敗的請求不重試，下一個 401 會重新換發', async () => {
+    setActivePinia(createPinia())
+    localStorage.setItem('ticketing.refreshToken', 'refresh-1')
+    useAuthStore()
+    vi.mocked(fetch)
+      .mockImplementationOnce(async () => unauthorized())
+      .mockImplementationOnce(async () => jsonResponse(500, { status: 500 }))
+      .mockImplementationOnce(async () => unauthorized())
+      .mockImplementationOnce(async () => jsonResponse(200, { accessToken: 'access-2', refreshToken: 'refresh-2' }))
+      .mockImplementationOnce(async () => jsonResponse(200, { id: 'm1', role: 'Member' }))
+      .mockImplementationOnce(async () => jsonResponse(200, { ok: true }))
+
+    await expect(authorizedRequest('/events')).rejects.toMatchObject({
+      status: 503,
+      message: '暫時無法確認登入狀態，請稍後再試一次。',
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await expect(authorizedRequest('/events')).resolves.toEqual({ ok: true })
+
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      '/api/events', '/api/auth/refresh', '/api/events', '/api/auth/refresh', '/api/members/me', '/api/events',
+    ])
+    localStorage.clear()
   })
 
   it.each([
@@ -463,7 +493,7 @@ describe('請求逾時與取消', () => {
       { stage: '讀取 409 內容', respond: stalledBody(409) },
       { stage: '讀取 401 內容', respond: stalledBody(401) },
     ])('[WRT-SIGNAL-001] $stage時取消，立即以呼叫端的原因結束且不換發', async ({ respond }) => {
-      const refreshHandler = vi.fn().mockResolvedValue(true)
+      const refreshHandler = vi.fn().mockResolvedValue('renewed')
       configureHttpClientRefresh(refreshHandler)
       vi.mocked(fetch).mockImplementation(respond)
       const controller = new AbortController()
@@ -503,5 +533,112 @@ describe('請求逾時與取消', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(state.outcome).toBe(settled)
     })
+  })
+})
+
+describe('換發期間登入狀態改變時的原請求（BW-RENEW-006～011）', () => {
+  const KEY = 'ticketing.refreshToken'
+  const PROFILE_A = { id: 'm1', role: 'Member' }
+
+  function deferredResponse() {
+    let resolve!: (response: Response) => void
+    const promise = new Promise<Response>((onResolve) => {
+      resolve = onResolve
+    })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn())
+    setActivePinia(createPinia())
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    configureHttpClientAuth(() => null)
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
+    localStorage.clear()
+  })
+
+  // 送出一個會收到 401 的請求，讓換發停在指定的回應
+  async function sendWithHeldRenewal(held: '/api/auth/refresh' | '/api/members/me') {
+    const renewal = deferredResponse()
+    let isHeld = false
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (url === held && !isHeld) {
+        isHeld = true
+        return renewal.promise
+      }
+      if (url === '/api/events') return jsonResponse(401, { status: 401 })
+      if (url === '/api/auth/refresh') return jsonResponse(200, { accessToken: 'access-2', refreshToken: 'refresh-2' })
+      if (url === '/api/auth/login') return jsonResponse(200, { accessToken: 'access-b', refreshToken: 'refresh-b' })
+      if (url === '/api/members/me') return jsonResponse(200, PROFILE_A)
+      return new Response(null, { status: 204 })
+    })
+    localStorage.setItem(KEY, 'refresh-1')
+    const store = useAuthStore()
+    const outcome = authorizedRequest('/events').then(
+      () => null,
+      (error: unknown) => error,
+    )
+    await vi.waitFor(() => expect(isHeld).toBe(true))
+    const respond = () =>
+      renewal.resolve(
+        held === '/api/auth/refresh'
+          ? jsonResponse(200, { accessToken: 'access-2', refreshToken: 'refresh-2' })
+          : jsonResponse(200, PROFILE_A),
+      )
+    return { store, outcome, respond }
+  }
+
+  function countEventRequests() {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/events').length
+  }
+
+  const UNAVAILABLE = { status: 503, problem: { title: 'SessionRenewalUnavailable' } }
+
+  it.each([
+    ['006', '/api/auth/refresh'],
+    ['007', '/api/members/me'],
+  ] as const)('[BW-RENEW-%s] 換發途中登出：原請求只送一次並以 401 結束', async (_id, held) => {
+    const { store, outcome, respond } = await sendWithHeldRenewal(held)
+
+    await store.logout()
+    respond()
+
+    expect(await outcome).toMatchObject({ status: 401 })
+    expect(countEventRequests()).toBe(1)
+  })
+
+  it('[BW-RENEW-008] 換發途中改登入另一帳號：原請求只送一次並以暫時無法確認登入狀態結束', async () => {
+    const { store, outcome, respond } = await sendWithHeldRenewal('/api/auth/refresh')
+
+    await store.logout()
+    await store.login('b@example.com', 'password123', 'token-1', 'TEST')
+    respond()
+
+    expect(await outcome).toMatchObject(UNAVAILABLE)
+    expect(countEventRequests()).toBe(1)
+  })
+
+  it('[BW-RENEW-010] 換發途中另一個分頁已換發：原請求只送一次並以暫時無法確認登入狀態結束', async () => {
+    const { outcome, respond } = await sendWithHeldRenewal('/api/auth/refresh')
+
+    localStorage.setItem(KEY, 'refresh-other')
+    respond()
+
+    expect(await outcome).toMatchObject(UNAVAILABLE)
+    expect(countEventRequests()).toBe(1)
+  })
+
+  it('[BW-RENEW-011] 換發途中另一個分頁已登出：原請求只送一次並以 401 結束', async () => {
+    const { outcome, respond } = await sendWithHeldRenewal('/api/auth/refresh')
+
+    localStorage.removeItem(KEY)
+    respond()
+
+    expect(await outcome).toMatchObject({ status: 401 })
+    expect(countEventRequests()).toBe(1)
   })
 })

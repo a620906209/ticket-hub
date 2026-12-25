@@ -16,7 +16,7 @@
 | Claim | `MapInboundClaims = false`；角色用 `ClaimTypes.Role`；主辦方用自訂 `CustomClaimTypes.OrganizerId` | `JwtTokenService`、`CustomClaimTypes` |
 | Policy | `AdminOnly`（角色 Admin）、`RequireOrganizerContext`（token 須帶合法 OrganizerId） | `AuthorizationPolicies` |
 | Controller 預設 | 會員資源類 Controller 以 `[Authorize]` 保護；`/api/admin/*` 用 Policy；匿名端點僅 `auth`、`captcha`、公開活動查詢 | 各 Controller |
-| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤 | `web/src/api/httpClient.ts` |
+| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這兩個 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
 
 ## 2. 錯誤格式
 

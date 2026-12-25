@@ -145,19 +145,22 @@ function requestBlobOnce(path: string, options: RequestOptions): Promise<Blob> {
   return withTimeout(options, async (timedOptions) => (await fetchResponse(path, timedOptions)).blob())
 }
 
-type RefreshHandler = () => Promise<boolean>
+/** `rejected` 代表登入已失效；`unavailable` 代表這次無法確認，登入狀態保留 */
+export type RefreshOutcome = 'renewed' | 'rejected' | 'unavailable'
+
+type RefreshHandler = () => Promise<RefreshOutcome>
 
 // 同樣用注入的方式取得「怎麼換發」，避免 httpClient 直接 import Pinia auth store（見上方 configureHttpClientAuth）。
-let refreshSession: RefreshHandler = () => Promise.resolve(false)
+let refreshSession: RefreshHandler = () => Promise.resolve('rejected')
 
 export function configureHttpClientRefresh(handler: RefreshHandler): void {
   refreshSession = handler
 }
 
 // single-flight：同一時間只允許一個換發請求在進行中，後到的呼叫共用同一個 Promise（見設計文件決策 5）。
-let inFlightRefresh: Promise<boolean> | null = null
+let inFlightRefresh: Promise<RefreshOutcome> | null = null
 
-function refreshOnce(): Promise<boolean> {
+function refreshOnce(): Promise<RefreshOutcome> {
   if (!inFlightRefresh) {
     inFlightRefresh = refreshSession().finally(() => {
       inFlightRefresh = null
@@ -181,9 +184,17 @@ async function requestWithRefresh<T>(
     return await requestFunction(path, options)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401 && !options._retriedAfterRefresh) {
-      const refreshed = await refreshOnce()
-      if (refreshed) {
+      const outcome = await refreshOnce()
+      if (outcome === 'renewed') {
         return requestWithRefresh(requestFunction, path, { ...options, _retriedAfterRefresh: true })
+      }
+      // 原請求的 401 會讓頁面以為登入已失效而導向登入頁；另以 503 表示「這次無法確認」，也不會被當成寫入結果不明
+      if (outcome === 'unavailable') {
+        throw new ApiError(503, {
+          status: 503,
+          title: 'SessionRenewalUnavailable',
+          detail: '暫時無法確認登入狀態，請稍後再試一次。',
+        })
       }
     }
     throw error
