@@ -4491,7 +4491,7 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     await flushPromises()
     expect(findButtonByText(wrapper, '重試').attributes('disabled')).toBeDefined()
     // 直接觸發元件事件，確認處理函式本身也會擋下，不只依賴按鈕的 disabled
-    wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '重試')?.vm.$emit('click')
+    wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '重試')?.vm.$emit('click', new MouseEvent('click'))
     await flushPromises()
     wrapper.findAllComponents({ name: 'ElButton' }).find((button) => button.text() === '確認訂單')?.vm.$emit('click')
     await flushPromises()
@@ -5911,6 +5911,13 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
     return wrapper
   }
 
+  // 離頁途中訂單成立後網址仍停在確認步驟，再選座位會直接進入確認步驟，沒有「下一步」可按。
+  async function selectAllSeatsWhileLeaving(wrapper: ReturnType<typeof mount>) {
+    for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+    await flushPromises()
+    await noticeCheckbox(wrapper).setValue(true)
+  }
+
   // 到期查詢已送出、尚未回應時按下「確認訂單」。
   async function submitWhileExpiryQueryPending() {
     const expiryQuery = deferred<QueueStatus>()
@@ -6208,12 +6215,12 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
       expectNoUnknownMessage(wrapper)
     })
 
-    // 第一筆訂單成立後離頁失敗，重新載入尚未回應時第二筆訂單結果不明。
-    async function mountWithPendingReloadAndSecondUnknownOrder(isQueueMode: boolean) {
+    // 第一筆訂單成立後離頁途中第二筆訂單結果不明，之後離頁失敗；觸發的重新同步尚未回應。
+    async function mountWithSecondUnknownOrderThenPendingResync(isQueueMode: boolean) {
       vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: isQueueMode }))
       const serve = serveQueueStatus(admittedStatus(300_000))
       const firstOrder = deferred<{ id: string }>()
-      const staleReload = deferred<EventSeat[]>()
+      const resync = deferred<EventSeat[]>()
       vi.mocked(ordersApi.placeOrder)
         .mockReturnValueOnce(firstOrder.promise as never)
         .mockRejectedValue(new RequestTimeoutError())
@@ -6222,20 +6229,20 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
       const target = startLeavingPage()
       firstOrder.resolve({ id: 'order-1' })
       await flushPromises()
-      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(staleReload.promise)
-      afterEachHook?.(target, {}, { type: 4 })
-      await flushPromises()
 
-      for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
-      await goToConfirmStep(wrapper)
+      await selectAllSeatsWhileLeaving(wrapper)
       if (isQueueMode) serve(buildQueueStatus({ status: 'NotJoined' }))
       await confirmOrder(wrapper)
       expect(wrapper.text()).toContain(ORDER_UNKNOWN)
-      return { wrapper, serve, staleReload }
+
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(resync.promise)
+      afterEachHook?.(target, {}, { type: 4 })
+      await flushPromises()
+      return { wrapper, serve, resync }
     }
 
-    async function failStaleReloadThenRetry(wrapper: ReturnType<typeof mount>, staleReload: { reject: (reason: unknown) => void }) {
-      staleReload.reject(serverError())
+    async function failResyncThenRetry(wrapper: ReturnType<typeof mount>, resync: { reject: (reason: unknown) => void }) {
+      resync.reject(serverError())
       await flushPromises()
       vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats({ 'seat-1': 'Held' }))
       await clickRetry(wrapper)
@@ -6244,10 +6251,10 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
     const REMOVAL = /1.*已無法購買，已從選擇中移除，其餘選擇已保留/
 
     it('[BW-ORDER-UNKNOWN-010] retry_AfterNextStep_ShowsOrdinaryRemovalInConfirmStep', async () => {
-      const { wrapper, staleReload } = await mountWithPendingReloadAndSecondUnknownOrder(false)
+      const { wrapper, resync } = await mountWithSecondUnknownOrderThenPendingResync(false)
       await goToConfirmStep(wrapper)
 
-      await failStaleReloadThenRetry(wrapper, staleReload)
+      await failResyncThenRetry(wrapper, resync)
 
       expectNoUnknownMessage(wrapper)
       expect(confirmStepError(wrapper).text()).toMatch(REMOVAL)
@@ -6257,13 +6264,13 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
     it.each(['成功', '結果不明'])(
       '[BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入%s）',
       async (joinResult) => {
-        const { wrapper, serve, staleReload } = await mountWithPendingReloadAndSecondUnknownOrder(true)
+        const { wrapper, serve, resync } = await mountWithSecondUnknownOrderThenPendingResync(true)
         if (joinResult === '結果不明') vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
         serve(waitingStatus(3))
         await joinWithCaptcha(wrapper)
         expect(waitingPanel(wrapper).exists()).toBe(true)
 
-        await failStaleReloadThenRetry(wrapper, staleReload)
+        await failResyncThenRetry(wrapper, resync)
 
         expectNoUnknownMessage(wrapper)
         expect(pageError(wrapper).text()).toMatch(REMOVAL)
@@ -6431,7 +6438,7 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
   })
 
   describe('下單前送出的查詢', () => {
-    it('[BW-ADMISSION-016] expiredPrompt_WhenEarlierQueryAnswersAdmittedAfterPlacedOrder_IsNotShown', async () => {
+    it('[BW-ADMISSION-016][BW-QUEUE-STALE-001] expiredPrompt_WhenEarlierQueryAnswersAdmittedAfterPlacedOrder_IsNotShown', async () => {
       const { wrapper, order, expiryQuery } = await submitWhileExpiryQueryPending()
       replaceMock.mockRejectedValueOnce(new Error('chunk load failed'))
       order.resolve({ id: 'order-1' })
@@ -6440,10 +6447,13 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
       expiryQuery.resolve(admittedStatus(10_000))
       await flushPromises()
 
-      await vi.advanceTimersByTimeAsync(13_000)
-
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
       expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
       expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+
+      await vi.advanceTimersByTimeAsync(13_000)
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
     })
 
     it('[BW-ADMISSION-016] expiredPrompt_WhenEarlierQueryAnswersAdmittedAfterUnknownOrder_IsNotShown', async () => {
@@ -6454,11 +6464,115 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
       expiryQuery.resolve(admittedStatus(10_000))
       await flushPromises()
 
-      await vi.advanceTimersByTimeAsync(13_000)
-
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
       expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
       expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
       expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+
+      await vi.advanceTimersByTimeAsync(13_000)
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
+    })
+
+    const admissionRequired = () => new ApiError(403, { status: 403, title: 'QueueAdmissionRequired' })
+
+    it('[BW-QUEUE-STALE-002] queueStatus_WhenEarlierQueryAnswersAdmittedAfterAdmissionRejected_QueriesAgain', async () => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      order.reject(admissionRequired())
+      await flushPromises()
+      getStatusMock().mockResolvedValue(expiredStatus())
+      expiryQuery.resolve(admittedStatus(10_000))
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(pageError(wrapper).text()).toBe('排隊資格已逾時或尚未入場，請重新等待排隊')
+      expect(wrapper.text()).not.toContain(EXPIRED_PROMPT)
+    })
+
+    // 只有 Admitted 可能是訂單用掉資格之前的狀態，其他回應沒有過期問題，再查一次只是多餘的請求。
+    it.each([
+      { outcome: '結果不明', error: () => new RequestTimeoutError() as Error },
+      { outcome: '403 QueueAdmissionRequired', error: admissionRequired },
+    ])('[BW-QUEUE-STALE-001][BW-QUEUE-STALE-002] queueStatus_WhenEarlierQueryAnswersExpired_IsUsedWithoutRequery（$outcome）', async ({ error }) => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      order.reject(error())
+      await flushPromises()
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(2)
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+    })
+
+    it('[BW-QUEUE-STALE-003] queueStatus_WhenEarlierQueryFailsAfterUnknownOrder_QueriesAgainSilently', async () => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      order.reject(new RequestTimeoutError())
+      await flushPromises()
+      getStatusMock().mockResolvedValue(expiredStatus())
+      expiryQuery.reject(serverError())
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(wrapper.text()).not.toContain(LOAD_FAILED)
+    })
+
+    it('[BW-QUEUE-STALE-004] expiredPrompt_WhenPollFromBeforeUnknownOrderAdmitsAfterRejoin_ShowsOnNextExpiry', async () => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      const serve = serveQueueStatus(waitingStatus(3))
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+      await joinWithCaptcha(wrapper)
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      const poll = deferred<QueueStatus>()
+      getStatusMock().mockReturnValueOnce(poll.promise)
+      await vi.advanceTimersByTimeAsync(5000)
+
+      order.reject(new RequestTimeoutError())
+      await flushPromises()
+      serve(admittedStatus(10_000))
+      poll.resolve(admittedStatus(10_000))
+      await flushPromises()
+      expect(wrapper.find('.seat-btn').exists()).toBe(true)
+
+      await expireAdmission(serve)
+
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(wrapper.text()).toContain(EXPIRED_PROMPT)
+    })
+
+    it('[BW-QUEUE-STALE-007] queueStatus_WhenRequeryAlsoFails_ShowsFailureWithoutThirdQuery', async () => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      order.reject(new RequestTimeoutError())
+      await flushPromises()
+      getStatusMock().mockRejectedValue(serverError())
+      expiryQuery.reject(serverError())
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
+      expect(pageError(wrapper).text()).toBe(LOAD_FAILED)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it.each([
+      { leave: '離開活動頁', response: 'Admitted' },
+      { leave: '離開活動頁', response: '失敗' },
+      { leave: '登入失效', response: 'Admitted' },
+      { leave: '登入失效', response: '失敗' },
+    ])('[BW-QUEUE-STALE-008] queueStatus_AfterLeaving_IsNotQueriedAgain（$leave／$response）', async ({ leave, response }) => {
+      const { wrapper, expiryQuery, order } = await submitWhileExpiryQueryPending()
+      order.reject(new RequestTimeoutError())
+      await flushPromises()
+
+      if (leave === '離開活動頁') wrapper.unmount()
+      else invalidateLogin()
+      if (response === 'Admitted') expiryQuery.resolve(admittedStatus(10_000))
+      else expiryQuery.reject(serverError())
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -6617,6 +6731,637 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
 
       expect(getStatusMock()).toHaveBeenCalledTimes(3)
       expect(pageError(wrapper).text()).toContain(QUERY_FAILED)
+    })
+  })
+
+  describe('重疊的載入只採用最近一次（BW-LOAD-RACE）', () => {
+    const isLoading = (wrapper: ReturnType<typeof mount>) => (wrapper.vm as unknown as { loading: boolean }).loading
+    const isNextDisabled = (wrapper: ReturnType<typeof mount>) => nextButton(wrapper).attributes('disabled') !== undefined
+    const seatLabel = (wrapper: ReturnType<typeof mount>, eventSeatId: string) =>
+      wrapper.find(`[data-seat-id="${eventSeatId}"]`).attributes('aria-label')
+    const conflict = () => new ApiError(409, { status: 409, title: 'Conflict' })
+    const REMOVAL_OF_SEAT_1 = /1.*已無法購買，已從選擇中移除，其餘選擇已保留/
+
+    async function selectAllSeatsAndConfirm(wrapper: ReturnType<typeof mount>) {
+      await selectAllSeatsWhileLeaving(wrapper)
+      await confirmOrder(wrapper)
+    }
+
+    // 第一筆訂單成立時買家正在離頁；之後回報離頁失敗就會觸發重新同步。
+    async function placeOrderWhileLeaving(isQueueMode = false) {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: isQueueMode }))
+      const serve = serveQueueStatus(admittedStatus(300_000))
+      const firstOrder = deferred<{ id: string }>()
+      vi.mocked(ordersApi.placeOrder).mockReturnValueOnce(firstOrder.promise as never)
+      const wrapper = await mountOnConfirm()
+      await confirmButton(wrapper).trigger('click')
+      const target = startLeavingPage()
+      firstOrder.resolve({ id: 'order-1' })
+      await flushPromises()
+      const failLeaving = async () => {
+        afterEachHook?.(target, {}, { type: 4 })
+        await flushPromises()
+      }
+      return { wrapper, serve, failLeaving }
+    }
+
+    // 重新同步（不上鎖）尚未回應時，另一筆訂單 409 觸發的載入已成功。
+    async function mountWithPendingResyncThenNewerReload() {
+      const { wrapper, failLeaving } = await placeOrderWhileLeaving()
+      const resync = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(resync.promise)
+      await failLeaving()
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(conflict())
+      vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats({ 'seat-1': 'Held' }))
+      for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+      await goToConfirmStep(wrapper)
+      await confirmOrder(wrapper)
+      expect(seatLabel(wrapper, 'seat-1')).toContain('保留中')
+      return { wrapper, resync }
+    }
+
+    it('[BW-LOAD-RACE-001] reload_WhenEarlierOneFailsLater_DoesNotShowLoadError', async () => {
+      const { wrapper, resync } = await mountWithPendingResyncThenNewerReload()
+
+      resync.reject(serverError())
+      await flushPromises()
+
+      expect(pageError(wrapper).exists()).toBe(false)
+      expect(retryButton(wrapper)).toBeUndefined()
+      expect(seatLabel(wrapper, 'seat-1')).toContain('保留中')
+    })
+
+    it('[BW-LOAD-RACE-002] reload_WhenEarlierOneSucceedsLater_KeepsNewerSeats', async () => {
+      const { wrapper, resync } = await mountWithPendingResyncThenNewerReload()
+
+      resync.resolve(buildSeats())
+      await flushPromises()
+
+      expect(seatLabel(wrapper, 'seat-1')).toContain('保留中')
+    })
+
+    // 下單失敗的重新載入（較早）尚未回應時，離頁失敗觸發的重新同步（較新）開始。
+    async function mountWithPendingOrderReloadThenResync() {
+      const { wrapper, failLeaving } = await placeOrderWhileLeaving()
+      const orderReload = deferred<EventSeat[]>()
+      const resync = deferred<EventSeat[]>()
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(conflict())
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(orderReload.promise).mockReturnValueOnce(resync.promise)
+      await selectAllSeatsAndConfirm(wrapper)
+      await failLeaving()
+      return { wrapper, orderReload, resync }
+    }
+
+    it.each(['較早的先回應', '較新的先回應'])(
+      '[BW-LOAD-RACE-003] orderReload_WhenSuperseded_RemovesSeatsByNewerResult（%s）',
+      async (order) => {
+        const { wrapper, orderReload, resync } = await mountWithPendingOrderReloadThenResync()
+        const settleOrderReload = async () => {
+          orderReload.resolve(buildSeats())
+          await flushPromises()
+        }
+        const settleResync = async () => {
+          resync.resolve(buildSeats({ 'seat-1': 'Held' }))
+          await flushPromises()
+        }
+
+        await (order === '較早的先回應' ? settleOrderReload() : settleResync())
+
+        expect(isNextDisabled(wrapper)).toBe(true)
+        expect(selectedSeatCount(wrapper)).toBe(2)
+
+        await (order === '較早的先回應' ? settleResync() : settleOrderReload())
+
+        expect(selectedSeatCount(wrapper)).toBe(1)
+        expect(actionError(wrapper).text()).toMatch(REMOVAL_OF_SEAT_1)
+        expect(isNextDisabled(wrapper)).toBe(false)
+      },
+    )
+
+    it('[BW-LOAD-RACE-004] reload_WhenLatestFailsAfterEarlierSucceeds_KeepsPreviousDataAndShowsRetry', async () => {
+      const { wrapper, orderReload, resync } = await mountWithPendingOrderReloadThenResync()
+
+      orderReload.resolve(buildSeats({ 'seat-2': 'Sold' }))
+      await flushPromises()
+
+      expect(isLoading(wrapper)).toBe(true)
+      expect(seatLabel(wrapper, 'seat-2')).not.toContain('已售出')
+
+      resync.reject(serverError())
+      await flushPromises()
+
+      expect(isLoading(wrapper)).toBe(false)
+      expect(pageError(wrapper).text()).toContain(LOAD_FAILED)
+      expect(retryButton(wrapper)).toBeDefined()
+      expect(seatLabel(wrapper, 'seat-2')).not.toContain('已售出')
+    })
+
+    it('[BW-LOAD-RACE-010] reload_WhenSupersededWhileWaitingForQueueStatus_StaysLoading', async () => {
+      const { wrapper, failLeaving } = await placeOrderWhileLeaving(true)
+      const statusQuery = deferred<QueueStatus>()
+      const resync = deferred<EventSeat[]>()
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(conflict())
+      getStatusMock().mockReturnValueOnce(statusQuery.promise)
+      await selectAllSeatsAndConfirm(wrapper)
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(resync.promise)
+      await failLeaving()
+
+      statusQuery.resolve(admittedStatus(300_000))
+      await flushPromises()
+
+      expect(isLoading(wrapper)).toBe(true)
+      expect(isNextDisabled(wrapper)).toBe(true)
+      expect(selectedSeatCount(wrapper)).toBe(2)
+
+      resync.resolve(buildSeats({ 'seat-1': 'Held' }))
+      await flushPromises()
+
+      expect(isLoading(wrapper)).toBe(false)
+      expect(selectedSeatCount(wrapper)).toBe(1)
+      expect(actionError(wrapper).text()).toMatch(REMOVAL_OF_SEAT_1)
+    })
+
+    // 離頁途中第二筆訂單結果不明、畫面為加入排隊，之後離頁失敗；重新同步停在座位查詢。
+    async function mountWithUnknownOrderOnJoinScreenThenPendingResync(isSelectionRemoved = false) {
+      const { wrapper, serve, failLeaving } = await placeOrderWhileLeaving(true)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      serve(buildQueueStatus({ status: 'NotJoined' }))
+      if (isSelectionRemoved) vi.mocked(eventsApi.getEventSeats).mockResolvedValueOnce(buildSeats({ 'seat-1': 'Held' }))
+      await selectAllSeatsAndConfirm(wrapper)
+      expect(pageError(wrapper).text()).toBe(isSelectionRemoved ? ORDER_UNKNOWN + REMOVED_NOTE : ORDER_UNKNOWN)
+      const resync = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(resync.promise)
+      const finishResync = async () => {
+        resync.resolve(buildSeats())
+        await flushPromises()
+      }
+      const failResync = async () => {
+        resync.reject(serverError())
+        await flushPromises()
+      }
+      return { wrapper, serve, failLeaving, finishResync, failResync }
+    }
+
+    it('[BW-LOAD-RACE-005] resync_AfterUnknownOrderOnJoinScreen_KeepsMessageOnce', async () => {
+      const { wrapper, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+
+      await failLeaving()
+      await finishResync()
+
+      expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      expect(pageError(wrapper).exists() && pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-LOAD-RACE-005] resync_AfterUnknownOrderRemovedSelections_KeepsRemovalNote', async () => {
+      const { wrapper, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync(true)
+
+      await failLeaving()
+      await finishResync()
+
+      expect(pageError(wrapper).exists() && pageError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    it('[BW-LOAD-RACE-005] resync_WhenLoadFails_ShowsLoadErrorRetryAndMessage', async () => {
+      const { wrapper, failLeaving, failResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+
+      await failLeaving()
+      await failResync()
+
+      expect(pageError(wrapper).text()).toContain(`${LOAD_FAILED} ${ORDER_UNKNOWN}`)
+      expect(retryButton(wrapper)).toBeDefined()
+    })
+
+    // 開始重新同步時訊息還在購買區，途中入場資格到期才移到頂端；重新同步停在座位查詢。
+    async function mountWithMessageMovedToTopDuringResync() {
+      const { wrapper, serve, failLeaving } = await placeOrderWhileLeaving(true)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      await selectAllSeatsAndConfirm(wrapper)
+      expect(wrapper.text()).toContain(ORDER_UNKNOWN)
+      expect(pageError(wrapper).exists()).toBe(false)
+      const expiryQuery = deferred<QueueStatus>()
+      getStatusMock().mockReturnValueOnce(expiryQuery.promise)
+      await vi.advanceTimersByTimeAsync(303_000)
+      const resync = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(resync.promise)
+      await failLeaving()
+      serve(expiredStatus())
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      return { wrapper, serve, resync }
+    }
+
+    it.each([
+      { failure: '載入失敗', isLoadFailing: true },
+      { failure: '排隊查詢失敗', isLoadFailing: false },
+    ])('[BW-LOAD-RACE-011] resync_WhenMessageMovedToTopMeanwhile_KeepsItAfterFailure（$failure）', async ({ isLoadFailing }) => {
+      const { wrapper, resync } = await mountWithMessageMovedToTopDuringResync()
+
+      if (isLoadFailing) resync.reject(serverError())
+      else {
+        getStatusMock().mockRejectedValueOnce(serverError())
+        resync.resolve(buildSeats())
+      }
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toContain(`${LOAD_FAILED} ${ORDER_UNKNOWN}`)
+      expect(retryButton(wrapper) !== undefined).toBe(isLoadFailing)
+    })
+
+    it.each([
+      { reason: '排隊模式已關閉', status: () => buildQueueStatus({ status: 'NotJoined', queueModeEnabled: false }) },
+      { reason: '已取得入場資格', status: () => admittedStatus(300_000) },
+    ])('[BW-LOAD-RACE-012] resync_WhenCheckoutBarReturnsAfterMessageMoved_MovesMessageToCheckoutBar（$reason）', async ({ status }) => {
+      const { wrapper, serve, resync } = await mountWithMessageMovedToTopDuringResync()
+      serve(status())
+
+      resync.resolve(buildSeats())
+      await flushPromises()
+
+      expect(actionError(wrapper).exists() && actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it('[BW-LOAD-RACE-013] resync_WhenBuyerClosedMessageMeanwhile_DoesNotBringItBack', async () => {
+      const { wrapper, resync } = await mountWithMessageMovedToTopDuringResync()
+      await wrapper.find('.page-error .el-alert__close-btn').trigger('click')
+
+      resync.resolve(buildSeats())
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('加入排隊')
+      expect(wrapper.text()).not.toContain(ORDER_UNKNOWN)
+    })
+
+    it('[BW-LOAD-RACE-007] resync_WhenQueueModeTurnedOff_ShowsMessageInCheckoutBar', async () => {
+      const { wrapper, serve, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+      serve(buildQueueStatus({ status: 'NotJoined', queueModeEnabled: false }))
+
+      await failLeaving()
+      await finishResync()
+
+      expect(actionError(wrapper).exists() && actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it('[BW-LOAD-RACE-008] resync_WhenRejoinedMeanwhile_DoesNotBringMessageBack', async () => {
+      const { wrapper, serve, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+      await failLeaving()
+      serve(waitingStatus(3))
+      await joinWithCaptcha(wrapper)
+
+      await finishResync()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(ORDER_UNKNOWN)
+    })
+
+    // 重新同步送出的排隊查詢與它的重查都早於加入後的查詢，失敗時不能在等待畫面留下錯誤。
+    it.each([
+      { response: '失敗', respond: (query: ReturnType<typeof deferred<QueueStatus>>) => query.reject(serverError()) },
+      { response: 'Admitted', respond: (query: ReturnType<typeof deferred<QueueStatus>>) => query.resolve(admittedStatus(10_000)) },
+    ])('[BW-QUEUE-STALE-005] join_WhenRequeryOfEarlierQueryFailsAfterJoined_ShowsNoQueryError（較早的查詢：$response）', async ({ respond }) => {
+      const { wrapper, serve, failLeaving } = await placeOrderWhileLeaving(true)
+      const secondOrder = deferred<{ id: string }>()
+      vi.mocked(ordersApi.placeOrder).mockReturnValueOnce(secondOrder.promise as never)
+      const expiryQuery = deferred<QueueStatus>()
+      getStatusMock().mockReturnValueOnce(expiryQuery.promise)
+      await selectAllSeatsWhileLeaving(wrapper)
+      await vi.advanceTimersByTimeAsync(303_000)
+      await confirmOrder(wrapper)
+      serve(expiredStatus())
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValueOnce(join.promise)
+      await joinWithCaptcha(wrapper)
+      const resyncQuery = deferred<QueueStatus>()
+      getStatusMock().mockClear()
+      getStatusMock().mockReturnValueOnce(resyncQuery.promise).mockRejectedValueOnce(serverError())
+      await failLeaving()
+      expect(getStatusMock()).toHaveBeenCalledTimes(1)
+
+      secondOrder.reject(new ApiError(403, { status: 403, title: 'QueueAdmissionRequired' }))
+      await flushPromises()
+      serve(waitingStatus(3))
+      join.resolve({ id: 'entry-1' })
+      await flushPromises()
+      respond(resyncQuery)
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(3)
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(wrapper.text()).not.toContain(LOAD_FAILED)
+    })
+
+    it('[BW-LOAD-RACE-009] resync_WhenCaptchaRejectedMeanwhile_ShowsBothMessages', async () => {
+      const { wrapper, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+      await failLeaving()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(
+        new ApiError(400, { status: 400, title: 'CaptchaInvalid', detail: '驗證碼錯誤' }),
+      )
+      await joinWithCaptcha(wrapper)
+
+      await finishResync()
+
+      expect(pageError(wrapper).text()).toBe(`驗證碼錯誤 ${ORDER_UNKNOWN}`)
+    })
+
+    it('[BW-LOAD-RACE-009] resync_WhenCaptchaErrorClosedMeanwhile_StillBringsUnknownMessageBack', async () => {
+      const { wrapper, failLeaving, finishResync } = await mountWithUnknownOrderOnJoinScreenThenPendingResync()
+      await failLeaving()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(
+        new ApiError(400, { status: 400, title: 'CaptchaInvalid', detail: '驗證碼錯誤' }),
+      )
+      await joinWithCaptcha(wrapper)
+      expect(pageError(wrapper).text()).toBe('驗證碼錯誤')
+      await wrapper.find('.page-error .el-alert__close-btn').trigger('click')
+
+      await finishResync()
+
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+  })
+
+  describe('離開活動頁後不再送出請求（BW-LOAD-RACE-006）', () => {
+    beforeEach(() => {
+      vi.mocked(membersApi.getMyProfile)
+        .mockReset()
+        .mockResolvedValue({ hasRegisteredRealName: true } as Awaited<ReturnType<typeof membersApi.getMyProfile>>)
+    })
+
+    it.each([
+      { isLeft: false, expectedCalls: 1 },
+      { isLeft: true, expectedCalls: 0 },
+    ])('[BW-LOAD-RACE-006] load_RespondingAfterUnmount_SendsNoFollowUpQueries（isLeft=$isLeft）', async ({ isLeft, expectedCalls }) => {
+      const load = deferred<ReturnType<typeof buildEvent>>()
+      vi.mocked(eventsApi.getEventById).mockReturnValue(load.promise)
+      getStatusMock().mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))
+      const wrapper = mountPage()
+      await flushPromises()
+
+      if (isLeft) wrapper.unmount()
+      load.resolve(buildEvent({ isQueueModeEnabled: true, isRealNameRequired: true }))
+      await flushPromises()
+
+      expect(getStatusMock()).toHaveBeenCalledTimes(expectedCalls)
+      expect(membersApi.getMyProfile).toHaveBeenCalledTimes(expectedCalls)
+    })
+
+    const captchaRejected = () => new ApiError(400, { status: 400, title: 'CaptchaInvalid', detail: '驗證碼錯誤' })
+
+    it.each([
+      { outcome: '成功', error: null },
+      { outcome: '驗證碼錯誤', error: captchaRejected() },
+    ])('[BW-LOAD-RACE-006] join_Responding_RefreshesCaptchaOnlyWhileMounted（$outcome）', async ({ error }) => {
+      for (const isLeft of [false, true]) {
+        getStatusMock().mockResolvedValue(buildQueueStatus({ status: 'NotJoined' }))
+        const join = deferred<{ id: string }>()
+        vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+        const wrapper = await mountLoaded()
+        await joinWithCaptcha(wrapper)
+        vi.mocked(captchaApi.getCaptcha).mockClear()
+
+        if (isLeft) wrapper.unmount()
+        if (error) join.reject(error)
+        else join.resolve({ id: 'entry-1' })
+        await flushPromises()
+
+        expect(captchaApi.getCaptcha, `isLeft=${isLeft}`).toHaveBeenCalledTimes(isLeft ? 0 : 1)
+      }
+    })
+
+    it.each([
+      { isLeft: false, response: '成功', expectedCalls: 1 },
+      { isLeft: true, response: '成功', expectedCalls: 0 },
+      { isLeft: false, response: '失敗', expectedCalls: 1 },
+      { isLeft: true, response: '失敗', expectedCalls: 0 },
+    ])('[BW-LOAD-RACE-006] unknownJoinRequery_RespondingAfterUnmount_KeepsCaptcha（isLeft=$isLeft／$response）', async ({ isLeft, response, expectedCalls }) => {
+      const requery = deferred<QueueStatus>()
+      getStatusMock().mockResolvedValueOnce(buildQueueStatus({ status: 'NotJoined' })).mockReturnValue(requery.promise)
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountLoaded()
+      await joinWithCaptcha(wrapper)
+      expect(getStatusMock()).toHaveBeenCalledTimes(2)
+      vi.mocked(captchaApi.getCaptcha).mockClear()
+
+      if (isLeft) wrapper.unmount()
+      if (response === '成功') requery.resolve(buildQueueStatus({ status: 'NotJoined' }))
+      else requery.reject(serverError())
+      await flushPromises()
+
+      expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(expectedCalls)
+    })
+  })
+
+  describe('加入成功後移除查詢失敗的訊息', () => {
+    const gatewayError = () => new ApiError(502, null)
+    const GATEWAY_FAILED = 'API 請求失敗（狀態碼 502）'
+
+    // 初次的狀態查詢還沒回應時就按「加入排隊」，之後那次查詢才失敗。
+    async function mountJoiningThenFailEarlierQuery() {
+      const earlier = deferred<QueueStatus>()
+      const join = deferred<{ id: string }>()
+      getStatusMock().mockReturnValueOnce(earlier.promise)
+      vi.mocked(queueApi.joinQueue).mockReturnValueOnce(join.promise)
+      const wrapper = await mountLoaded()
+      await joinWithCaptcha(wrapper)
+      earlier.reject(gatewayError())
+      await flushPromises()
+      expect(pageError(wrapper).text()).toBe(GATEWAY_FAILED)
+      return { wrapper, join }
+    }
+
+    it('[BW-QUEUE-STALE-005] join_WhenEarlierQueryHadFailed_RemovesQueryError', async () => {
+      const { wrapper, join } = await mountJoiningThenFailEarlierQuery()
+      getStatusMock().mockResolvedValue(waitingStatus(5))
+
+      join.resolve({ id: 'entry-1' })
+      await flushPromises()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it.each(['Waiting', 'Admitted'])(
+      '[BW-QUEUE-STALE-009] unknownJoin_WhenAlreadyInQueue_RemovesQueryError（%s）',
+      async (status) => {
+        const { wrapper, join } = await mountJoiningThenFailEarlierQuery()
+        getStatusMock().mockResolvedValue(status === 'Waiting' ? waitingStatus(5) : admittedStatus(300_000))
+
+        join.reject(new RequestTimeoutError())
+        await flushPromises()
+
+        expect(wrapper.findAll('button').map((button) => button.text())).not.toContain('加入排隊')
+        expect(pageError(wrapper).exists()).toBe(false)
+      },
+    )
+
+    it('[BW-QUEUE-STALE-006] join_WhenReloadAlsoFailedWithSameText_KeepsLoadError', async () => {
+      const { wrapper, join } = await mountJoiningThenFailEarlierQuery()
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(gatewayError())
+      // 加入進行中沒有可觸發重新載入的按鈕，直接呼叫載入函式。
+      await (wrapper.vm as unknown as { loadData: () => Promise<boolean> }).loadData()
+      await flushPromises()
+      expect(retryButton(wrapper)).toBeDefined()
+      getStatusMock().mockResolvedValue(waitingStatus(5))
+
+      join.resolve({ id: 'entry-1' })
+      await flushPromises()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(pageError(wrapper).text()).toBe(GATEWAY_FAILED)
+      expect(retryButton(wrapper)).toBeDefined()
+    })
+  })
+
+  describe('重試後的焦點', () => {
+    const notFound = () => new ApiError(404, null)
+
+    async function mountWithFailedLoad() {
+      vi.mocked(eventsApi.getEventById).mockReset().mockRejectedValueOnce(serverError()).mockResolvedValue(buildEvent())
+      const wrapper = mountPage({ attachTo: document.body })
+      await flushPromises()
+      return wrapper
+    }
+
+    // 鍵盤使用者按下按鈕時焦點就在按鈕上。
+    async function pressRetry(wrapper: ReturnType<typeof mount>) {
+      const button = wrapper.find('.load-retry')
+      ;(button.element as HTMLElement).focus()
+      await button.trigger('click')
+    }
+
+    it('[BW-RETRY-FOCUS-001] retry_WhenFailsAgain_FocusesEnabledRetryButton', async () => {
+      const wrapper = await mountWithFailedLoad()
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(serverError())
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+      await pressRetry(wrapper)
+      await flushPromises()
+
+      const button = wrapper.find('.load-retry')
+      expect(document.activeElement).toBe(button.element)
+      expect((button.element as HTMLButtonElement).disabled).toBe(false)
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    })
+
+    it('[BW-RETRY-FOCUS-002] retry_WhenSucceeds_FocusesEventTitle', async () => {
+      const wrapper = await mountWithFailedLoad()
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+      await pressRetry(wrapper)
+      await flushPromises()
+
+      const title = wrapper.find('.info-column h1')
+      expect(document.activeElement).toBe(title.element)
+      expect(title.attributes('tabindex')).toBe('-1')
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    })
+
+    it('[BW-RETRY-FOCUS-003] retry_WhenEventNotFound_FocusesNotFoundBlock', async () => {
+      const wrapper = await mountWithFailedLoad()
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(notFound())
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+      await pressRetry(wrapper)
+      await flushPromises()
+
+      const block = wrapper.find('.event-not-found')
+      expect(block.exists()).toBe(true)
+      expect(document.activeElement).toBe(block.element)
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    })
+
+    it('[BW-RETRY-FOCUS-004] retry_WhenFocusMovedWhileWaiting_LeavesFocusThere', async () => {
+      const wrapper = await mountWithFailedLoad()
+      const load = deferred<ReturnType<typeof buildEvent>>()
+      vi.mocked(eventsApi.getEventById).mockReturnValueOnce(load.promise)
+      const other = document.body.appendChild(document.createElement('button'))
+
+      await pressRetry(wrapper)
+      other.focus()
+      load.resolve(buildEvent())
+      await flushPromises()
+
+      expect(wrapper.find('.info-column h1').exists()).toBe(true)
+      expect(document.activeElement).toBe(other)
+      other.remove()
+    })
+
+    it('[BW-RETRY-FOCUS-005] retry_WhenNotFoundAfterUnknownOrder_FocusesMessage', async () => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = mountPage({ attachTo: document.body })
+      await flushPromises()
+      for (const seat of wrapper.findAll('.seat-btn')) await seat.trigger('click')
+      await goToConfirmStep(wrapper)
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(serverError())
+      await confirmOrder(wrapper)
+      expect(wrapper.find('.load-retry').exists()).toBe(true)
+      expect(wrapper.text()).toContain(ORDER_UNKNOWN)
+      vi.mocked(eventsApi.getEventById).mockRejectedValue(notFound())
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValue(notFound())
+      const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+      await pressRetry(wrapper)
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toContain(ORDER_UNKNOWN)
+      expect(document.activeElement).toBe(wrapper.find('.page-error').element)
+      expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    })
+  })
+
+  describe('載入失敗與失效提示的既有規則', () => {
+    async function mountWithLoadFailure() {
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(serverError())
+      const wrapper = await mountLoaded()
+      expect(pageError(wrapper).exists()).toBe(true)
+      expect(retryButton(wrapper)).toBeDefined()
+      return wrapper
+    }
+
+    it('loadError_WhenShown_HasNoCloseButton', async () => {
+      const wrapper = await mountWithLoadFailure()
+
+      expect(wrapper.find('.page-error .el-alert__close-btn').exists()).toBe(false)
+    })
+
+    it('loadError_WhenSixtySecondsPass_DoesNotReloadByItself', async () => {
+      await mountWithLoadFailure()
+
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(eventsApi.getEventById).toHaveBeenCalledTimes(1)
+      expect(eventsApi.getEventSeats).toHaveBeenCalledTimes(1)
+      expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(1)
+    })
+
+    it('retry_WhenEventIsGone_ShowsNotFoundWithoutRetry', async () => {
+      const wrapper = await mountWithLoadFailure()
+      const notFound = new ApiError(404, { status: 404, title: 'NotFound' })
+      vi.mocked(eventsApi.getEventById).mockRejectedValue(notFound)
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValue(notFound)
+      vi.mocked(eventsApi.getTicketTypes).mockRejectedValue(notFound)
+
+      await clickRetry(wrapper)
+
+      expect(wrapper.text()).toContain('找不到這個活動')
+      expect(retryButton(wrapper)).toBeUndefined()
+    })
+
+    it('staleAnnouncement_WhenLoginExpiresAfterWaitingQueryFailed_IsEmptied', async () => {
+      getStatusMock().mockResolvedValueOnce(waitingStatus(4)).mockRejectedValue(serverError())
+      const wrapper = await mountLoaded()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(staleRegion(wrapper).text()).not.toBe('')
+
+      invalidateLogin()
+      await flushPromises()
+
+      expect(staleRegion(wrapper).exists()).toBe(true)
+      expect(staleRegion(wrapper).text()).toBe('')
     })
   })
 })

@@ -831,3 +831,118 @@ describe('EventListPage 建立票種抽屜', () => {
     expect(expandedText(wrapper)).not.toContain('查詢票種失敗')
   })
 })
+
+describe('EventListPage 重試後的焦點', () => {
+  const eventA = buildEvent({ id: 'event-a', title: '演唱會 A' })
+  const eventB = buildEvent({ id: 'event-b', title: '演唱會 B' })
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(adminApi.getAdminEvents).mockReset()
+    vi.mocked(adminApi.getAdminEvents).mockResolvedValue(pagedEvents([eventA, eventB]))
+    vi.mocked(adminApi.getVenues).mockReset()
+    vi.mocked(adminApi.getVenues).mockResolvedValue([])
+    vi.mocked(eventsApi.getTicketTypes).mockReset()
+    vi.mocked(eventsApi.getTicketTypes).mockRejectedValue(new ApiError(500, { detail: '查詢票種失敗' }))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  async function toggleRow(wrapper: VueWrapper, rowIndex: number): Promise<void> {
+    await wrapper.findAll('.el-table__expand-icon')[rowIndex]!.trigger('click')
+    await flushPromises()
+  }
+
+  async function mountWithFailedRows(rowCount = 1): Promise<VueWrapper> {
+    const wrapper: VueWrapper = mount(EventListPage, {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus], stubs: { RouterLink: true } },
+    })
+    await flushPromises()
+    for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) await toggleRow(wrapper, rowIndex)
+    expect(wrapper.findAll('.ticket-types-retry')).toHaveLength(rowCount)
+    return wrapper
+  }
+
+  async function pressRetry(wrapper: VueWrapper, index = 0): Promise<void> {
+    const button = wrapper.findAll('.ticket-types-retry')[index]!
+    ;(button.element as HTMLElement).focus()
+    await button.trigger('click')
+    await flushPromises()
+  }
+
+  it('[AWU-RETRY-FOCUS-001] retryTicketTypes_WhenFailsAgain_FocusesNewRetryButton', async () => {
+    const wrapper = await mountWithFailedRows()
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+
+    expect(eventsApi.getTicketTypes).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(wrapper.find('.ticket-types-retry').element)
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+  })
+
+  it('[AWU-RETRY-FOCUS-002] retryTicketTypes_WhenSucceeds_FocusesTicketListWithoutScrolling', async () => {
+    const wrapper = await mountWithFailedRows()
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValueOnce([buildTicketType()])
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+
+    const list = wrapper.find('.ticket-type-list')
+    expect(list.exists()).toBe(true)
+    expect(document.activeElement).toBe(list.element)
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    expect(list.attributes('role')).toBe('group')
+    expect(list.attributes('aria-label')).toBe('票種清單')
+  })
+
+  it('[AWU-RETRY-FOCUS-003] retryTicketTypes_WhenFocusMovedWhileWaiting_LeavesFocusThere', async () => {
+    const wrapper = await mountWithFailedRows()
+    const request = createDeferred<TicketType[]>()
+    vi.mocked(eventsApi.getTicketTypes).mockReturnValueOnce(request.promise)
+    await pressRetry(wrapper)
+    const elsewhere = document.body.appendChild(document.createElement('button'))
+    elsewhere.focus()
+
+    request.resolve([buildTicketType()])
+    await flushPromises()
+
+    expect(wrapper.find('.el-table__expanded-cell').text()).toContain('座位制')
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('[AWU-RETRY-FOCUS-003] retryTicketTypes_WhenRowCollapsedWhileWaiting_DoesNotMoveFocus', async () => {
+    const wrapper = await mountWithFailedRows()
+    const request = createDeferred<TicketType[]>()
+    vi.mocked(eventsApi.getTicketTypes).mockReturnValueOnce(request.promise)
+    await pressRetry(wrapper)
+    await toggleRow(wrapper, 0)
+
+    request.resolve([buildTicketType()])
+    await flushPromises()
+
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('[AWU-RETRY-FOCUS-004] retryTicketTypes_WhenTwoRowsRetrying_OnlyLatestRowTakesFocus', async () => {
+    const wrapper = await mountWithFailedRows(2)
+    const requestA = createDeferred<TicketType[]>()
+    const requestB = createDeferred<TicketType[]>()
+    vi.mocked(eventsApi.getTicketTypes).mockReturnValueOnce(requestA.promise).mockReturnValueOnce(requestB.promise)
+    await pressRetry(wrapper, 0)
+    // A 列查詢中按鈕已消失，剩下的第一顆是 B 列的
+    await pressRetry(wrapper, 0)
+
+    requestA.resolve([buildTicketType()])
+    await flushPromises()
+    expect(document.activeElement).toBe(document.body)
+
+    requestB.resolve([buildTicketType()])
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.findAll('.ticket-type-list')[1]!.element)
+  })
+})
