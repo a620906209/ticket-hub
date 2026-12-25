@@ -471,3 +471,109 @@ describe('EventListPage（買家）分頁（public-event-list-pagination）', ()
     expect(eventsApi.getEvents).toHaveBeenLastCalledWith(1)
   })
 })
+
+describe('EventListPage（買家）重試後的焦點', () => {
+  beforeEach(() => {
+    vi.mocked(eventsApi.getEvents).mockReset().mockRejectedValueOnce(new ApiError(500, null))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function mountWithFailedLoad() {
+    const wrapper = mount(EventListPage, {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus], stubs: { RouterLink: RouterLinkStub } },
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  // 鍵盤使用者按下按鈕時焦點就在按鈕上。
+  async function pressRetry(wrapper: ReturnType<typeof mount>) {
+    const button = wrapper.find('.load-retry')
+    ;(button.element as HTMLElement).focus()
+    await button.trigger('click')
+  }
+
+  it('[BW-RETRY-FOCUS-001] retry_WhenFailsAgain_FocusesNewRetryButton', async () => {
+    const wrapper = await mountWithFailedLoad()
+    vi.mocked(eventsApi.getEvents).mockRejectedValueOnce(new ApiError(500, null))
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+    await flushPromises()
+
+    const button = wrapper.find('.load-retry')
+    expect(document.activeElement).toBe(button.element)
+    expect((button.element as HTMLButtonElement).disabled).toBe(false)
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    wrapper.unmount()
+  })
+
+  it('[BW-RETRY-FOCUS-002] retry_WhenSucceeds_FocusesPageHeading', async () => {
+    const wrapper = await mountWithFailedLoad()
+    vi.mocked(eventsApi.getEvents).mockResolvedValueOnce(buildPage([buildEvent()]))
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+    await flushPromises()
+
+    expect(document.activeElement).toBe(wrapper.find('h1').element)
+    expect(wrapper.find('h1').attributes('tabindex')).toBe('-1')
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    wrapper.unmount()
+  })
+
+  it('[BW-RETRY-FOCUS-004] retry_WhenFocusMovedWhileWaiting_LeavesFocusThere', async () => {
+    const wrapper = await mountWithFailedLoad()
+    let resolve!: (page: PagedResult<EventSummary>) => void
+    vi.mocked(eventsApi.getEvents).mockReturnValueOnce(new Promise((done) => (resolve = done)))
+    const other = document.body.appendChild(document.createElement('button'))
+
+    await pressRetry(wrapper)
+    other.focus()
+    resolve(buildPage([buildEvent()]))
+    await flushPromises()
+
+    expect(document.activeElement).toBe(other)
+    other.remove()
+    wrapper.unmount()
+  })
+})
+
+describe('EventListPage（買家）載入失敗的既有規則', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.mocked(eventsApi.getEvents).mockReset()
+    vi.mocked(eventsApi.getEvents).mockRejectedValue(new Error('network'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function mountWithLoadFailure() {
+    const wrapper = mount(EventListPage, { global: { plugins: [ElementPlus], stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+    expect(wrapper.find('.load-error').exists()).toBe(true)
+    expect(wrapper.find('.load-retry').exists()).toBe(true)
+    return wrapper
+  }
+
+  it('loadError_WhenShown_HasNoCloseButton', async () => {
+    const wrapper = await mountWithLoadFailure()
+
+    expect(wrapper.text()).toContain('載入活動列表失敗')
+    expect(wrapper.find('.load-error .el-alert__close-btn').exists()).toBe(false)
+  })
+
+  it('loadError_WhenSixtySecondsPass_DoesNotReloadByItself', async () => {
+    await mountWithLoadFailure()
+
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(eventsApi.getEvents).toHaveBeenCalledTimes(1)
+  })
+})

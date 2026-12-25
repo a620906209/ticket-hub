@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { getSeatMapById, getVenueById, getVenues } from '../../api/admin'
 import type { SeatDetail, SeatMapSummary, VenueSummary } from '../../types/apiResponses'
 import { toErrorMessage } from '../../utils/errors'
+import { useRetryFocus } from '../../composables/useRetryFocus'
 import { buildSeatMapOptions, type SeatMapOption } from '../../utils/seatMapLabel'
 import SeatMapCreateDialog from './SeatMapCreateDialog.vue'
 import VenueCreateDialog from './VenueCreateDialog.vue'
@@ -112,6 +113,19 @@ async function loadSeatMapDetail(seatMapId: string): Promise<void> {
   }
 }
 
+const { retryWithFocus } = useRetryFocus()
+const pageRef = ref<HTMLElement>()
+
+function retrySeatMapDetail(event: MouseEvent, seatMapId: string): Promise<void> {
+  // 依屬性限定同一列；該列已收合時兩者都不存在，焦點不移動
+  const row = `[data-seat-map-id="${seatMapId}"]`
+  return retryWithFocus(
+    event,
+    () => loadSeatMapDetail(seatMapId),
+    () => pageRef.value?.querySelector<HTMLElement>(`${row} .seat-map-retry, .seat-detail-list${row}`),
+  )
+}
+
 async function handleExpandSeatMap(seatMap: SeatMapSummary, expandedRows: SeatMapSummary[]): Promise<void> {
   const isExpanding = expandedRows.some((row) => row.id === seatMap.id)
   if (!isExpanding || seatMapDetails[seatMap.id]) return
@@ -140,7 +154,7 @@ function handleCompleted(venueId: string): void {
 </script>
 
 <template>
-  <div class="venue-list-page">
+  <div ref="pageRef" class="venue-list-page">
     <div class="header">
       <h1>場館管理</h1>
       <div class="header-actions">
@@ -190,11 +204,18 @@ function handleCompleted(venueId: string): void {
         <el-table-column type="expand">
           <template #default="{ row }">
             <div v-if="seatMapDetails[row.id]?.loading">載入座位清單中…</div>
-            <div v-else-if="seatMapDetails[row.id]?.error">
+            <div v-else-if="seatMapDetails[row.id]?.error" :data-seat-map-id="row.id">
               <el-alert :title="seatMapDetails[row.id]?.error" type="error" :closable="false" show-icon />
-              <el-button class="seat-map-retry" @click="loadSeatMapDetail(row.id)">重試</el-button>
+              <el-button class="seat-map-retry" @click="(event: MouseEvent) => retrySeatMapDetail(event, row.id)">重試</el-button>
             </div>
-            <div v-else-if="seatMapDetails[row.id]?.seats" class="seat-detail-list">
+            <div
+              v-else-if="seatMapDetails[row.id]?.seats"
+              class="seat-detail-list"
+              role="group"
+              aria-label="座位清單"
+              tabindex="-1"
+              :data-seat-map-id="row.id"
+            >
               <span v-for="seat in seatMapDetails[row.id]?.seats" :key="seat.id" class="seat-chip">
                 {{ seat.zoneCode }}-{{ seat.seatNumber }}{{ seat.rowLabel ? `（${seat.rowLabel} 排）` : '' }}
               </span>

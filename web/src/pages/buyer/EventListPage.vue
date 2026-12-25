@@ -5,6 +5,7 @@ import type { EventSummary } from '../../types/apiResponses'
 import { formatCurrency } from '../../utils/currency'
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 import { toErrorMessage } from '../../utils/errors'
+import { useRetryFocus } from '../../composables/useRetryFocus'
 import { getSalesStatus } from '../../utils/salesWindow'
 import SalesStatusTag from '../../components/SalesStatusTag.vue'
 
@@ -77,6 +78,13 @@ async function handleRetry(): Promise<void> {
   await handlePageChange(failedPage.value)
 }
 
+const { retryWithFocus } = useRetryFocus()
+const pageRef = ref<HTMLElement>()
+
+function findRetryFocusTarget(): HTMLElement | null | undefined {
+  return pageRef.value?.querySelector<HTMLElement>('.load-retry') ?? pageRef.value?.querySelector<HTMLElement>('h1')
+}
+
 function formatPriceRange({ minTicketPrice, maxTicketPrice }: EventSummary): string {
   // 滾動更新期間舊版 api 不回傳這兩個欄位，== null 同時涵蓋 undefined
   if (minTicketPrice == null || maxTicketPrice == null) {
@@ -90,11 +98,11 @@ onMounted(() => loadPage(currentPage.value))
 </script>
 
 <template>
-  <div class="event-list-page">
-    <h1>活動列表</h1>
+  <div ref="pageRef" class="event-list-page">
+    <h1 tabindex="-1">活動列表</h1>
     <div v-if="errorMessage" class="load-error">
       <el-alert :title="errorMessage" type="error" :closable="false" show-icon />
-      <el-button class="load-retry" @click="handleRetry">重試</el-button>
+      <el-button class="load-retry" @click="(event: MouseEvent) => retryWithFocus(event, handleRetry, findRetryFocusTarget)">重試</el-button>
     </div>
     <el-empty v-if="hasLoadedPage && totalCount === 0" description="目前沒有活動" />
     <div v-else-if="hasLoadedPage || !errorMessage" v-loading="loading" class="event-grid">

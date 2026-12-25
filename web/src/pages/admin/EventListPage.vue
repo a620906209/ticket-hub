@@ -4,6 +4,7 @@ import { getAdminEvents, getVenues } from '../../api/admin'
 import { getTicketTypes } from '../../api/events'
 import type { AdminEventSummary, TicketType } from '../../types/apiResponses'
 import { toErrorMessage } from '../../utils/errors'
+import { useRetryFocus } from '../../composables/useRetryFocus'
 import { formatDateTimeDisplay, formatSalesPeriodDisplay } from '../../utils/compactDateTime'
 import { getSalesStatus } from '../../utils/salesWindow'
 import SalesStatusTag from '../../components/SalesStatusTag.vue'
@@ -153,6 +154,19 @@ async function loadTicketTypesOnExpand(eventId: string): Promise<void> {
   await reloadTicketTypes(eventId).catch(() => undefined)
 }
 
+const { retryWithFocus } = useRetryFocus()
+const pageRef = ref<HTMLElement>()
+
+function retryTicketTypes(event: MouseEvent, eventId: string): Promise<void> {
+  // 依屬性限定同一列；該列已收合時兩者都不存在，焦點不移動
+  const row = `[data-event-id="${eventId}"]`
+  return retryWithFocus(
+    event,
+    () => loadTicketTypesOnExpand(eventId),
+    () => pageRef.value?.querySelector<HTMLElement>(`${row} .ticket-types-retry, .ticket-type-list${row}`),
+  )
+}
+
 function handleExpandChange(row: AdminEventSummary, expandedRows: AdminEventSummary[]): void {
   if (expandedRows.some((expanded) => expanded.id === row.id)) {
     void loadTicketTypesOnExpand(row.id)
@@ -161,7 +175,7 @@ function handleExpandChange(row: AdminEventSummary, expandedRows: AdminEventSumm
 </script>
 
 <template>
-  <div class="admin-event-list-page">
+  <div ref="pageRef" class="admin-event-list-page">
     <div class="header">
       <h1>活動管理</h1>
       <router-link :to="{ name: 'admin-event-create' }">
@@ -190,27 +204,28 @@ function handleExpandChange(row: AdminEventSummary, expandedRows: AdminEventSumm
       </template>
       <el-table-column type="expand">
         <template #default="{ row }">
-          <div v-if="ticketTypesErrorByEvent[row.id]">
+          <div v-if="ticketTypesErrorByEvent[row.id]" :data-event-id="row.id">
             <el-alert :title="ticketTypesErrorByEvent[row.id]" type="error" :closable="false" show-icon />
-            <el-button class="ticket-types-retry" @click="loadTicketTypesOnExpand(row.id)">重試</el-button>
+            <el-button class="ticket-types-retry" @click="(event: MouseEvent) => retryTicketTypes(event, row.id)">重試</el-button>
           </div>
-          <el-table
-            v-else
-            v-loading="ticketTypesLoadingByEvent[row.id]"
-            :data="ticketTypesByEvent[row.id] ?? []"
-            :empty-text="ticketTypesLoadingByEvent[row.id] ? '載入中…' : '尚無票種'"
-          >
-            <el-table-column prop="zoneCode" label="票種名稱／分區代碼" />
-            <el-table-column label="票價">
-              <template #default="{ row: ticketType }">NT$ {{ ticketType.price }}</template>
-            </el-table-column>
-            <el-table-column label="模式">
-              <template #default="{ row: ticketType }">{{ ticketType.requiresSeat ? '座位制' : '計數制' }}</template>
-            </el-table-column>
-            <el-table-column label="可售總量">
-              <template #default="{ row: ticketType }">{{ ticketType.requiresSeat ? '—' : ticketType.availableQuantity }}</template>
-            </el-table-column>
-          </el-table>
+          <div v-else class="ticket-type-list" role="group" aria-label="票種清單" tabindex="-1" :data-event-id="row.id">
+            <el-table
+              v-loading="ticketTypesLoadingByEvent[row.id]"
+              :data="ticketTypesByEvent[row.id] ?? []"
+              :empty-text="ticketTypesLoadingByEvent[row.id] ? '載入中…' : '尚無票種'"
+            >
+              <el-table-column prop="zoneCode" label="票種名稱／分區代碼" />
+              <el-table-column label="票價">
+                <template #default="{ row: ticketType }">NT$ {{ ticketType.price }}</template>
+              </el-table-column>
+              <el-table-column label="模式">
+                <template #default="{ row: ticketType }">{{ ticketType.requiresSeat ? '座位制' : '計數制' }}</template>
+              </el-table-column>
+              <el-table-column label="可售總量">
+                <template #default="{ row: ticketType }">{{ ticketType.requiresSeat ? '—' : ticketType.availableQuantity }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="活動名稱">

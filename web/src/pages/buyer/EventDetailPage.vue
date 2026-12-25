@@ -14,6 +14,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useAdmittedPageTitle } from '../../composables/useAdmittedPageTitle'
 import { useQueueWaitingAnnouncement } from '../../composables/useQueueWaitingAnnouncement'
 import { useCaptcha } from '../../composables/useCaptcha'
+import { useRetryFocus } from '../../composables/useRetryFocus'
 import { useQueueAdmission } from '../../composables/useQueueAdmission'
 import type { EventSeat, EventSummary, QueueStatus, TicketType } from '../../types/apiResponses'
 import type { SelectedSeat } from '../../types/ui'
@@ -67,9 +68,17 @@ const {
   token: captchaToken,
   imageBase64: captchaImageBase64,
   loadError: captchaLoadError,
-  refresh: refreshCaptcha,
+  refresh: loadCaptcha,
 } = useCaptcha()
 const captchaAnswer = ref('')
+// 卸載後才回來的請求不得再排程輪詢或送出後續請求，否則已卸載的頁面會一直打 API。
+let isUnmounted = false
+
+// 換發驗證碼的分支很多，統一在這裡擋掉離開本頁後才到的回應。
+async function refreshCaptcha(): Promise<void> {
+  if (isUnmounted) return
+  await loadCaptcha()
+}
 
 // 實名引導（real-name-verification buyer-web-ui spec）。個人資料查詢結果只用來「提示」，不擋送出：
 // 查詢失敗或過期時誤擋已登記者的代價，比讓後端回 RealNameRequired 再引導更高（design.md 決策 8）。
@@ -187,7 +196,7 @@ const hasAdmissionExpiredDuringStay = ref(false)
 let isAdmissionUsedByOrder = false
 // 結果不明且重新載入也失敗時，之後按「重試」仍要沿用結果不明的訊息，不能改說「已無法購買」。
 let isOrderResultUnknown = false
-// 結果確定為成立或不明的訂單次數：在那之前送出的排隊查詢回 Admitted，不代表資格還沒被用掉。
+// 已有結果（成立、不明或資格不足被拒）的訂單次數：在那之前送出的排隊查詢，回應 Admitted 或失敗都不能採信。
 let settledOrderCount = 0
 const admissionPromptText = computed(() => {
   if (isAdmissionShown.value) {
@@ -471,8 +480,6 @@ let latestLeavingTarget: RouteLocationNormalized | null = null
 let isReloadNeededAfterFailedLeave = false
 // 離頁途中被略過的錯誤退回（例如 403 RealNameRequired）：確認步驟仍可顯示，只靠 canShowConfirmStep 判斷不到。
 let isReturnToSelectionNeededAfterFailedLeave = false
-// 卸載後才回來的請求（下單錯誤分流、輪詢回應）不得再排程輪詢，否則已卸載的頁面會一直打排隊狀態。
-let isUnmounted = false
 onBeforeRouteLeave((to) => {
   hasLeftPage = true
   latestLeavingTarget = to
@@ -486,6 +493,9 @@ function restoreIfLatestLeavingFailed(to: RouteLocationNormalized): void {
   latestLeavingTarget = null
   void resyncAfterFailedLeave()
 }
+// 重新同步結束後要補回的「結果不明」訊息；載入開始時會清掉頂端訊息，所以另外記住。
+let latestUnknownMessageAtTop = ''
+
 // 離頁途中退回選位會被略過（避免取消買家的導覽）；離頁失敗、買家仍在本頁時補做，
 // 否則網址留著 step=confirm，計數票等內容一旦再選就直接跳進確認步驟、甚至能重複下單。
 async function resyncAfterFailedLeave(): Promise<void> {
@@ -495,7 +505,44 @@ async function resyncAfterFailedLeave(): Promise<void> {
   }
   if (!isReloadNeededAfterFailedLeave) return
   isReloadNeededAfterFailedLeave = false
+  if (errorMessage.value.includes(ORDER_RESULT_UNKNOWN_MESSAGE)) latestUnknownMessageAtTop = errorMessage.value
+  // 重新同步途中結帳列消失時，「結果不明」才移到頂端；之後的載入或排隊查詢失敗會把它蓋掉。
+  const stopTrackingMessage = watch(
+    errorMessage,
+    (message) => {
+      if (message.includes(ORDER_RESULT_UNKNOWN_MESSAGE)) latestUnknownMessageAtTop = message
+    },
+    { flush: 'sync' },
+  )
   await loadData()
+  stopTrackingMessage()
+  restoreUnknownOrderMessage(latestUnknownMessageAtTop)
+  latestUnknownMessageAtTop = ''
+}
+
+function dismissPageError(): void {
+  // 買家在重新同步期間關閉的「結果不明」不再補回；關閉其他訊息不影響它。
+  if (errorMessage.value.includes(ORDER_RESULT_UNKNOWN_MESSAGE)) latestUnknownMessageAtTop = ''
+  errorMessage.value = ''
+}
+
+// 載入開始時會清掉頂端訊息，「結果不明」須在載入後補回。期間已重新加入排隊或另下了訂單者，這則訊息已不成立。
+function restoreUnknownOrderMessage(messageBeforeLoad: string): void {
+  if (!isOrderResultUnknown || !messageBeforeLoad.includes(ORDER_RESULT_UNKNOWN_MESSAGE)) return
+
+  const message = messageBeforeLoad.includes(REMOVED_BY_UNKNOWN_ORDER_NOTE)
+    ? `${ORDER_RESULT_UNKNOWN_MESSAGE}${REMOVED_BY_UNKNOWN_ORDER_NOTE}`
+    : ORDER_RESULT_UNKNOWN_MESSAGE
+  if (errorMessage.value.includes(message)) {
+    if (!hasCheckoutArea.value) return
+    errorMessage.value = errorMessage.value.replace(message, '').trim()
+  }
+  // 期間頂端出現的其他錯誤要一起保留，不能被這則覆蓋。
+  if (!hasCheckoutArea.value && errorMessage.value !== '') {
+    errorMessage.value = `${errorMessage.value} ${message}`
+  } else {
+    showCheckoutMessage(message)
+  }
 }
 const removeAfterEachHook = router.afterEach((to, _from, failure) => {
   if (failure) restoreIfLatestLeavingFailed(to)
@@ -662,9 +709,18 @@ async function scrollToFirstSeat(selections: SelectedSeat[]): Promise<void> {
   if (firstButton) scrollSeatAboveCheckoutBar(firstButton)
 }
 
+// 頂端訊息是否來自排隊狀態查詢失敗。不比對文字：沒有 detail 的閘道錯誤，查詢失敗與載入失敗的文字相同。
+let isShowingQueueQueryError = false
+
 function showPageError(message: string): void {
   errorMessage.value = message
   isLoadFailed.value = false
+  isShowingQueueQueryError = false
+}
+
+// 加入排隊成功後，先前查詢失敗的訊息已不適用。
+function clearQueueQueryError(): void {
+  if (isShowingQueueQueryError) errorMessage.value = ''
 }
 
 function stopQueuePolling(): void {
@@ -716,11 +772,15 @@ async function refreshQueueStatusAfterJoining(isJoinConfirmed: boolean): Promise
   return refreshQueueStatus(isJoinConfirmed)
 }
 
-async function queryQueueStatus(isAfterJoining: boolean): Promise<boolean> {
-  const sentJoinCount = joinAttemptSettledCount
+// 重查沿用第一次查詢的 sentJoinCount：它與第一次查詢一樣，之後還有加入後的查詢，失敗時不需要顯示。
+async function queryQueueStatus(isAfterJoining: boolean, sentJoinCount = joinAttemptSettledCount): Promise<boolean> {
   const sentOrderCount = settledOrderCount
+  // 下單有結果前送出的查詢，回應的可能是訂單用掉資格之前的狀態；失敗時下單後則完全沒有結果。
+  // 兩者都改查一次，仍在呼叫端等待的同一個查詢內。
+  const isOutdatedByOrder = () => sentOrderCount !== settledOrderCount && !isUnmounted && authStore.isAuthenticated
   try {
     const latestStatus = await getMyQueueStatus(eventId)
+    if (latestStatus.status === 'Admitted' && isOutdatedByOrder()) return queryQueueStatus(isAfterJoining, sentJoinCount)
     // 仍為已入場代表這次資格沒有被結果不明的訂單用掉，之後到期要照常說明。
     if (latestStatus.status === 'Admitted' && sentOrderCount === settledOrderCount) isAdmissionUsedByOrder = false
     // 下單被拒時頁面頂端已說明資格逾時，不重複顯示。
@@ -735,6 +795,7 @@ async function queryQueueStatus(isAfterJoining: boolean): Promise<boolean> {
     queueStatus.value = latestStatus
     isQueueStatusStale.value = false
   } catch (error) {
+    if (isOutdatedByOrder()) return queryQueueStatus(isAfterJoining, sentJoinCount)
     // 登入失效後頁面已提示登入，查詢失敗的訊息只會蓋掉頂端仍需要看到的「結果不明」。
     if (!authStore.isAuthenticated) return true
     // 等待中的一次查詢失敗不代表失去排隊位置，留在等待畫面繼續查詢。
@@ -747,7 +808,10 @@ async function queryQueueStatus(isAfterJoining: boolean): Promise<boolean> {
     if (sentJoinCount !== joinAttemptSettledCount || isAfterJoining) return false
     // 載入失敗的錯誤附帶「重試」，被這則訊息取代後買家就無法重新載入；重試時會一併查排隊狀態。
     const isShowingLoadError = isLoadFailed.value && errorMessage.value !== ''
-    if (!isShowingLoadError) showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
+    if (!isShowingLoadError) {
+      showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
+      isShowingQueueQueryError = true
+    }
     return false
   }
 
@@ -778,6 +842,7 @@ async function handleJoinQueue(): Promise<void> {
     hasAdmissionExpiredDuringStay.value = false
     isAdmissionUsedByOrder = false
     isOrderResultUnknown = false
+    clearQueueQueryError()
     if (!(await refreshQueueStatusAfterJoining(true))) {
       // 加入 API 回應成功代表已在佇列；若其實已入場，下一次查詢就會更正。
       queueStatus.value = { queueModeEnabled: true, status: 'Waiting', waitingCount: null, admissionExpiresAtUtc: null }
@@ -846,14 +911,25 @@ async function resolveUnknownJoinResult(): Promise<void> {
   }
   isOrderResultUnknown = false
   hasAdmissionExpiredDuringStay.value = false
+  clearQueueQueryError()
 }
 
 function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
+// 下單失敗後、離頁失敗後與「重試」的載入可能重疊，只有最近一次開始的那次可以改寫畫面。
+let latestLoadSequence = 0
+let latestLoad: Promise<boolean> = Promise.resolve(false)
+
 // 回傳座位與票種是否已更新為最新結果；下單失敗後據此決定能否判斷哪些選擇失效。
-async function loadData(): Promise<boolean> {
+// 被較新的載入取代時回傳那一次的結果，呼叫端才不會依舊資料判斷或提早解除送出鎖。
+function loadData(): Promise<boolean> {
+  latestLoad = runLoad(++latestLoadSequence)
+  return latestLoad
+}
+
+async function runLoad(sequence: number): Promise<boolean> {
   let isRefreshed = false
   loading.value = true
   errorMessage.value = ''
@@ -865,6 +941,7 @@ async function loadData(): Promise<boolean> {
       getEventSeats(eventId),
       getTicketTypes(eventId),
     ])
+    if (sequence !== latestLoadSequence) return latestLoad
     if (eventResult.status === 'rejected' && isNotFoundError(eventResult.reason)) {
       event.value = null
       seats.value = []
@@ -879,6 +956,8 @@ async function loadData(): Promise<boolean> {
       ticketTypes.value = (ticketTypesResult as PromiseFulfilledResult<TicketType[]>).value
     }
     isRefreshed = true
+    // 離開本頁後才到的回應：不再查詢排隊與實名狀態。
+    if (isUnmounted) return isRefreshed
 
     if (authStore.isAuthenticated && event.value?.isRealNameRequired) {
       void loadRealNameStatus()
@@ -894,9 +973,10 @@ async function loadData(): Promise<boolean> {
     showPageError(toErrorMessage(error, '載入活動資訊失敗'))
     isLoadFailed.value = true
   } finally {
-    loading.value = false
+    if (sequence === latestLoadSequence) loading.value = false
   }
-  return isRefreshed
+  // 等排隊狀態的期間也可能開始了較新的載入。
+  return sequence === latestLoadSequence ? isRefreshed : latestLoad
 }
 
 function buildCountSelections(): PlaceOrderSelection[] {
@@ -937,6 +1017,15 @@ async function reloadAndRemoveInvalidSelections(): Promise<string> {
   // 重新載入會略過進行中的到期查詢；不等它結束，說明剛放進結帳列就會因畫面改變而被清除。
   await pendingQueueStatusQuery
   return isRefreshed ? removeInvalidSelections(ticketTypeNames) : ''
+}
+
+const { retryWithFocus } = useRetryFocus()
+const pageRef = ref<HTMLElement>()
+
+function findRetryLoadFocusTarget(): HTMLElement | null | undefined {
+  // 依序：仍失敗的重試鈕、載入出的活動標題、找不到活動區塊；後者被下單結果不明訊息取代時改聚焦該訊息
+  const selectors = ['.load-retry', '.info-column h1', '.event-not-found', '.page-error']
+  return selectors.map((selector) => pageRef.value?.querySelector<HTMLElement>(selector)).find(Boolean)
 }
 
 async function handleRetryLoad(): Promise<void> {
@@ -1126,6 +1215,7 @@ async function handleConfirmOrder(): Promise<void> {
     // status 與 title 兩者，title 不符時落入下方一般失敗處理，見 BW-QUEUE-006）。
     if (error instanceof ApiError && error.status === 403 && error.problem?.title === 'QueueAdmissionRequired') {
       showPageError(QUEUE_ADMISSION_REJECTED_MESSAGE)
+      settledOrderCount++
       hasAdmissionExpiredDuringStay.value = false
       await returnToSelectionStep()
       await refreshQueueStatus()
@@ -1191,25 +1281,26 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-loading="loading" class="event-detail-page">
+  <div ref="pageRef" v-loading="loading" class="event-detail-page">
     <el-alert
       v-if="errorMessage"
       class="page-error"
+      tabindex="-1"
       role="alert"
       :title="errorMessage"
       type="error"
       :closable="!isLoadFailed"
       show-icon
       style="margin-bottom: 16px"
-      @close="errorMessage = ''"
+      @close="dismissPageError"
     />
-    <el-button v-if="errorMessage && isLoadFailed" class="load-retry" :disabled="submitting" @click="handleRetryLoad">重試</el-button>
+    <el-button v-if="errorMessage && isLoadFailed" class="load-retry" :disabled="submitting" @click="(event: MouseEvent) => retryWithFocus(event, handleRetryLoad, findRetryLoadFocusTarget)">重試</el-button>
 
     <template v-if="event">
       <div class="layout">
         <aside class="info-column">
           <img v-if="event.posterUrl" :src="event.posterUrl" alt="" class="poster" />
-          <h1>{{ event.title }}</h1>
+          <h1 tabindex="-1">{{ event.title }}</h1>
           <p class="start-at">{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
           <el-button v-if="salesStatus === 'Open' && !showConfirmStep" class="jump-to-purchase" @click="scrollToPurchaseColumn">
             {{ seats.length > 0 ? '前往選位' : '前往購票' }}
@@ -1474,7 +1565,7 @@ onUnmounted(() => {
         </section>
       </div>
     </template>
-    <el-empty v-else-if="!loading && !errorMessage" description="找不到這個活動" />
+    <el-empty v-else-if="!loading && !errorMessage" class="event-not-found" tabindex="-1" description="找不到這個活動" />
   </div>
 </template>
 

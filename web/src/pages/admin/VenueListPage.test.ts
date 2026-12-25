@@ -753,3 +753,126 @@ describe('VenueListPage 建立入口與對話框', () => {
     expect(seatCountOf(wrapper, '場館 N')).toBe('2')
   })
 })
+
+describe('VenueListPage 重試後的焦點', () => {
+  const seats = [{ id: 'seat-1', zoneCode: 'A', seatNumber: '1', rowLabel: null }]
+  const detailOf = (id: string) => ({ id, venueId: 'venue-a', seats })
+
+  beforeEach(() => {
+    vi.mocked(adminApi.getVenues).mockReset()
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
+    vi.mocked(adminApi.getVenueById).mockReset()
+    vi.mocked(adminApi.getVenueById).mockResolvedValue({
+      id: 'venue-a',
+      name: 'Venue A',
+      seatMaps: [{ id: 'map-1', seatCount: 1 }, { id: 'map-2', seatCount: 1 }],
+    })
+    vi.mocked(adminApi.getSeatMapById).mockReset()
+    vi.mocked(adminApi.getSeatMapById).mockRejectedValue(new Error('network'))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  function deferred() {
+    let resolve!: (value: ReturnType<typeof detailOf>) => void
+    const promise = new Promise<ReturnType<typeof detailOf>>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+
+  async function toggleRow(wrapper: VueWrapper, rowIndex: number): Promise<void> {
+    await wrapper.findAll('.seat-map-summary .el-table__expand-icon')[rowIndex]!.trigger('click')
+    await flushPromises()
+  }
+
+  async function mountWithFailedRows(rowCount = 1): Promise<VueWrapper> {
+    const wrapper: VueWrapper = mount(VenueListPage, { attachTo: document.body, global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    await wrapper.find('.venue-table .el-table__row').trigger('click')
+    await flushPromises()
+    for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) await toggleRow(wrapper, rowIndex)
+    expect(wrapper.findAll('.seat-map-retry')).toHaveLength(rowCount)
+    return wrapper
+  }
+
+  async function pressRetry(wrapper: VueWrapper, index = 0): Promise<void> {
+    const button = wrapper.findAll('.seat-map-retry')[index]!
+    ;(button.element as HTMLElement).focus()
+    await button.trigger('click')
+    await flushPromises()
+  }
+
+  it('[AWU-RETRY-FOCUS-001] retrySeatList_WhenFailsAgain_FocusesNewRetryButton', async () => {
+    const wrapper = await mountWithFailedRows()
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+
+    expect(adminApi.getSeatMapById).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(wrapper.find('.seat-map-retry').element)
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+  })
+
+  it('[AWU-RETRY-FOCUS-002] retrySeatList_WhenSucceeds_FocusesSeatListWithoutScrolling', async () => {
+    const wrapper = await mountWithFailedRows()
+    vi.mocked(adminApi.getSeatMapById).mockResolvedValueOnce(detailOf('map-1'))
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
+
+    await pressRetry(wrapper)
+
+    const list = wrapper.find('.seat-detail-list')
+    expect(document.activeElement).toBe(list.element)
+    expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true })
+    expect(list.attributes('role')).toBe('group')
+    expect(list.attributes('aria-label')).toBe('座位清單')
+  })
+
+  it('[AWU-RETRY-FOCUS-003] retrySeatList_WhenFocusMovedWhileWaiting_LeavesFocusThere', async () => {
+    const wrapper = await mountWithFailedRows()
+    const request = deferred()
+    vi.mocked(adminApi.getSeatMapById).mockReturnValueOnce(request.promise)
+    await pressRetry(wrapper)
+    const elsewhere = document.body.appendChild(document.createElement('button'))
+    elsewhere.focus()
+
+    request.resolve(detailOf('map-1'))
+    await flushPromises()
+
+    expect(wrapper.find('.seat-detail-list').exists()).toBe(true)
+    expect(document.activeElement).toBe(elsewhere)
+  })
+
+  it('[AWU-RETRY-FOCUS-003] retrySeatList_WhenRowCollapsedWhileWaiting_DoesNotMoveFocus', async () => {
+    const wrapper = await mountWithFailedRows()
+    const request = deferred()
+    vi.mocked(adminApi.getSeatMapById).mockReturnValueOnce(request.promise)
+    await pressRetry(wrapper)
+    await toggleRow(wrapper, 0)
+
+    request.resolve(detailOf('map-1'))
+    await flushPromises()
+
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('[AWU-RETRY-FOCUS-004] retrySeatList_WhenTwoRowsRetrying_OnlyLatestRowTakesFocus', async () => {
+    const wrapper = await mountWithFailedRows(2)
+    const requestA = deferred()
+    const requestB = deferred()
+    vi.mocked(adminApi.getSeatMapById).mockReturnValueOnce(requestA.promise).mockReturnValueOnce(requestB.promise)
+    await pressRetry(wrapper, 0)
+    // A 列查詢中按鈕已消失，剩下的第一顆是 B 列的
+    await pressRetry(wrapper, 0)
+
+    requestA.resolve(detailOf('map-1'))
+    await flushPromises()
+    expect(wrapper.findAll('.seat-detail-list')).toHaveLength(1)
+    expect(document.activeElement).toBe(document.body)
+
+    requestB.resolve(detailOf('map-2'))
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.findAll('.seat-detail-list')[1]!.element)
+  })
+})
