@@ -22,7 +22,8 @@ export function useQueueWaitingAnnouncement(
         announcement.value = ''
         return
       }
-      const nowMs = Date.now()
+      // 用單調時鐘：系統時間被往回調整時，以時刻相減會讓朗讀長時間停止更新。
+      const nowMs = performance.now()
       if (announcement.value !== '' && nowMs - lastAnnouncedAtMs < MIN_ANNOUNCEMENT_INTERVAL_MS) return
       const waitingCount = getQueueStatus()?.waitingCount ?? null
       announcement.value = waitingCount === null ? '排隊中' : `排隊中，目前前方還有 ${waitingCount} 人等待`
