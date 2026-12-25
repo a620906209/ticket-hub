@@ -60,6 +60,12 @@
 - 模型繫結失敗（JSON 格式錯誤、型別不符、非 nullable 參考型別缺漏或為 null 的隱含必填）由 `InvalidModelStateResponseFactory` 輸出同格式：`title = Validation`、無 `detail`、`traceId` 取 `HttpContext.TraceIdentifier`（不再是 Activity id）。框架內部的鍵會被處理：移除 `$.` 前綴（括號路徑如 `$['x y']` 移除 `$` 後括號段原樣保留）、濾除 action 的 body 參數名稱鍵；只剩這類鍵或本文為空時，訊息列在空字串鍵 `""` 下。
 - 前端 `ApiError.problem.errors` 保留此欄位，但 `ApiError.message` 仍取 `detail`（缺漏、空白或不是字串時改用含狀態碼的通用文字）；目前沒有畫面依 `errors` 逐欄位顯示。
 
+### 前端逾時與結果不明
+
+- 前端逾時由 `web/src/api/httpClient.ts` 設定：查詢（GET）30 秒、寫入（其餘方法）90 秒，含讀取回應內容；換發 Token 與重送各自計時。逾時丟出 `RequestTimeoutError`。寫入高於 nginx 預設的 60 秒，正式環境通常先收到閘道的 504。
+- 寫入操作遇到逾時、網路中斷、502 或 504 時視為**結果不明**（`web/src/utils/errors.ts` 的 `isUnknownResult`）：後端可能已完成，前端不可顯示為失敗，須提示如何確認，也不自動重送。兩個例外：登出不顯示錯誤；換發 Token 逾時或失敗時，原請求確定沒有執行，以登入狀態的錯誤呈現（原請求的 401 或 `SessionRenewalUnavailable`），不視為結果不明。
+- 500 與 503 仍視為失敗：503 由後端的資料庫逾時或前端的 `SessionRenewalUnavailable` 產生。
+
 ### 不一致／待決定
 
 （目前無）

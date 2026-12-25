@@ -16,13 +16,14 @@
 
 ## 活動列表排序
 
-- [ ] `AdminEventsControllerTests` 的 `QueryEvents_WhenStoredStartIsUtc_AllQueryEndpointsReturn200` 與 `QueryEvents_WhenStoredMaxTicketsPerOrderExceedsSystemLimit_ListsStillLoad` 假設新活動在公開列表第 1 頁；排序改變後不再保證，應改用 `/api/events?pageSize=100`。
+- [x] `AdminEventsControllerTests` 的 `QueryEvents_WhenStoredStartIsUtc_AllQueryEndpointsReturn200` 與 `QueryEvents_WhenStoredMaxTicketsPerOrderExceedsSystemLimit_ListsStillLoad` 假設新活動在公開列表第 1 頁；排序改變後不再保證，應改用 `/api/events?pageSize=100`。（2026-12-26 完成，無對應 spec）
 - [x] `query-caching` 主 spec：`QC-EVT-VER-004` 標題寫 v2 但內容是 v3，「回滾」段落仍描述 v2。（2026-12-24 完成，event-card-info）
-- [ ] `scripts/verify-test-evidence.sh mutate` 以 `cp -p` 還原會保留舊時間戳，增量建置可能沿用改壞的 dll，還原後應 `touch`；改動後端檔案時，執行中的 `dotnet watch` 也可能因 hot reload 損壞而回 500，須重啟 `api`。
+- [x] `scripts/verify-test-evidence.sh mutate` 以 `cp -p` 還原會保留舊時間戳，增量建置可能沿用改壞的 dll，還原後應 `touch`；改動後端檔案時，執行中的 `dotnet watch` 也可能因 hot reload 損壞而回 500，須重啟 `api`。（2026-12-26 完成，無對應 spec：還原後更新修改時間並補測試；`dotnet watch` 損壞時仍須手動重啟 `api`）
 
 ## 測試穩定性
 
-- [ ] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch` 在一次前端全套中失敗、重跑通過，當次沒有留下斷言訊息。先保留完整失敗輸出再查原因；`expect(vi.getTimerCount()).toBe(0)` 會計入同頁其他元件留下的計時器，是優先懷疑對象（未證實）。2026-12-26 同檔 `[BW-PAY-REMINDER-002]` 也在全套與型別檢查、建置同時執行時逾時 5000ms 一次，單獨重跑通過。
+- [x] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch` 在一次前端全套中失敗、重跑通過，當次沒有留下斷言訊息。先保留完整失敗輸出再查原因；`expect(vi.getTimerCount()).toBe(0)` 會計入同頁其他元件留下的計時器，是優先懷疑對象（未證實）。2026-12-26 同檔 `[BW-PAY-REMINDER-002]` 也在全套與型別檢查、建置同時執行時逾時 5000ms 一次，單獨重跑通過。（2026-12-26 完成，無對應 spec：以臨時測試重現——前面案例以真實時鐘掛載且沒卸載的頁面，倒數每秒重排，在假時鐘期間觸發就會多一個假計時器；改為每個案例結束後自動卸載。`BW-PAY-REMINDER-002` 的逾時未重現、原因未解，另列下一項）
+- [ ] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-002]` 在全套與型別檢查、建置同時執行時曾逾時 5000ms 一次。2026-12-26 重跑 24 次未重現，推測是負載過高（未證實）；再次發生時保留完整輸出再追查。
 
 ## 排隊
 
@@ -58,7 +59,7 @@
 
 ## 座位圖分排
 
-- [ ] 既有座位圖沒有編輯端點，無法補上排；需要時得另建座位圖或新增編輯功能。
+- [ ] 既有座位圖沒有編輯端點，無法補上排；需要時得另建座位圖或新增編輯功能。（2026-12-26 評估：屬新功能，須先決定已被活動引用的座位圖能否修改、已建立的活動座位是否同步，另開 change 處理；目前以另建座位圖替代）
 - [ ] `zoneCode`、`seatNumber`、`rowLabel` 含 `\u0000` 時會通過驗證，寫入 PostgreSQL 才失敗並回 500（前兩者為既有行為）；應在驗證層拒絕，並一併檢查其他文字欄位。
 
 ## 座位按鈕尺寸
@@ -95,8 +96,8 @@
 - [x] 換發 Token 期間登出，換發完成後會恢復登入狀態（讀碼發現、既有行為）。（2026-12-26 完成，auth-session-continuity）
 - [x] 下單前已送出的排隊狀態查詢，若在結果不明後才回 `Admitted`，之後可能誤顯示「入場資格已到期」（時間窗極窄）。
 - [ ] 補測試：結果不明後、重新查詢途中切換訂單（等待排隊畫面與離頁已於 `queue-status-resilience` 補上）。
-- [ ] 補瀏覽器實測：登入後以真實後端驗證下單與付款逾時並核對 DB；核銷、登入、註冊、實名、後台與主辦方頁的結果不明只有元件測試。
-- [ ] `docs/api-conventions.md` 補上前端逾時（查詢 30 秒、寫入 90 秒）與 502／504 視為結果不明。
+- [ ] 結果不明的真實後端實測，步驟見下方「真實測試」。
+- [x] `docs/api-conventions.md` 補上前端逾時（查詢 30 秒、寫入 90 秒）與 502／504 視為結果不明。（2026-12-26 完成，無對應 spec）
 
 ## 活動載入與重試焦點（event-load-race-and-retry-focus 審查提出）
 
@@ -120,3 +121,25 @@
 - [ ] 同一分頁恢復登入與換發重疊、另一方先成功時，可能誤顯示恢復登入失敗（審查讀碼推論）。
 - [ ] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。
 - [ ] 在帶 `redirect` 的登入頁登出會丟失返回位置，且要等撤銷請求結束才導頁（審查讀碼發現、既有行為）。
+
+## 真實測試
+
+自動化測試以假回應涵蓋以下情境；以真實後端跑完整流程須登入買家與後台帳號，並在請求途中暫停後端，目前未自動化，須人工執行。登入的圖形驗證碼可照常輸入，或在本機 `docker-compose.override.yml` 的 `api.environment` 設定 `Captcha__VerificationMode: AcceptAny` 後重建 `api` 容器（只寫在 `.env` 不會生效；Production 禁止）。
+
+- [ ] 下單、付款、取消結果不明（逾時）
+  1. 啟動全部服務，以買家帳號登入，開啟販售中的活動並選好座位，停在確認步驟。
+  2. 執行 `docker compose pause api`，按「確認訂單」。按鈕維持處理中約 90 秒，接著回到選位步驟並重新載入（最多再 30 秒），合計約 120 秒後顯示「未收到下單結果，訂單可能已成立…」，不可顯示為失敗。看到訊息之前不要恢復 `api`，否則付款與取消可能在重新查詢時就得到實際結果，測不到這個情況。
+  3. 看到訊息後執行 `docker compose unpause api`，到「我的訂單」查看，並查詢最近的訂單、狀態與票券張數，兩邊應一致（訂單可能成立，也可能沒有）。`Status` 為 0＝待付款、1＝已付款、2＝已取消；「已過期」只在讀取時推導，逾期未清理的訂單在資料庫仍為 0：
+     ```bash
+     echo 'select o."Id", o."CreatedAtUtc", o."Status", count(t."Id") as tickets from "Orders" o left join "OrderItems" i on i."OrderId" = o."Id" left join "Tickets" t on t."OrderItemId" = i."Id" group by o."Id" order by o."CreatedAtUtc" desc limit 5;' | docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+     ```
+  4. 對待付款訂單的「確認付款」與「取消訂單」重複步驟 2、3（同樣約 120 秒後才有訊息）。重新整理後的狀態應與資料庫一致；已付款的訂單票券張數等於購買張數，沒有重複出票。
+- [ ] 閘道逾時（504）：以正式的 nginx 映像轉送到開發環境的 `api`。2026-12-26 已確認暫停 `api` 時，經這個 nginx 的寫入請求 60 秒後得到 504；瀏覽器畫面尚未驗證。
+  1. 建置並啟動（Git Bash 須先執行 `export MSYS_NO_PATHCONV=1`）：
+     ```bash
+     docker build -f deploy/web.Dockerfile --build-context deploy=deploy -t projectc-verify/web:test web
+     docker run -d --rm --name projectc-gateway-check --network projectc_default -p 127.0.0.1:15180:8080 projectc-verify/web:test
+     ```
+  2. 開啟 `http://localhost:15180`，重複上一項的步驟。寫入約 60 秒後得到 504，加上重新載入最多 30 秒，合計約 90 秒後顯示與逾時相同的訊息。
+  3. 結束後執行 `docker stop projectc-gateway-check`，並確認 `api` 已恢復。
+- [ ] 核銷、登入、註冊、實名登記、申請主辦方、切換主辦方、審核主辦方、建立場館／座位圖／活動／票種：各自在送出前暫停 `api`，約 90 秒後（會先重新查詢的頁面最多再加 30 秒）確認顯示「未收到…結果」的專屬訊息，看到訊息後才恢復，再依訊息的指示確認實際結果。
