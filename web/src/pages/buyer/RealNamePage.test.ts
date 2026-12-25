@@ -310,6 +310,21 @@ describe('RealNamePage 實名資料頁', () => {
     expect(page.find('[data-testid="registered-real-name"]').text()).toBe('王小明')
   })
 
+  it.each([
+    ['protocol-relative', '//evil.example.com'],
+    ['反斜線', '/\\evil.example.com'],
+    ['夾帶 tab', '/\t/evil.example.com'],
+  ])('[BW-AUTH-REDIRECT-006] confirm_WhenRedirectUnsafe_StaysOnPage（%s）', async (_kind, redirect) => {
+    routeQuery.redirect = redirect
+    const page = await mountPage()
+    await fillAndSubmit(page)
+
+    await confirmRegistration(page)
+
+    expect(pushMock.mock.calls).toEqual([])
+    expect(page.find('[data-testid="registered-real-name"]').text()).toBe('王小明')
+  })
+
   it('[BW-RN-PAGE-010] 姓名含 HTML 標籤時以文字顯示，不產生 img 元素', async () => {
     const maliciousName = '<img src=x onerror=alert(1)>'
     vi.mocked(membersApi.getMyProfile).mockResolvedValue(registeredProfile(maliciousName))

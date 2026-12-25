@@ -9,12 +9,18 @@ import { useAuthStore } from '../stores/auth'
 import * as organizersApi from '../api/organizers'
 import * as eventsApi from '../api/events'
 import * as membersApi from '../api/members'
+import * as authApi from '../api/auth'
+import * as captchaApi from '../api/captcha'
 import type { MemberProfile } from '../types/apiResponses'
 
 vi.mock('../api/organizers')
 // 買家端首頁（活動列表）會在 RouterView 內實際渲染並呼叫 API，mock 掉避免打出真實請求。
 vi.mock('../api/events')
 vi.mock('../api/members')
+vi.mock('../api/auth')
+vi.mock('../api/captcha')
+// 註冊、登入串接案例最後會回到活動詳情頁；只需確認導向，不需要真的載入詳情頁。
+vi.mock('../pages/buyer/EventDetailPage.vue', () => ({ default: { render: () => null } }))
 
 // decodeJwtPayload 只做 base64url decode + JSON.parse，不驗證簽章，見 utils/jwt.ts。
 // 刻意不帶 OrganizerId claim：驗證入口不要求已切換 Organizer（BW-ADMIN-ENTRY-001）。
@@ -191,11 +197,68 @@ describe('BuyerLayout 未登入時的「登入」連結', { timeout: 30_000 }, (
   })
 
   // 只驗證頂列連結，內容頁以 stub 取代，避免各頁面自行呼叫 API
-  async function readLoginLinkAt(path: string): Promise<string | undefined> {
+  async function readHeaderLinkAt(path: string, text: '登入' | '註冊'): Promise<string | undefined> {
     await router.push(path)
     wrapper = mount(BuyerLayout, { global: { plugins: [ElementPlus, router], stubs: { RouterView: true } } })
-    return wrapper.findAll('.buyer-actions a').find((link) => link.text() === '登入')?.attributes('href')
+    return wrapper.findAll('.buyer-actions a').find((link) => link.text() === text)?.attributes('href')
   }
+
+  const readLoginLinkAt = (path: string) => readHeaderLinkAt(path, '登入')
+
+  it.each([
+    ['活動頁帶目前網址', '/events/event-1', '/register?redirect=/events/event-1'],
+    ['登入頁沿用既有 redirect', '/login?redirect=/orders', '/register?redirect=/orders'],
+    ['註冊頁沿用既有 redirect', '/register?redirect=/orders', '/register?redirect=/orders'],
+    ['首頁不帶', '/', '/register'],
+  ])('[BW-AUTH-REDIRECT-002][BW-AUTH-REDIRECT-003] registerLink_%s', async (_label, path, expected) => {
+    expect(await readHeaderLinkAt(path, '註冊')).toBe(expected)
+  })
+
+  it.each([
+    ['登入頁', '/login?redirect=//evil.example.com'],
+    ['註冊頁', '/register?redirect=//evil.example.com'],
+  ])('[BW-AUTH-REDIRECT-005] headerLinks_WhenRedirectUnsafe_DropIt（%s）', async (_label, path) => {
+    expect(await readHeaderLinkAt(path, '註冊')).toBe('/register')
+    const loginLink = wrapper!.findAll('.buyer-actions a').find((link) => link.text() === '登入')
+    expect(loginLink?.attributes('href')).toBe('/login')
+  })
+
+  it('[BW-AUTH-REDIRECT-001] registerThenLogin_FromEventPage_ReturnsToThatEvent', async () => {
+    localStorage.clear()
+    vi.mocked(captchaApi.getCaptcha).mockReset().mockResolvedValue({ token: 'captcha-token', imageBase64: 'image' })
+    vi.mocked(authApi.register).mockReset().mockResolvedValue({ id: 'member-1' })
+    vi.mocked(authApi.login).mockReset().mockResolvedValue({ accessToken: ACCESS_TOKEN_WITHOUT_ORGANIZER, refreshToken: 'refresh-1' })
+    vi.mocked(authApi.getMyProfile).mockReset().mockResolvedValue({
+      id: '1', email: 'user@example.com', displayName: '買家', role: 'Member', isActive: true,
+      hasRegisteredRealName: false, realName: null, nationalIdLast4Masked: null,
+    })
+    await router.push('/events/event-1')
+    wrapper = mount(RouterView, { global: { plugins: [ElementPlus, router] }, attachTo: document.body })
+    await flushPromises()
+
+    async function submitFormOn(heading: string, values: Record<string, string>): Promise<void> {
+      await vi.waitFor(() => expect(wrapper!.find('h1').text()).toBe(heading))
+      await flushPromises()
+      for (const [selector, value] of Object.entries(values)) await wrapper!.find(selector).setValue(value)
+      await wrapper!.find('form').trigger('submit')
+    }
+
+    await wrapper.findAll('.buyer-actions a').find((link) => link.text() === '註冊')!.trigger('click')
+    await submitFormOn('註冊', {
+      'input[autocomplete="username"]': 'user@example.com',
+      'input[maxlength="100"]': '買家',
+      'input[autocomplete="new-password"]': 'Password123',
+      'input[maxlength="16"]': 'TEST',
+    })
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
+    await submitFormOn('登入', {
+      'input[autocomplete="username"]': 'user@example.com',
+      'input[autocomplete="current-password"]': 'Password123',
+      'input[maxlength="16"]': 'TEST',
+    })
+
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/events/event-1'))
+  })
 
   it.each([
     ['活動頁帶目前網址', '/events/event-1', '/login?redirect=/events/event-1'],

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import RegisterPage from './RegisterPage.vue'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
@@ -10,7 +10,9 @@ vi.mock('../../api/captcha')
 vi.mock('../../api/auth')
 
 const pushMock = vi.fn()
+let mockRouteQuery: Record<string, string> = {}
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: mockRouteQuery }),
   useRouter: () => ({ push: pushMock }),
 }))
 
@@ -23,7 +25,7 @@ const UNKNOWN_RESULT_ERRORS: Array<[string, unknown]> = [
 
 function mountPage() {
   return mount(RegisterPage, {
-    global: { plugins: [ElementPlus], stubs: { RouterLink: true } },
+    global: { plugins: [ElementPlus], stubs: { RouterLink: RouterLinkStub } },
   })
 }
 
@@ -41,6 +43,7 @@ describe('RegisterPage', () => {
   beforeEach(() => {
     vi.mocked(authApi.register).mockReset()
     pushMock.mockReset()
+    mockRouteQuery = {}
     vi.mocked(captchaApi.getCaptcha).mockReset()
     vi.mocked(captchaApi.getCaptcha).mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'base64-image-1' })
   })
@@ -62,7 +65,21 @@ describe('RegisterPage', () => {
     await fillAndSubmit(wrapper)
 
     expect(authApi.register).toHaveBeenCalledWith('user@example.com', 'Password123', 'Alice', 'captcha-token-1', 'TEST')
-    expect(pushMock).toHaveBeenCalledWith('/login')
+    expect(pushMock).toHaveBeenCalledWith({ name: 'login', query: {} })
+  })
+
+  it.each([
+    ['安全值沿用', '/events/event-1', { redirect: '/events/event-1' }],
+    ['不安全值不沿用', '//evil.example.com', {}],
+  ])('[BW-AUTH-REDIRECT-001][BW-AUTH-REDIRECT-005] loginLinkAndSuccessNavigation_%s', async (_label, redirect, query) => {
+    mockRouteQuery = { redirect }
+    vi.mocked(authApi.register).mockResolvedValue({ id: 'member-1' })
+    const wrapper = mountPage()
+
+    expect(wrapper.findComponent(RouterLinkStub).props('to')).toEqual({ name: 'login', query })
+    await fillAndSubmit(wrapper)
+
+    expect(pushMock.mock.calls).toEqual([[{ name: 'login', query }]])
   })
 
   // CAPTCHA-BW-002：驗證碼錯誤時顯示提示且自動換發。
@@ -143,14 +160,44 @@ describe('RegisterPage', () => {
     },
   )
 
-  it('[WRT-UNKNOWN-002] submit_WhenServerRepliesFailure_KeepsMessageAndCaptcha', async () => {
-    vi.mocked(authApi.register).mockRejectedValue(new ApiError(500, null))
+  function fieldValues(wrapper: ReturnType<typeof mount>) {
+    const value = (selector: string, index = 0) => (wrapper.findAll(selector)[index].element as HTMLInputElement).value
+    return {
+      email: value('input[type="email"]'),
+      password: value('input[type="password"]'),
+      displayName: value('input[type="text"]', 0),
+      captchaAnswer: value('input[type="text"]', 1),
+    }
+  }
+
+  const FILLED = { email: 'user@example.com', password: 'Password123', displayName: 'Alice' }
+
+  it.each([
+    [409, '此 Email 已被註冊'],
+    [500, 'API 請求失敗（狀態碼 500）'],
+  ])('[BW-AUTH-CAPTCHA-001][WRT-UNKNOWN-002] submit_WhenServerReplies%s_KeepsMessageAndRenewsCaptcha', async (status, message) => {
+    vi.mocked(authApi.register).mockRejectedValue(new ApiError(status, status === 500 ? null : { status, detail: message }))
     const wrapper = mountPage()
 
     await fillAndSubmit(wrapper)
 
-    expect(wrapper.text()).toContain('API 請求失敗（狀態碼 500）')
-    expect((wrapper.findAll('input[type="text"]')[1].element as HTMLInputElement).value).toBe('TEST')
+    expect(wrapper.text()).toContain(message)
+    expect(fieldValues(wrapper)).toEqual({ ...FILLED, captchaAnswer: '' })
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [429, { status: 429, title: 'TooManyRequests', detail: '請稍後再試' }, '請稍後再試'],
+    [400, { status: 400, title: 'Validation', detail: 'Email 格式不正確' }, 'Email 格式不正確'],
+  ])('[BW-AUTH-CAPTCHA-002] submit_WhenRejectedBeforeCaptchaUsed_KeepsCaptcha（%s）', async (status, problem, message) => {
+    vi.mocked(authApi.register).mockRejectedValue(new ApiError(status, problem))
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.text()).toContain(message)
+    expect(fieldValues(wrapper)).toEqual({ ...FILLED, captchaAnswer: 'TEST' })
     expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(1)
   })
 })

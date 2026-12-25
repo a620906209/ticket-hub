@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import * as authApi from '../api/auth'
 import { ApiError, configureHttpClientAuth, configureHttpClientRefresh } from '../api/httpClient'
+import type { RefreshOutcome } from '../api/httpClient'
 import { decodeJwtPayload } from '../utils/jwt'
 import type { MemberProfile } from '../types/apiResponses'
 
@@ -25,6 +26,12 @@ export const useAuthStore = defineStore('auth', () => {
   // bootstrap 遇到網路錯誤/5xx 等非預期錯誤時設為 true，代表「還不確定是否登入」而非「確定未登入」（見設計文件決策 5）。
   const bootstrapError = ref(false)
 
+  // 換發或恢復的回應可能晚於登出、登入；序號讓這些作廢的結果認得出來。
+  // 另一個分頁的操作不會改到序號，所以同時比對保存的 Refresh Token。
+  let sessionEpoch = 0
+  // 只計登出：尚未完成的登入要以期間發生的登出為準
+  let logoutCount = 0
+
   const isAuthenticated = computed(() => accessToken.value !== null && member.value !== null)
   const isAdmin = computed(() => member.value?.role === 'Admin')
 
@@ -45,57 +52,139 @@ export const useAuthStore = defineStore('auth', () => {
     member.value = null
   }
 
-  async function login(email: string, password: string, captchaToken: string, captchaAnswer: string): Promise<void> {
-    const tokens = await authApi.login(email, password, captchaToken, captchaAnswer)
-    accessToken.value = tokens.accessToken
+  async function revokeRefreshToken(token: string): Promise<void> {
     try {
-      member.value = await authApi.getMyProfile()
+      await authApi.logout(token)
+    } catch {
+      // best-effort：本地已不使用這個 Token，撤銷失敗（網路中斷、併發衝突 409 等）不影響畫面，也不阻擋導向登入頁（見設計文件決策 5）。
+    }
+  }
+
+  async function login(email: string, password: string, captchaToken: string, captchaAnswer: string): Promise<void> {
+    const logoutCountAtStart = logoutCount
+    const isCancelled = () => logoutCount !== logoutCountAtStart
+
+    function cancelLogin(issuedTokens: string[]): never {
+      for (const token of issuedTokens) void revokeRefreshToken(token)
+      // detail 必須帶，否則畫面只會顯示通用的狀態碼訊息
+      throw new ApiError(409, { status: 409, title: 'LoginCancelled', detail: '登入期間已登出，請重新登入。' })
+    }
+
+    const tokens = await authApi.login(email, password, captchaToken, captchaAnswer)
+    if (isCancelled()) cancelLogin([tokens.refreshToken])
+
+    // 先移除舊 Token：會員資料查詢期間若有換發或恢復，不可換回先前帳號
+    sessionEpoch++
+    const previousRefreshToken = getStoredRefreshToken()
+    clearStoredRefreshToken()
+    const issuedTokens = previousRefreshToken ? [tokens.refreshToken, previousRefreshToken] : [tokens.refreshToken]
+
+    accessToken.value = tokens.accessToken
+    let profile: MemberProfile
+    try {
+      profile = await authApi.getMyProfile()
     } catch (error) {
+      if (isCancelled()) cancelLogin(issuedTokens)
       // 留著 token 的話，畫面停在登入頁、重新整理卻已登入，共用電腦上的下一位使用者可取得帳號。
       clearSession()
       clearStoredRefreshToken()
       throw error
     }
+    if (isCancelled()) cancelLogin(issuedTokens)
+
+    // 查詢期間的恢復或換發可能清掉了登入狀態，以這次登入的結果為準
+    accessToken.value = tokens.accessToken
+    member.value = profile
     // 查詢成功後才寫入：查詢途中關閉或重新整理分頁也不會留下登入狀態。
     storeRefreshToken(tokens.refreshToken)
+    bootstrapError.value = false
   }
 
   async function logout(): Promise<void> {
+    sessionEpoch++
+    logoutCount++
     const refreshToken = getStoredRefreshToken()
     clearSession()
     clearStoredRefreshToken()
-    if (refreshToken) {
-      try {
-        await authApi.logout(refreshToken)
-      } catch {
-        // best-effort：本地登入狀態已經清空，後端登出呼叫失敗（網路中斷、併發衝突 409 等）不阻擋導向登入頁（見設計文件決策 5）。
-      }
-    }
+    if (refreshToken) await revokeRefreshToken(refreshToken)
   }
 
   /**
-   * 給 httpClient 401 攔截器（single-flight 換發）使用：任何失敗都視為登入失效，
-   * 清空狀態並回傳 false。與 bootstrapAsync() 分開實作，因為 bootstrap 需要區分
-   * 預期／非預期錯誤（見 bootstrapAsync 內的邏輯與設計文件決策 5），這裡不需要。
+   * 給 httpClient 401 攔截器（single-flight 換發）使用。只有換發或會員資料查詢明確回應 401／404
+   * 才清除登入狀態；網路、逾時、5xx 等暫時失敗保留 Refresh Token，讓之後的請求可以再試。
    */
-  async function refreshSession(): Promise<boolean> {
+  function isSessionRejected(error: unknown): boolean {
+    return error instanceof ApiError && (error.status === 401 || error.status === 404)
+  }
+
+  function rejectSession(): 'rejected' {
+    clearSession()
+    clearStoredRefreshToken()
+    return 'rejected'
+  }
+
+  function isSessionSwitched(epochAtStart: number): boolean {
+    return sessionEpoch !== epochAtStart
+  }
+
+  // 啟動時的查詢失敗需要提示使用者重試，請求途中的換發則不需要，因此「已換發但查不到會員資料」另成一種結果。
+  // `stale` 代表期間登出、登入或另一個分頁改了 Token，這次結果不可再改動登入狀態。
+  async function renewSession(refreshToken: string): Promise<RefreshOutcome | 'renewed-without-profile' | 'stale'> {
+    const epochAtStart = sessionEpoch
+    let expectedToken = refreshToken
+    const isSuperseded = () => isSessionSwitched(epochAtStart) || getStoredRefreshToken() !== expectedToken
+
+    let issuedToken: string
+    try {
+      const tokens = await authApi.refresh(refreshToken)
+      issuedToken = tokens.refreshToken
+      if (!isSuperseded()) {
+        accessToken.value = tokens.accessToken
+        storeRefreshToken(issuedToken)
+        expectedToken = issuedToken
+      }
+    } catch (error) {
+      if (isSuperseded()) return 'stale'
+      return isSessionRejected(error) ? rejectSession() : 'unavailable'
+    }
+
+    // 作廢時新 Token 不會被任何地方使用，撤銷它
+    const discard = (): 'stale' => {
+      void revokeRefreshToken(issuedToken)
+      return 'stale'
+    }
+    if (isSuperseded()) return discard()
+
+    let profile: MemberProfile
+    try {
+      profile = await authApi.getMyProfile()
+    } catch (error) {
+      if (isSuperseded()) return discard()
+      // 新的 Token 已經取得，暫時查不到會員資料時沿用原本的資料
+      return isSessionRejected(error) ? rejectSession() : 'renewed-without-profile'
+    }
+    if (isSuperseded()) return discard()
+    member.value = profile
+    return 'renewed'
+  }
+
+  async function refreshSession(): Promise<RefreshOutcome> {
     const refreshToken = getStoredRefreshToken()
     if (!refreshToken) {
       clearSession()
-      return false
+      return 'rejected'
     }
 
-    try {
-      const tokens = await authApi.refresh(refreshToken)
-      accessToken.value = tokens.accessToken
-      storeRefreshToken(tokens.refreshToken)
-      member.value = await authApi.getMyProfile()
-      return true
-    } catch {
-      clearSession()
-      clearStoredRefreshToken()
-      return false
+    const epochAtStart = sessionEpoch
+    const outcome = await renewSession(refreshToken)
+    if (outcome === 'stale') {
+      // 仍保存著 Token（可能是別的帳號的）：不重試原請求，也不讓頁面當成登入失效
+      if (getStoredRefreshToken() !== null) return 'unavailable'
+      // 另一個分頁登出；本分頁自己登出或登入時，狀態由該流程處理
+      if (!isSessionSwitched(epochAtStart)) clearSession()
+      return 'rejected'
     }
+    return outcome === 'renewed-without-profile' ? 'renewed' : outcome
   }
 
   /**
@@ -110,21 +199,16 @@ export const useAuthStore = defineStore('auth', () => {
       return
     }
 
-    try {
-      const tokens = await authApi.refresh(refreshToken)
-      accessToken.value = tokens.accessToken
-      storeRefreshToken(tokens.refreshToken)
-      member.value = await authApi.getMyProfile()
-    } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 404)) {
-        // 預期錯誤：refresh token 已失效，或 /members/me 查不到會員資料，視為未登入。
-        clearSession()
-        clearStoredRefreshToken()
-      } else {
-        // 非預期錯誤（網路中斷、逾時、5xx）：保留 refresh token，可能只是這次請求失敗。
-        clearSession()
-        bootstrapError.value = true
-      }
+    const epochAtStart = sessionEpoch
+    const outcome = await renewSession(refreshToken)
+    if (outcome === 'unavailable' || outcome === 'renewed-without-profile') {
+      // 非預期錯誤（網路中斷、逾時、5xx）：保留 refresh token，可能只是這次請求失敗。
+      clearSession()
+      bootstrapError.value = true
+    } else if (outcome === 'stale' && !isSessionSwitched(epochAtStart)) {
+      // 另一個分頁換了 Token 就提示重試；另一個分頁登出則視為未登入
+      if (getStoredRefreshToken() !== null) bootstrapError.value = true
+      else clearSession()
     }
   }
 

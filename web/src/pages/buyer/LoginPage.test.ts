@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import LoginPage from './LoginPage.vue'
@@ -11,7 +11,8 @@ vi.mock('../../api/captcha')
 vi.mock('../../api/auth')
 
 const pushMock = vi.fn()
-let mockRouteQuery: Record<string, string> = {}
+let mockRouteQuery: Record<string, string | string[]> = {}
+let mockIsAdmin = false
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: mockRouteQuery }),
   useRouter: () => ({ push: pushMock }),
@@ -29,7 +30,7 @@ vi.mock('../../stores/auth', async (importOriginal) => {
         : {
             login: loginMock,
             get isAdmin() {
-              return false
+              return mockIsAdmin
             },
           },
   }
@@ -45,7 +46,7 @@ const UNKNOWN_LOGIN_MESSAGE = '未收到登入結果，請輸入新的驗證碼�
 
 function mountPage() {
   return mount(LoginPage, {
-    global: { plugins: [ElementPlus], stubs: { RouterLink: true } },
+    global: { plugins: [ElementPlus], stubs: { RouterLink: RouterLinkStub } },
   })
 }
 
@@ -64,10 +65,46 @@ describe('LoginPage', () => {
     loginMock.mockReset()
     pushMock.mockReset()
     mockRouteQuery = {}
+    mockIsAdmin = false
     authStoreMode.isReal = false
     localStorage.clear()
     vi.mocked(captchaApi.getCaptcha).mockReset()
     vi.mocked(captchaApi.getCaptcha).mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'base64-image-1' })
+  })
+
+  const UNSAFE_REDIRECTS: Array<[string, string | string[]]> = [
+    ['protocol-relative', '//evil.example.com'],
+    ['反斜線', '/\\evil.example.com'],
+    ['絕對網址', 'https://evil.example.com'],
+    ['夾帶 tab', '/\t/evil.example.com'],
+    ['夾帶換行', '/\n/evil.example.com'],
+    ['重複參數', ['/orders', '/orders']],
+  ]
+
+  describe.each([
+    ['一般會員', false, '/'],
+    ['平台管理員', true, '/admin'],
+  ])('不安全的 redirect（%s）', (_role, isAdmin, expected) => {
+    it.each(UNSAFE_REDIRECTS)('[BW-AUTH-REDIRECT-004] submit_WhenRedirectUnsafe_GoesToRoleHome（%s）', async (_kind, redirect) => {
+      mockRouteQuery = { redirect }
+      mockIsAdmin = isAdmin
+      const wrapper = mountPage()
+
+      await fillAndSubmit(wrapper)
+
+      expect(pushMock.mock.calls).toEqual([[expected]])
+    })
+  })
+
+  it.each([
+    ['安全值沿用', '/events/event-1', { redirect: '/events/event-1' }],
+    ['不安全值不沿用', '//evil.example.com', {}],
+  ])('[BW-AUTH-REDIRECT-002][BW-AUTH-REDIRECT-005] registerLink_%s', (_label, redirect, query) => {
+    mockRouteQuery = { redirect }
+
+    const wrapper = mountPage()
+
+    expect(wrapper.findComponent(RouterLinkStub).props('to')).toEqual({ name: 'register', query })
   })
 
   it('LRL-009：登入因請求頻率限制被拒絕（429）時，顯示友善提示，不顯示後端原始 title 字串', async () => {
@@ -213,14 +250,81 @@ describe('LoginPage', () => {
     expect(localStorage.getItem('ticketing.refreshToken')).toBeNull()
   })
 
-  it('[WRT-UNKNOWN-002] submit_WhenServerRepliesFailure_KeepsMessageAndCaptcha', async () => {
-    loginMock.mockRejectedValue(new ApiError(500, null))
+  it('[BW-AUTH-UNKNOWN-004] submit_WhenProfileQueryReplies500_RenewsCaptchaAndKeepsNoToken', async () => {
+    authStoreMode.isReal = true
+    setActivePinia(createPinia())
+    vi.mocked(authApi.login).mockReset().mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+    vi.mocked(authApi.getMyProfile).mockReset().mockRejectedValue(new ApiError(500, null))
     const wrapper = mountPage()
 
     await fillAndSubmit(wrapper)
 
     expect(wrapper.text()).toContain('API 請求失敗（狀態碼 500）')
-    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('TEST')
+    expect((wrapper.find('input[type="text"]').element as HTMLInputElement).value).toBe('')
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem('ticketing.refreshToken')).toBeNull()
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it('[BW-RENEW-014] submit_WhenLoggedOutDuringLogin_ShowsCancelledMessageWithoutNavigating', async () => {
+    authStoreMode.isReal = true
+    setActivePinia(createPinia())
+    let respondProfile!: () => void
+    vi.mocked(authApi.login).mockReset().mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+    vi.mocked(authApi.logout).mockReset().mockResolvedValue(undefined)
+    vi.mocked(authApi.getMyProfile)
+      .mockReset()
+      .mockReturnValue(
+        new Promise((resolve) => {
+          respondProfile = () => resolve({ id: 'm1', role: 'Member' } as Awaited<ReturnType<typeof authApi.getMyProfile>>)
+        }),
+      )
+    const wrapper = mountPage()
+    await fillAndSubmit(wrapper)
+    const { useAuthStore } = await import('../../stores/auth')
+
+    await useAuthStore().logout()
+    respondProfile()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('登入期間已登出，請重新登入。')
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(localStorage.getItem('ticketing.refreshToken')).toBeNull()
+  })
+
+  function fieldValue(wrapper: ReturnType<typeof mount>, selector: string) {
+    return (wrapper.find(selector).element as HTMLInputElement).value
+  }
+
+  it.each([
+    [401, '帳號或密碼錯誤'],
+    [403, '帳號已停用'],
+    [500, 'API 請求失敗（狀態碼 500）'],
+  ])('[BW-AUTH-CAPTCHA-001][WRT-UNKNOWN-002] submit_WhenServerReplies%s_KeepsMessageAndRenewsCaptcha', async (status, message) => {
+    loginMock.mockRejectedValue(new ApiError(status, status === 500 ? null : { status, detail: message }))
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.text()).toContain(message)
+    expect(fieldValue(wrapper, 'input[type="text"]')).toBe('')
+    expect(fieldValue(wrapper, 'input[type="email"]')).toBe('user@example.com')
+    expect(fieldValue(wrapper, 'input[type="password"]')).toBe('Password123')
+    expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(2)
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [429, { status: 429, title: 'TooManyRequests' }, '登入嘗試過於頻繁，請稍後再試'],
+    [400, { status: 400, title: 'Validation', detail: 'Email 格式不正確' }, 'Email 格式不正確'],
+  ])('[BW-AUTH-CAPTCHA-002] submit_WhenRejectedBeforeCaptchaUsed_KeepsCaptcha（%s）', async (status, problem, message) => {
+    loginMock.mockRejectedValue(new ApiError(status, problem))
+    const wrapper = mountPage()
+
+    await fillAndSubmit(wrapper)
+
+    expect(wrapper.text()).toContain(message)
+    expect(fieldValue(wrapper, 'input[type="text"]')).toBe('TEST')
     expect(captchaApi.getCaptcha).toHaveBeenCalledTimes(1)
   })
 })

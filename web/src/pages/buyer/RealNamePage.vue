@@ -8,6 +8,7 @@ import { ApiError } from '../../api/httpClient'
 import type { MemberProfile } from '../../types/apiResponses'
 import { requiredRule } from '../../utils/validators'
 import { isUnknownResult, toErrorMessage } from '../../utils/errors'
+import { toSafeRedirect } from '../../utils/redirect'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,13 +71,6 @@ async function resolveUnknownRegistration(): Promise<void> {
   submitError.value = UNKNOWN_REGISTRATION_MESSAGE
 }
 
-// 只接受站內絕對路徑；`//host` 會被瀏覽器解讀成 protocol-relative 外部網址（real-name-verification BW-RN-PAGE-008）。
-function readSafeRedirect(): string | null {
-  const redirect = route.query.redirect
-  if (typeof redirect !== 'string') return null
-  return redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : null
-}
-
 async function openConfirmDialog(): Promise<void> {
   if (submitting.value) return
   // 對話框開著時在輸入欄按 Enter 會重新送出表單：先關閉，重新檢查通過才以新值再開。
@@ -130,7 +124,7 @@ async function confirmRegistration(): Promise<void> {
     profile.value = await registerRealName(pending.realName, pending.nationalIdLast4)
     isConfirmDialogOpen.value = false
     ElMessage.success('實名登記成功')
-    const redirect = readSafeRedirect()
+    const redirect = toSafeRedirect(route.query.redirect)
     if (redirect) {
       await router.push(redirect)
     }

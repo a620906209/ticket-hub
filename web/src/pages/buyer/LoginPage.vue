@@ -6,6 +6,8 @@ import { ApiError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
 import { useCaptcha } from '../../composables/useCaptcha'
 import { emailRules, requiredRule } from '../../utils/validators'
+import { isCaptchaUnused } from '../../utils/captcha'
+import { toRedirectQuery, toSafeRedirect } from '../../utils/redirect'
 import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 
 const route = useRoute()
@@ -46,7 +48,7 @@ async function handleSubmit(): Promise<void> {
   try {
     await authStore.login(form.email, form.password, captchaToken.value, form.captchaAnswer)
 
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : null
+    const redirect = toSafeRedirect(route.query.redirect)
     if (redirect) {
       await router.push(redirect)
     } else if (authStore.isAdmin) {
@@ -55,29 +57,20 @@ async function handleSubmit(): Promise<void> {
       await router.push('/')
     }
   } catch (error) {
+    // 驗證碼只能使用一次，後端可能已經用掉它時換一張
+    if (!isCaptchaUnused(error)) {
+      form.captchaAnswer = ''
+      void refreshCaptcha()
+    }
     // 登入請求頻率限制：顯示友善提示，不直接顯示後端原始 ProblemDetails.title 字串
     // （login-rate-limiting design.md 決策 5）。
     if (error instanceof ApiError && error.status === 429) {
       errorMessage.value = '登入嘗試過於頻繁，請稍後再試'
       return
     }
-    // 驗證碼錯誤：顯示提示並自動換發新的驗證碼（CAPTCHA-BW-002）。判斷依據 MUST 是後端回傳的
-    // 可區分 title（"CaptchaInvalid"），不是泛用的 400 狀態碼——Email／密碼欄位驗證失敗也會回傳
-    // 400，若只依狀態碼判斷會被誤判成驗證碼錯誤，導致誤清空驗證碼輸入並不必要地換發新圖。
-    if (error instanceof ApiError && error.problem?.title === 'CaptchaInvalid') {
-      errorMessage.value = toErrorMessage(error, '驗證碼錯誤，請重新輸入')
-      form.captchaAnswer = ''
-      void refreshCaptcha()
-      return
-    }
-    if (isUnknownResult(error)) {
-      // 驗證碼為一次性，這次請求可能已消耗它。
-      errorMessage.value = UNKNOWN_RESULT_MESSAGE
-      form.captchaAnswer = ''
-      void refreshCaptcha()
-      return
-    }
-    errorMessage.value = toErrorMessage(error, '登入失敗，請確認帳號密碼是否正確')
+    errorMessage.value = isUnknownResult(error)
+      ? UNKNOWN_RESULT_MESSAGE
+      : toErrorMessage(error, '登入失敗，請確認帳號密碼是否正確')
   } finally {
     submitting.value = false
   }
@@ -107,7 +100,7 @@ async function handleSubmit(): Promise<void> {
       </el-form-item>
       <el-form-item>
         <el-button type="primary" :loading="submitting" :disabled="!captchaToken" native-type="submit">登入</el-button>
-        <router-link to="/register">還沒有帳號？註冊</router-link>
+        <router-link :to="{ name: 'register', query: toRedirectQuery(route.query.redirect) }">還沒有帳號？註冊</router-link>
       </el-form-item>
     </el-form>
   </div>
