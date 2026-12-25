@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises } from '@vue/test-utils'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import OrderDetailPage from './OrderDetailPage.vue'
 import pageSource from './OrderDetailPage.vue?raw'
@@ -18,6 +18,9 @@ import {
 import { formatDateTimeWithWeekday } from '../../utils/dateTimeWithWeekday'
 
 vi.mock('../../api/orders')
+
+// 沒卸載的頁面仍以真實時鐘倒數；在後面案例的假時鐘期間觸發時會排出假計時器，讓計時器數量的斷言偶發失敗。
+enableAutoUnmount(afterEach)
 
 const HELD_UNTIL_TEXT = `保留至 ${formatDateTimeWithWeekday(HELD_UNTIL_UTC)}`
 

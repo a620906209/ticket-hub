@@ -112,7 +112,8 @@ replace_exactly_once() {
 restore_mutated_file() {
   local exit_status=$?
   trap - EXIT
-  if ! cp -p "$backup" "$mutated_file"; then
+  # 不用 -p：保留舊的修改時間會讓增量建置沿用以改壞內容產生的組件。
+  if ! cp "$backup" "$mutated_file"; then
     echo "還原失敗：$mutated_file 仍是 mutation 內容，備份保留於：$backup" >&2
     exit "$EXIT_RESTORE_FAILED"
   fi

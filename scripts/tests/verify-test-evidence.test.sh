@@ -170,6 +170,14 @@ assert_equal "mutate caught file" "$(od -c src.txt | head -3)" "$(printf 'broken
 assert_output_contains "mutate caught" "$output" "Failed Foo.Bar"
 assert_output_contains "mutate caught" "$output" "mutation: keep -> fixed"
 
+# 還原後若保留舊的修改時間，增量建置會認為檔案沒變，沿用以改壞內容產生的組件。
+create_repo
+printf 'broken\nkeep\n' > src.txt
+touch -d '2020-01-01' src.txt
+run_script mutate --file src.txt --from keep --to fixed -- sh -c 'touch built.txt; echo "Failed!  - Failed:     1"; exit 1'
+assert_equal "mutate restored timestamp status" "$status" 0
+test ! src.txt -ot built.txt || report_failure "mutate restored timestamp: file is older than the build output"
+
 create_repo
 printf 'broken\nkeep\n' > src.txt
 run_script mutate --file src.txt --from keep --to fixed -- sh -c "$always_passes"

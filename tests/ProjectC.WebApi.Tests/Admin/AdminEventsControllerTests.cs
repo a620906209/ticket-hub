@@ -984,7 +984,7 @@ public class AdminEventsControllerTests : IClassFixture<CustomWebApplicationFact
         var eventId = await ReadCreatedIdAsync(createResponse);
         var publicClient = _factory.CreateClient();
 
-        var publicListResponse = await publicClient.GetAsync("/api/events");
+        var publicListResponse = await publicClient.GetAsync("/api/events?pageSize=100");
         var seatsResponse = await publicClient.GetAsync($"/api/events/{eventId}/seats");
         var adminListResponse = await organizerClient.GetAsync("/api/admin/events?pageSize=100");
 
@@ -1047,7 +1047,7 @@ public class AdminEventsControllerTests : IClassFixture<CustomWebApplicationFact
                 .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.MaxTicketsPerOrder, 100));
         }
 
-        var publicListResponse = await _factory.CreateClient().GetAsync("/api/events");
+        var publicListResponse = await _factory.CreateClient().GetAsync("/api/events?pageSize=100");
         var adminListResponse = await organizerClient.GetAsync("/api/admin/events?pageSize=100");
 
         (await ReadMaxTicketsPerOrderJsonAsync(publicListResponse, eventId, isPaged: true)).Should().Be(100);
