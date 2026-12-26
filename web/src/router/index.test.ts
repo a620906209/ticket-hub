@@ -81,6 +81,8 @@ describe('router guard', { timeout: 30_000 }, () => {
   it.each([
     ['/platform/organizers', undefined],
     ['/platform/organizers', 'org-1'],
+    ['/platform/posters', undefined],
+    ['/platform/posters', 'org-1'],
     ['/admin/organizers', undefined],
     ['/admin/organizers', 'org-1'],
   ] as [string, string | undefined][])('[AWU-GUARD-004] 一般會員開啟 %s（OrganizerId=%s）導向買家端首頁', async (path, organizerId) => {
@@ -102,6 +104,14 @@ describe('router guard', { timeout: 30_000 }, () => {
     expect(router.currentRoute.value.name).toBe('platform-organizers')
   })
 
+  it('[AWU-GUARD-005] Admin 登入後不需切換 Organizer 即可進入海報管理頁面', async () => {
+    signIn('Admin')
+
+    await router.push('/platform/posters')
+
+    expect(router.currentRoute.value.name).toBe('platform-posters')
+  })
+
   // AWU-GUARD-008：舊網址與書籤仍要能到審核頁；/platform 根路徑沒有自己的內容。
   it.each(['/admin/organizers', '/platform'])('[AWU-GUARD-008] Admin 未切換 Organizer 開啟 %s 最終停在 /platform/organizers', async (path) => {
     signIn('Admin')
@@ -117,6 +127,13 @@ describe('router guard', { timeout: 30_000 }, () => {
 
     expect(router.currentRoute.value.name).toBe('login')
     expect(router.currentRoute.value.query.redirect).toBe('/platform/organizers')
+  })
+
+  it('[AWU-GUARD-001] 未登入直接開啟平台管理海報頁導向登入頁', async () => {
+    await router.push('/platform/posters')
+
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.query.redirect).toBe('/platform/posters')
   })
 
   // AWU-GUARD-002：已登入但 Access Token 未帶 OrganizerId claim（含單純 Admin 角色未切換）開啟一般後台頁面，

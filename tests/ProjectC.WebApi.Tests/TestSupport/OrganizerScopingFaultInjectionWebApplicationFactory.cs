@@ -85,6 +85,9 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
         public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken)
             => inner.GetPageByOrganizerIdAsync(organizerId, skip, take, cancellationToken);
 
+        public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+            => inner.GetPageWithPosterAsync(skip, take, cancellationToken);
+
         public void Add(Event @event) => inner.Add(@event);
 
         public void Update(Event @event) => inner.Update(@event);

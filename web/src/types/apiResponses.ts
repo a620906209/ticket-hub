@@ -249,3 +249,16 @@ export interface PendingOrganizer {
 export interface SwitchOrganizerContextResult {
   accessToken: string
 }
+
+// GET /api/admin/posters 的列；下架相關三欄只有 isTakenDown 為 true 時有值
+export interface AdminPoster {
+  eventId: string
+  title: string
+  startAtUtc: string
+  organizerName: string
+  posterUrl: string
+  isTakenDown: boolean
+  takenDownAtUtc: string | null
+  takenDownByDisplayName: string | null
+  takedownReason: string | null
+}

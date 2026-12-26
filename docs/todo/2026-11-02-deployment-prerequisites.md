@@ -81,3 +81,23 @@
 - 順序：停止舊版 api（或不接受流量）→ 容器內 `dotnet ef database update` → 啟動新版 api。
 - 回滾：停止新版 → `dotnet ef database update 20261014081305_AddOrderCreatedAt` → 啟動舊版。
 - 影響：停機期間登入、換發 Token、忘記密碼不可用；下單、查詢等不碰這兩張表的流程不受影響。`RenameColumn` 只動 PostgreSQL catalog，不重寫資料表，既有 Token 保留、使用者不必重新登入。
+
+## 海報下架的升版與回滾（2026-12-27，event-poster-takedown）
+
+升版順序：先套用 migration `AddEventPosterTakedown`（只新增可為 null 的欄位、索引與外鍵，舊版可繼續運作），再部署新版。順序相反時，新版會查詢尚不存在的欄位，活動查詢全部失敗。舊版實例全部停止後才使用下架功能。
+
+### 回滾到不認得海報下架的版本
+
+下架狀態存在 `Events` 的可為 null 欄位（`PosterTakenDownAtUtc` 等），舊版程式碼不讀這些欄位，回滾後**已下架的海報會重新對買家顯示**。回滾不需要退回 migration。沒有對應的 API，以下由維運直接操作資料庫與 Redis。
+
+回滾前：
+
+1. 查出已下架的活動：`SELECT "Id", "PosterUrl", "PosterTakedownReason" FROM "Events" WHERE "PosterTakenDownAtUtc" IS NOT NULL;`
+2. 對要繼續隱藏的活動，先備份 `Id` 與 `PosterUrl`，再以參數化更新把網址清空（psql 變數，以 stdin 或互動模式執行，`-c` 不會代換變數）：`UPDATE "Events" SET "PosterUrl" = NULL WHERE "Id" = :'event_id';`
+3. 部署上一版。
+4. 刪除活動列表快取：Redis `DEL query-cache:events:list:v4`。
+
+升回新版後：
+
+- 以備份把網址寫回：`UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id';`。活動仍是下架狀態，可從「海報管理」頁恢復顯示。寫回後同樣刪除活動列表快取。
+- 沒有寫回的活動不會出現在「海報管理」頁（該頁只列出有海報網址的活動）。

@@ -73,16 +73,16 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
     vi.restoreAllMocks()
   })
 
-  it('[AWU-PLATFORM-NAV-001] 導覽列有區域切換選單（平台管理）、恰一項主辦方審核選單與登出', async () => {
+  it('[AWU-PLATFORM-NAV-001] 導覽列有區域切換選單（平台管理）、依序主辦方審核、海報管理兩個選單項目與登出', async () => {
     await signInAsAdminAndVisitReviewPage()
     await mountLayout()
 
     const switchers = wrapper!.findAll('.platform-nav .area-switcher')
     expect(switchers).toHaveLength(1)
     expect(switchers[0].find('.area-switcher-trigger').text()).toContain('平台管理')
-    expect(wrapper!.find('.platform-nav-menu').findAll('.el-menu-item').map((item) => item.text())).toEqual(['主辦方審核'])
+    expect(wrapper!.find('.platform-nav-menu').findAll('.el-menu-item').map((item) => item.text())).toEqual(['主辦方審核', '海報管理'])
     expect(wrapper!.findAll('.platform-nav-logout')).toHaveLength(1)
-    // 沒有抽屜（決策 4）：只有一個選單項目，窄螢幕也放得下
+    // 沒有抽屜（決策 4）：只有兩個選單項目，窄螢幕以換列處理
     expect(document.body.querySelectorAll('.el-drawer')).toHaveLength(0)
   })
 
@@ -97,14 +97,31 @@ describe('PlatformLayout 平台管理版面', { timeout: 30_000 }, () => {
         : child.classList.contains('platform-nav-logout') ? 'logout' : child.className)).toEqual(['menu', 'logout', 'switcher'])
   })
 
-  it('[AWU-PLATFORM-NAV-001] 主辦方審核選單項目前往 /platform/organizers', async () => {
+  it.each([
+    [0, '/platform/organizers'],
+    [1, '/platform/posters'],
+  ])('[AWU-PLATFORM-NAV-001] 第 %i 個選單項目前往 %s', async (position, path) => {
     await signInAsAdminAndVisitReviewPage()
     await router.push('/')
     await mountLayout()
 
-    await wrapper!.find('.platform-nav-menu .el-menu-item').trigger('click')
+    await wrapper!.findAll('.platform-nav-menu .el-menu-item')[position].trigger('click')
 
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/platform/organizers'), lazyPageWait)
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe(path), lazyPageWait)
+  })
+
+  it('[AWU-PLATFORM-NAV-002] aria-current="page" 恰一項，且隨目前頁面由主辦方審核變為海報管理', async () => {
+    const readCurrentItems = () => wrapper!.findAll('.platform-nav [aria-current="page"]').map((item) => item.text())
+    await signInAsAdminAndVisitReviewPage()
+    await mountLayout()
+
+    expect(readCurrentItems()).toEqual(['主辦方審核'])
+
+    await wrapper!.findAll('.platform-nav-menu .el-menu-item')[1].trigger('click')
+
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/platform/posters'), lazyPageWait)
+    await flushPromises()
+    expect(readCurrentItems()).toEqual(['海報管理'])
   })
 
   it('[AWU-PLATFORM-NAV-001] 點選登出後執行登出並導向 /login', async () => {

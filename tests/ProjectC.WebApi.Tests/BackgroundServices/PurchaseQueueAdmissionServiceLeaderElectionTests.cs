@@ -671,6 +671,9 @@ public class PurchaseQueueAdmissionServiceLeaderElectionTests : IClassFixture<Cu
 
         public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken) => _inner.GetPageByOrganizerIdAsync(organizerId, skip, take, cancellationToken);
 
+        public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+            => _inner.GetPageWithPosterAsync(skip, take, cancellationToken);
+
         public Task<IReadOnlyList<Event>> GetByIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => _inner.GetByIdsAsync(eventIds, cancellationToken);
 
         public Task<Event?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => _inner.GetByIdAsync(id, cancellationToken);

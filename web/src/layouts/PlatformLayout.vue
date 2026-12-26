@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AreaSwitcher from '../components/AreaSwitcher.vue'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+
+const menuItems = [
+  { index: '/platform/organizers', label: '主辦方審核' },
+  { index: '/platform/posters', label: '海報管理' },
+]
 
 async function handleLogout(): Promise<void> {
   await authStore.logout()
@@ -12,12 +18,17 @@ async function handleLogout(): Promise<void> {
 }
 </script>
 
-<!-- 只有一個選單項目，320 CSS px 也放得下，不比照 AdminLayout 做抽屜（web-area-separation 決策 4） -->
+<!-- 只有兩個選單項目，窄螢幕以換列處理，不比照 AdminLayout 做抽屜（event-poster-takedown） -->
 <template>
   <div class="platform-layout">
     <div class="platform-nav">
-      <el-menu mode="horizontal" router :ellipsis="false" class="platform-nav-menu">
-        <el-menu-item index="/platform/organizers">主辦方審核</el-menu-item>
+      <el-menu mode="horizontal" router :ellipsis="false" class="platform-nav-menu" :default-active="route.path">
+        <el-menu-item
+          v-for="item in menuItems"
+          :key="item.index"
+          :index="item.index"
+          :aria-current="item.index === route.path ? 'page' : undefined"
+        >{{ item.label }}</el-menu-item>
       </el-menu>
       <el-button text class="platform-nav-logout" @click="handleLogout">登出</el-button>
       <AreaSwitcher current="platform" class="platform-nav-area-switcher" />
@@ -54,6 +65,11 @@ async function handleLogout(): Promise<void> {
 .platform-nav-logout {
   flex-shrink: 0;
 }
+/* 目前頁不只靠顏色：底線加粗體（AWU-PLATFORM-NAV-002） */
+.platform-nav-menu .el-menu-item[aria-current='page'] {
+  border-bottom: 2px solid var(--el-menu-active-color);
+  font-weight: 700;
+}
 .platform-content {
   max-width: 1080px;
   margin: 24px auto;
@@ -61,8 +77,16 @@ async function handleLogout(): Promise<void> {
 }
 
 @media (max-width: 720px) {
+  /* 選單自成上方一列，登出與切換鈕在下一列靠右；元素順序不變 */
   .platform-nav {
+    flex-wrap: wrap;
     padding-left: 8px;
+  }
+  .platform-nav-menu {
+    flex-basis: 100%;
+  }
+  .platform-nav-logout {
+    margin-left: auto;
   }
 }
 </style>

@@ -11,6 +11,7 @@ Scoped | FluentValidation.IValidator`1[ProjectC.Application.Orders.PlaceOrder.Pl
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Orders.PlaceOrder.PlaceOrderSelectionRequest] | ProjectC.Application.Orders.PlaceOrder.PlaceOrderSelectionRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Organizers.ApplyForOrganizer.ApplyForOrganizerRequest] | ProjectC.Application.Organizers.ApplyForOrganizer.ApplyForOrganizerRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextRequest] | ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextRequestValidator
+Scoped | FluentValidation.IValidator`1[ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterRequest] | ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueRequest] | ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Tickets.CreateTicketType.CreateTicketTypeRequest] | ProjectC.Application.Tickets.CreateTicketType.CreateTicketTypeRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.CreateSeatMap.CreateSeatMapRequest] | ProjectC.Application.Venues.CreateSeatMap.CreateSeatMapRequestValidator
@@ -67,6 +68,10 @@ Scoped | ProjectC.Application.Organizers.ReviewOrganizer.ReviewOrganizerHandler 
 Scoped | ProjectC.Application.Organizers.SuspendOrganizer.SuspendOrganizerHandler | ProjectC.Application.Organizers.SuspendOrganizer.SuspendOrganizerHandler
 Scoped | ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextHandler | ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextHandler
 Scoped | ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextRequestValidator | ProjectC.Application.Organizers.SwitchOrganizerContext.SwitchOrganizerContextRequestValidator
+Scoped | ProjectC.Application.Posters.GetPosters.GetPostersHandler | ProjectC.Application.Posters.GetPosters.GetPostersHandler
+Scoped | ProjectC.Application.Posters.RestorePoster.RestorePosterHandler | ProjectC.Application.Posters.RestorePoster.RestorePosterHandler
+Scoped | ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterHandler | ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterHandler
+Scoped | ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterRequestValidator | ProjectC.Application.Posters.TakeDownPoster.TakeDownPosterRequestValidator
 Scoped | ProjectC.Application.PurchaseQueue.GetMyQueueStatus.GetMyQueueStatusHandler | ProjectC.Application.PurchaseQueue.GetMyQueueStatus.GetMyQueueStatusHandler
 Scoped | ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueHandler | ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueHandler
 Scoped | ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueRequestValidator | ProjectC.Application.PurchaseQueue.JoinPurchaseQueue.JoinPurchaseQueueRequestValidator

@@ -76,7 +76,7 @@ public sealed class GetEventsHandler
                 e.VenueId,
                 e.SeatMapId,
                 e.Description,
-                e.PosterUrl,
+                e.PublicPosterUrl,
                 e.MaxTicketsPerOrder,
                 e.IsQueueModeEnabled,
                 e.IsRealNameRequired,

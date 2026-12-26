@@ -124,6 +124,16 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("PosterTakedownReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("PosterTakenDownAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PosterTakenDownByMemberId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("PosterUrl")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -153,6 +163,8 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.HasIndex("CreatedByMemberId");
 
                     b.HasIndex("OrganizerId");
+
+                    b.HasIndex("PosterTakenDownByMemberId");
 
                     b.HasIndex("SeatMapId");
 
@@ -547,6 +559,11 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("ProjectC.Domain.Members.Member", null)
+                        .WithMany()
+                        .HasForeignKey("PosterTakenDownByMemberId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ProjectC.Domain.Venues.SeatMap", null)
                         .WithMany()

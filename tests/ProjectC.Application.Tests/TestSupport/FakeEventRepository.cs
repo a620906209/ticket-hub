@@ -59,6 +59,24 @@ public sealed class FakeEventRepository : IEventRepository
         return Task.FromResult(new EventPage(items, scoped.Count));
     }
 
+    public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+    {
+        GetPageWithPosterCallCount++;
+        LastGetPageWithPosterToken = cancellationToken;
+        var withPoster = Data.Where(e => !string.IsNullOrEmpty(e.PosterUrl)).ToList();
+        var items = withPoster
+            .OrderBy(e => e.CreatedAtUtc == null)
+            .ThenByDescending(e => e.CreatedAtUtc)
+            .ThenBy(e => e.Id)
+            .Skip(skip)
+            .Take(take)
+            .ToList();
+        return Task.FromResult(new EventPage(items, withPoster.Count));
+    }
+
+    public int GetPageWithPosterCallCount { get; private set; }
+    public CancellationToken? LastGetPageWithPosterToken { get; private set; }
+
     public int GetPageCallCount { get; private set; }
     public CancellationToken? LastGetPageToken { get; private set; }
 
@@ -87,7 +105,7 @@ public sealed class FakeEventRepository : IEventRepository
 
     // Event 是 reference type，Data 已持有同一實例，呼叫端對取得的實體所做的修改本來就反映在 Data 中；
     // 這裡不需要另外做任何事（比照 in-memory fake 對「標記為已修改」語意的既定簡化）。
-    public void Update(Event @event)
-    {
-    }
+    public List<Event> UpdatedEvents { get; } = new();
+
+    public void Update(Event @event) => UpdatedEvents.Add(@event);
 }

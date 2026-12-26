@@ -74,6 +74,7 @@ const router = createRouter({
         { path: '', redirect: { name: 'platform-organizers' } },
         // 審核頁面只需要 Admin 角色，不需要已切換 Organizer（AWU-GUARD-004／005）。
         { path: 'organizers', name: 'platform-organizers', component: () => import('../pages/admin/AdminOrganizersPage.vue'), meta: { requiresAdmin: true } },
+        { path: 'posters', name: 'platform-posters', component: () => import('../pages/admin/PosterManagementPage.vue'), meta: { requiresAdmin: true } },
       ],
     },
     // 未知網址（打錯或舊連結）沒有對應路由時整頁空白，導回活動列表

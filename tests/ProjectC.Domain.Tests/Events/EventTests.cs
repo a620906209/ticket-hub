@@ -402,4 +402,127 @@ public class EventTests
     {
         Event.CalculateSalesStatus(SalesBaseUtc.AddDays(10), salesStartAtUtc, salesEndAtUtc, nowUtc).Should().Be(expected, caseName);
     }
+
+    private const string PosterUrlForTakedown = "https://example.com/poster.png";
+
+    private static readonly DateTime TakedownAtUtc = new(2027, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    private static Event CreateEventWithPoster(string? posterUrl = PosterUrlForTakedown) =>
+        new(Guid.NewGuid(), "Concert", new DateTime(2027, 6, 1, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), posterUrl: posterUrl);
+
+    // EPT-TAKEDOWN-001：下架只隱藏公開網址，原網址保留供恢復。
+    [Fact]
+    public void TakeDownPoster_WhenPosterExists_RecordsTakedownAndHidesPublicUrl()
+    {
+        var @event = CreateEventWithPoster();
+        var memberId = Guid.NewGuid();
+
+        @event.TakeDownPoster(memberId, TakedownAtUtc, "圖片侵權");
+
+        @event.PublicPosterUrl.Should().BeNull();
+        @event.IsPosterTakenDown.Should().BeTrue();
+        @event.PosterUrl.Should().Be(PosterUrlForTakedown);
+        @event.PosterTakenDownAtUtc.Should().Be(TakedownAtUtc);
+        @event.PosterTakenDownByMemberId.Should().Be(memberId);
+        @event.PosterTakedownReason.Should().Be("圖片侵權");
+    }
+
+    // EPT-TAKEDOWN-002
+    [Fact]
+    public void RestorePoster_WhenTakenDown_ClearsRecordsAndExposesOriginalUrl()
+    {
+        var @event = CreateEventWithPoster();
+        @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
+
+        @event.RestorePoster();
+
+        @event.IsPosterTakenDown.Should().BeFalse();
+        @event.PosterTakenDownAtUtc.Should().BeNull();
+        @event.PosterTakenDownByMemberId.Should().BeNull();
+        @event.PosterTakedownReason.Should().BeNull();
+        @event.PosterUrl.Should().Be(PosterUrlForTakedown);
+        @event.PublicPosterUrl.Should().Be(PosterUrlForTakedown);
+    }
+
+    // EPT-TAKEDOWN-003：重複下架不得覆蓋第一位操作者的紀錄。
+    [Fact]
+    public void TakeDownPoster_WhenAlreadyTakenDown_ThrowsAndKeepsOriginalRecord()
+    {
+        var @event = CreateEventWithPoster();
+        var firstMemberId = Guid.NewGuid();
+        @event.TakeDownPoster(firstMemberId, TakedownAtUtc, "原因 A");
+
+        var act = () => @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc.AddHours(1), "原因 B");
+
+        act.Should().Throw<InvalidOperationException>();
+        @event.PosterTakenDownByMemberId.Should().Be(firstMemberId);
+        @event.PosterTakenDownAtUtc.Should().Be(TakedownAtUtc);
+        @event.PosterTakedownReason.Should().Be("原因 A");
+    }
+
+    // EPT-TAKEDOWN-004
+    [Fact]
+    public void RestorePoster_WhenNotTakenDown_Throws()
+    {
+        var @event = CreateEventWithPoster();
+
+        var act = () => @event.RestorePoster();
+
+        act.Should().Throw<InvalidOperationException>();
+        @event.PublicPosterUrl.Should().Be(PosterUrlForTakedown);
+    }
+
+    // EPT-TAKEDOWN-005
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void TakeDownPoster_WhenEventHasNoPoster_ThrowsAndRecordsNothing(string? posterUrl)
+    {
+        var @event = CreateEventWithPoster(posterUrl);
+
+        var act = () => @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "原因");
+
+        act.Should().Throw<InvalidOperationException>();
+        @event.IsPosterTakenDown.Should().BeFalse();
+        @event.PosterTakenDownByMemberId.Should().BeNull();
+        @event.PosterTakedownReason.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public void TakeDownPoster_WhenTimeIsNotUtc_ThrowsArgumentException(DateTimeKind kind)
+    {
+        var @event = CreateEventWithPoster();
+
+        var act = () => @event.TakeDownPoster(Guid.NewGuid(), DateTime.SpecifyKind(TakedownAtUtc, kind), "原因");
+
+        act.Should().Throw<ArgumentException>();
+        @event.IsPosterTakenDown.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TakeDownPoster_WhenOperatorIsEmpty_ThrowsArgumentException()
+    {
+        var @event = CreateEventWithPoster();
+
+        var act = () => @event.TakeDownPoster(Guid.Empty, TakedownAtUtc, "原因");
+
+        act.Should().Throw<ArgumentException>();
+        @event.IsPosterTakenDown.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void TakeDownPoster_WhenReasonIsBlank_ThrowsArgumentException(string? reason)
+    {
+        var @event = CreateEventWithPoster();
+
+        var act = () => @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, reason!);
+
+        act.Should().Throw<ArgumentException>();
+        @event.IsPosterTakenDown.Should().BeFalse();
+    }
 }

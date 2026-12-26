@@ -19,18 +19,39 @@ public sealed class FakeApplicationDbContext : IApplicationDbContext
     public Exception? ExceptionToThrowOnNextSaveChanges { get; set; }
     public int SaveChangesCallCount { get; private set; }
 
-    public DbSet<Member> Members { get; }
+    private readonly DbSet<Member> _members;
+    private readonly DbSet<Organizer> _organizers;
+
+    // 供「批次查詢、查詢次數不隨筆數成長」的斷言使用（event-poster-takedown EPT-LIST-005）。
+    public int MembersAccessCount { get; private set; }
+    public int OrganizersAccessCount { get; private set; }
+
+    public DbSet<Member> Members
+    {
+        get
+        {
+            MembersAccessCount++;
+            return _members;
+        }
+    }
     public DbSet<RefreshToken> RefreshTokens { get; }
     public DbSet<PasswordResetToken> PasswordResetTokens { get; }
-    public DbSet<Organizer> Organizers { get; }
+    public DbSet<Organizer> Organizers
+    {
+        get
+        {
+            OrganizersAccessCount++;
+            return _organizers;
+        }
+    }
     public DbSet<OrganizerMember> OrganizerMembers { get; }
 
     public FakeApplicationDbContext()
     {
-        Members = BuildTrackedDbSet(MemberData);
+        _members = BuildTrackedDbSet(MemberData);
         RefreshTokens = BuildTrackedDbSet(RefreshTokenData);
         PasswordResetTokens = BuildTrackedDbSet(PasswordResetTokenData);
-        Organizers = BuildTrackedDbSet(OrganizerData);
+        _organizers = BuildTrackedDbSet(OrganizerData);
         OrganizerMembers = BuildTrackedDbSet(OrganizerMemberData);
     }
 
