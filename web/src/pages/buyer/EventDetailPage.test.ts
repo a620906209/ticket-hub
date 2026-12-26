@@ -4437,6 +4437,23 @@ describe('EventDetailPage 確認步驟（order-confirmation-page）', () => {
     successSpy.mockRestore()
   })
 
+  it('[BW-CONFIRM-022] purchaseHeading_WhenOrderSucceedsWhileLeavingAndStepQueryRemains_ShowsSelectionTitle', async () => {
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as never)
+    const pending = deferred<PlaceOrderResult>()
+    vi.mocked(ordersApi.placeOrder).mockReturnValue(pending.promise)
+    const wrapper = await mountWithSelectionsOnConfirmStep()
+    await confirmButton(wrapper).trigger('click')
+    startLeavingPage()
+
+    pending.resolve({ id: 'order-while-leaving' } as PlaceOrderResult)
+    await flushPromises()
+
+    expect(mockRoute.query.step).toBe('confirm')
+    expect(confirmStep(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.purchase-column > h2').text()).toBe('選位購票')
+    successSpy.mockRestore()
+  })
+
   // 回應落在離頁途中、之後離頁才失敗：買家留在本頁，不能停在仍可再按的確認步驟（計數票會重複下單）。
   it.each([
     { via: '導覽被取消', failLeaving: (to: object) => afterEachHook?.(to, {}, { type: 4 }) },
@@ -5312,12 +5329,17 @@ describe('EventDetailPage 窄螢幕前往選位（待辦第 14 項）', () => {
     await flushPromises()
     expect(jumpButton(wrapper).text()).toBe('前往選位')
 
+    const hrefBefore = window.location.href
+    const historyLengthBefore = window.history.length
+
     await jumpButton(wrapper).trigger('click')
 
     const heading = wrapper.findAll('h2').find((candidate) => candidate.text() === '選位購票')!
     expect(scrolledElements).toEqual([heading.element])
     expect(document.activeElement).toBe(heading.element)
     // 改變網址（含 hash）會觸發路由捲回頁首，按鈕等於失效
+    expect(window.location.href).toBe(hrefBefore)
+    expect(window.history.length).toBe(historyLengthBefore)
     expect(pushMock).not.toHaveBeenCalled()
     expect(replaceMock).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -5377,6 +5399,66 @@ describe('EventDetailPage 窄螢幕前往選位（待辦第 14 項）', () => {
     const defaultRuleOffset = styleSource.indexOf('.jump-to-purchase {')
     const mediaBlockOffset = [...styleSource.matchAll(mediaBlockPattern)].find(([block]) => block.includes('.jump-to-purchase {'))!.index
     expect(mediaBlockOffset).toBeGreaterThan(defaultRuleOffset)
+  })
+
+  it.each(['NotJoined', 'Waiting', 'Expired'] as const)(
+    'BW-JUMP-005：購票欄是加入排隊或等待畫面時（%s），按鈕文字為「前往購票」',
+    async (status) => {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+      vi.mocked(queueApi.getMyQueueStatus).mockReset().mockResolvedValue(buildQueueStatus({ status, waitingCount: 2 }))
+      vi.mocked(captchaApi.getCaptcha).mockReset().mockResolvedValue({ token: 'captcha-token-1', imageBase64: 'base64-image-1' })
+      const wrapper = mountPage()
+      await flushPromises()
+      expect(wrapper.find('.seat-btn').exists()).toBe(false)
+
+      expect(jumpButton(wrapper).text()).toBe('前往購票')
+    },
+  )
+
+  it('BW-JUMP-005：入場後按鈕文字改為「前往選位」', async () => {
+    vi.useFakeTimers()
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true }))
+    vi.mocked(queueApi.getMyQueueStatus)
+      .mockReset()
+      .mockResolvedValueOnce(buildQueueStatus({ status: 'Waiting', waitingCount: 2 }))
+      .mockResolvedValue(buildQueueStatus({ status: 'Admitted' }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(jumpButton(wrapper).text()).toBe('前往購票')
+
+    await vi.advanceTimersByTimeAsync(5000)
+    vi.useRealTimers()
+
+    expect(wrapper.find('.seat-btn').exists()).toBe(true)
+    expect(jumpButton(wrapper).text()).toBe('前往選位')
+  })
+
+  it('BW-JUMP-006：單欄版面的海報限高 40vh、依比例縮小且不裁切，雙欄版面不受限', () => {
+    const styleSource = pageSource.slice(pageSource.indexOf('<style scoped>') + '<style scoped>'.length)
+    const mediaBlockPattern = /@media[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g
+    const posterRules = (css: string) => parseCssBlocks(css).filter((block) => block.selector === '.poster')
+
+    const defaultRules = posterRules(styleSource.replace(mediaBlockPattern, ''))
+    expect(defaultRules).toHaveLength(1)
+    expect(Object.fromEntries(defaultRules[0].properties)).toMatchObject({ width: '100%' })
+    expect(defaultRules[0].properties.has('max-height')).toBe(false)
+
+    const mediaRules = [...styleSource.matchAll(mediaBlockPattern)].flatMap(([block]) =>
+      posterRules(block.slice(block.indexOf('{') + 1)).map((rule) => ({
+        query: block.slice(0, block.indexOf('{')).trim(),
+        properties: Object.fromEntries(rule.properties),
+      })),
+    )
+    // 只限高並讓寬高都自動，比例才會保留；沒有固定高度或 object-fit 就不會裁切。
+    expect(mediaRules).toEqual([
+      {
+        query: '@media (max-width: 720px)',
+        properties: { width: 'auto', 'max-width': '100%', 'max-height': '40vh', margin: '0 auto' },
+      },
+    ])
+    // 特異度相同時後寫的優先
+    const mediaBlockOffset = [...styleSource.matchAll(mediaBlockPattern)].find(([block]) => block.includes('.poster {'))!.index
+    expect(mediaBlockOffset).toBeGreaterThan(styleSource.indexOf('.poster {'))
   })
 })
 
@@ -7409,5 +7491,476 @@ describe('EventDetailPage 下單時換發暫時失敗（BW-RENEW-005）', () => 
     expect(wrapper.text()).not.toContain('未收到下單結果')
     expect(localStorage.getItem('ticketing.refreshToken')).toBe('refresh-1')
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/orders', '/api/auth/refresh'])
+  })
+})
+
+describe('EventDetailPage 選位訊息（event-detail-selection-polish）', () => {
+  let mountedWrapper: ReturnType<typeof mount> | null = null
+
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    pushMock.mockReset()
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType(), buildCountTicketType()])
+    vi.mocked(ordersApi.placeOrder).mockReset()
+  })
+
+  afterEach(() => {
+    mountedWrapper?.unmount()
+    mountedWrapper = null
+  })
+
+  function limitMessage(limit: number) {
+    return `這個活動每筆訂單最多購買 ${limit} 張，請調整已選座位或購買數量`
+  }
+
+  const EMPTY_QUICK_PICK_HINT = '請先填寫自動選位的張數'
+
+  function quickPickInput(wrapper: ReturnType<typeof mount>) {
+    return wrapper.find('.quick-pick .el-input-number input')
+  }
+
+  async function enterQuickPickCount(wrapper: ReturnType<typeof mount>, value: string) {
+    await quickPickInput(wrapper).setValue(value)
+    await quickPickInput(wrapper).trigger('change')
+  }
+
+  async function pressQuickPick(wrapper: ReturnType<typeof mount>) {
+    await quickPickButton(wrapper).trigger('click')
+    await flushPromises()
+  }
+
+  it.each([
+    { trigger: '點選新座位', act: async (wrapper: ReturnType<typeof mount>) => wrapper.find('.seat-btn').trigger('click') },
+    { trigger: '自動選位', act: pressQuickPick },
+  ])('[BW-QUICK-012] limitError_WhenCountTicketsFillTheLimit_ShowsUnifiedMessage（$trigger）', async ({ act }) => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+    const wrapper = mountPage()
+    await flushPromises()
+    await countInputFor(wrapper, '站立區').setValue(2)
+
+    await act(wrapper)
+
+    expect(actionError(wrapper).text()).toBe(limitMessage(2))
+    expect(selectedSeatCount(wrapper)).toBe(0)
+  })
+
+  it('[BW-QUICK-013] quickPick_WhenCountEmpty_ShowsHintAndClearsOldErrors', async () => {
+    // 先製造頂端與結帳列並存的舊錯誤：下單失敗且重新載入也失敗。
+    vi.mocked(eventsApi.getEventById).mockResolvedValueOnce(buildEvent()).mockRejectedValue(new Error('network'))
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict' }))
+    mountedWrapper = mountPage({ useRealInputNumber: true })
+    const wrapper = mountedWrapper
+    await flushPromises()
+    await wrapper.find('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+    expect(pageError(wrapper).exists()).toBe(true)
+    expect(actionError(wrapper).text()).toContain('下單失敗')
+    const seatsBefore = selectedSeatCount(wrapper)
+    vi.mocked(ordersApi.placeOrder).mockClear()
+
+    await enterQuickPickCount(wrapper, '')
+    expect(quickPickButton(wrapper).attributes('disabled')).toBeUndefined()
+    await pressQuickPick(wrapper)
+
+    expect(actionError(wrapper).text()).toBe(EMPTY_QUICK_PICK_HINT)
+    expect(pageError(wrapper).exists()).toBe(false)
+    expect(selectedSeatCount(wrapper)).toBe(seatsBefore)
+    expect(ordersApi.placeOrder).not.toHaveBeenCalled()
+  })
+
+  function seats(count: number) {
+    return Array.from({ length: count }, (_, i) =>
+      buildSeat({ eventSeatId: `seat-${i + 1}`, seatNumber: String(i + 1) }),
+    )
+  }
+
+  // 用真實的張數輸入元件：替身會把清空夾成下限 1，做不出「未填張數」。
+  async function mountWithSeats(limit: number, seatCount: number) {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: limit }))
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats(seatCount))
+    mountedWrapper = mountPage({ useRealInputNumber: true })
+    await flushPromises()
+    return mountedWrapper
+  }
+
+  async function clickSeat(wrapper: ReturnType<typeof mount>, index: number) {
+    await wrapper.findAll('.seat-btn')[index].trigger('click')
+  }
+
+  async function enterTicketCount(wrapper: ReturnType<typeof mount>, value: string) {
+    const input = countInputFor(wrapper, '站立區')
+    await input.setValue(value)
+    await input.trigger('change')
+  }
+
+  it('[BW-FLOW-013] limitError_WhenSeatIsDeselected_Disappears', async () => {
+    const wrapper = await mountWithSeats(2, 3)
+    await clickSeat(wrapper, 0)
+    await clickSeat(wrapper, 1)
+    await clickSeat(wrapper, 2)
+    expect(actionError(wrapper).text()).toBe(limitMessage(2))
+
+    await clickSeat(wrapper, 0)
+
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-FLOW-013] limitError_WhenTicketCountIsLowered_Disappears', async () => {
+    const wrapper = await mountWithSeats(2, 1)
+    await enterTicketCount(wrapper, '2')
+    await clickSeat(wrapper, 0)
+    expect(actionError(wrapper).text()).toBe(limitMessage(2))
+
+    await enterTicketCount(wrapper, '1')
+
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-FLOW-014] limitError_WhenStillOverLimit_StaysUntilWithinLimit', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 2 }))
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats(2))
+    const wrapper = mountPage()
+    await flushPromises()
+    // 同一個同步區段內選座位與輸入張數，輸入框的 max 來不及反映，才能做出超量狀態（同 BW-CONFIRM-012）。
+    const countInput = countInputFor(wrapper, '站立區').element as HTMLInputElement
+    for (const seat of wrapper.findAll('.seat-btn')) (seat.element as HTMLButtonElement).click()
+    countInput.value = '2'
+    countInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+    expect(wrapper.find('.checkout-bar').text()).toContain('已選 2 個座位、2 張計數票券')
+    await nextButton(wrapper).trigger('click')
+    expect(actionError(wrapper).text()).toBe(limitMessage(2))
+
+    await clickSeat(wrapper, 0)
+    expect(actionError(wrapper).text()).toBe(limitMessage(2))
+
+    await clickSeat(wrapper, 1)
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-QUICK-013] emptyCountHint_WhenCountIsFilled_Disappears', async () => {
+    const wrapper = await mountWithSeats(4, 2)
+    await enterQuickPickCount(wrapper, '')
+    await pressQuickPick(wrapper)
+    expect(actionError(wrapper).text()).toBe(EMPTY_QUICK_PICK_HINT)
+
+    await enterQuickPickCount(wrapper, '2')
+
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-FLOW-013] emptyCountHint_WhenCapacityIncreases_Stays', async () => {
+    const wrapper = await mountWithSeats(4, 2)
+    await enterTicketCount(wrapper, '1')
+    await enterQuickPickCount(wrapper, '')
+    await pressQuickPick(wrapper)
+
+    await enterTicketCount(wrapper, '0')
+
+    expect(actionError(wrapper).text()).toBe(EMPTY_QUICK_PICK_HINT)
+  })
+
+  async function mountWithQuickPickLimitError() {
+    const wrapper = await mountWithSeats(4, 4)
+    await enterQuickPickCount(wrapper, '3')
+    await clickSeat(wrapper, 0)
+    await clickSeat(wrapper, 1)
+    await pressQuickPick(wrapper)
+    expect(actionError(wrapper).text()).toBe(limitMessage(4))
+    return wrapper
+  }
+
+  it('[BW-FLOW-016] quickPickLimitError_WhenCountChangesToAnotherValue_Disappears', async () => {
+    const wrapper = await mountWithQuickPickLimitError()
+
+    await enterQuickPickCount(wrapper, '2')
+
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-FLOW-016] quickPickLimitError_WhenCountIsOnlyCleared_Stays', async () => {
+    const wrapper = await mountWithQuickPickLimitError()
+
+    await enterQuickPickCount(wrapper, '')
+
+    expect(actionError(wrapper).text()).toBe(limitMessage(4))
+  })
+
+  it('[BW-FLOW-016] quickPickLimitError_WhenSeatIsDeselectedEnough_Disappears', async () => {
+    const wrapper = await mountWithQuickPickLimitError()
+
+    await clickSeat(wrapper, 0)
+
+    expect(actionError(wrapper).exists()).toBe(false)
+  })
+
+  it('[BW-FLOW-016] seatClickLimitError_WhenQuickPickCountChanges_Stays', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 1 }))
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue(seats(2))
+    const wrapper = mountPage()
+    await flushPromises()
+    await clickSeat(wrapper, 0)
+    await clickSeat(wrapper, 1)
+    expect(actionError(wrapper).text()).toBe(limitMessage(1))
+
+    // 限購錯誤出現時額度必定已滿、自動選位的輸入是停用的，只能直接送出元件事件模擬張數改變。
+    wrapper.find('.quick-pick').findComponent(ElInputNumberStub).vm.$emit('update:modelValue', 2)
+    await flushPromises()
+
+    expect(actionError(wrapper).text()).toBe(limitMessage(1))
+  })
+
+  async function expectMessageSurvivesSelectionChanges(wrapper: ReturnType<typeof mount>, message: string) {
+    // 取消座位（額度增加）、重新點選座位、改自動選位張數。
+    await clickSeat(wrapper, 0)
+    expect(actionError(wrapper).text()).toContain(message)
+    await clickSeat(wrapper, 0)
+    expect(actionError(wrapper).text()).toContain(message)
+    await enterQuickPickCount(wrapper, '2')
+    expect(actionError(wrapper).text()).toContain(message)
+  }
+
+  it('[BW-FLOW-015] insufficientSeatsError_WhenSelectionChanges_Stays', async () => {
+    const wrapper = await mountWithSeats(4, 2)
+    await clickSeat(wrapper, 0)
+    await enterQuickPickCount(wrapper, '3')
+    await pressQuickPick(wrapper)
+
+    await expectMessageSurvivesSelectionChanges(wrapper, '目前沒有足夠的可售座位')
+  })
+
+  it('[BW-FLOW-015] orderFailureError_WhenSelectionChanges_Stays', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict' }))
+    const wrapper = await mountWithSeats(4, 2)
+    await clickSeat(wrapper, 0)
+    await submitOrder(wrapper)
+
+    await expectMessageSurvivesSelectionChanges(wrapper, '下單失敗')
+  })
+
+  it('[BW-FLOW-015] orderFailureError_WhenItReplacedALimitError_StaysAfterReducingSelection', async () => {
+    vi.mocked(ordersApi.placeOrder).mockRejectedValueOnce(new ApiError(409, { status: 409, title: 'Conflict' }))
+    const wrapper = await mountWithSeats(1, 2)
+    await clickSeat(wrapper, 0)
+    await clickSeat(wrapper, 1)
+    expect(actionError(wrapper).text()).toBe(limitMessage(1))
+    await submitOrder(wrapper)
+    expect(actionError(wrapper).text()).toContain('下單失敗')
+
+    await clickSeat(wrapper, 0)
+
+    expect(selectedSeatCount(wrapper)).toBe(0)
+    expect(actionError(wrapper).text()).toContain('下單失敗')
+  })
+
+  function quickPickElement(wrapper: ReturnType<typeof mount>) {
+    return quickPickInput(wrapper).element as HTMLInputElement
+  }
+
+  function countElement(wrapper: ReturnType<typeof mount>) {
+    return countInputFor(wrapper, '站立區').element as HTMLInputElement
+  }
+
+  it('[BW-QUICK-014] limitHint_WhenLimitReachedAndReleased_IsSameStatusElement', async () => {
+    const wrapper = await mountWithSeats(2, 2)
+    const hint = () => wrapper.find('.limit-hint[role="status"]')
+    expect(hint().exists()).toBe(true)
+    const element = hint().element
+    expect(hint().text()).toBe('每筆訂單限購 2 張')
+
+    await clickSeat(wrapper, 0)
+    await clickSeat(wrapper, 1)
+    expect(hint().element).toBe(element)
+    expect(hint().text()).toBe('每筆訂單限購 2 張（已選滿）')
+
+    await clickSeat(wrapper, 1)
+    expect(hint().element).toBe(element)
+    expect(hint().text()).toBe('每筆訂單限購 2 張')
+  })
+
+  it('[BW-QUICK-015] countInputs_WhenCapacityChanges_UpdateAriaValueMax', async () => {
+    const wrapper = await mountWithSeats(4, 5)
+    const valueMaxes = () => [quickPickElement(wrapper), countElement(wrapper)].map((input) => input.getAttribute('aria-valuemax'))
+    expect(valueMaxes()).toEqual(['4', '4'])
+
+    await clickSeat(wrapper, 0)
+    expect(valueMaxes()).toEqual(['3', '3'])
+
+    await clickSeat(wrapper, 0)
+    expect(valueMaxes()).toEqual(['4', '4'])
+  })
+
+  it('[BW-QUICK-016] quickPickInput_WhenMaxChangesWhileFocused_KeepsElementAndFocus', async () => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ maxTicketsPerOrder: 4 }))
+    mountedWrapper = mountPage({ useRealInputNumber: true, attachTo: document.body })
+    const wrapper = mountedWrapper
+    await flushPromises()
+    await enterQuickPickCount(wrapper, '3')
+    await enterTicketCount(wrapper, '2')
+    const input = quickPickElement(wrapper)
+    input.focus()
+
+    await enterQuickPickCount(wrapper, '1')
+
+    expect(quickPickElement(wrapper)).toBe(input)
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-valuemax')).toBe('2')
+  })
+})
+
+describe('EventDetailPage 場館名稱（event-detail-selection-polish）', () => {
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType()])
+  })
+
+  it.each([
+    { id: 'BW-DETAIL-006', venueName: '城市音樂廳' },
+    { id: 'BW-DETAIL-007', venueName: 'V'.repeat(200) },
+  ])('[$id] eventInfo_ShowsFullVenueNameRightAfterStartTime', async ({ venueName }) => {
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ venueName }))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const venue = wrapper.find('.start-at').element.nextElementSibling
+    expect(venue?.textContent?.trim()).toBe(venueName)
+    expect(venue?.classList.contains('venue-name')).toBe(true)
+  })
+
+  it('[BW-DETAIL-007] venueNameStyle_WrapsAnywhereWithoutTruncation', () => {
+    const styleSource = pageSource.slice(pageSource.indexOf('<style scoped>') + '<style scoped>'.length)
+    const rules = parseCssBlocks(styleSource).filter((block) => block.selector.includes('.venue-name'))
+
+    expect(rules).toHaveLength(1)
+    const properties = rules[0].properties
+    expect(properties.get('overflow-wrap')).toBe('anywhere')
+    expect(properties.get('white-space')).not.toBe('nowrap')
+    expect(properties.has('text-overflow')).toBe(false)
+    expect(properties.has('overflow')).toBe(false)
+  })
+})
+
+// jsdom 沒有 ResizeObserver 也沒有版面，以假的觀察器手動觸發尺寸變化。
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = []
+  readonly targets = new Set<Element>()
+
+  private readonly callback: ResizeObserverCallback
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback
+    FakeResizeObserver.instances.push(this)
+  }
+
+  observe(target: Element) {
+    this.targets.add(target)
+  }
+
+  unobserve(target: Element) {
+    this.targets.delete(target)
+  }
+
+  disconnect() {
+    this.targets.clear()
+  }
+
+  resize(contentHeight: number) {
+    const entries = [...this.targets].map((target) => ({ target, contentRect: { height: contentHeight } }))
+    this.callback(entries as unknown as ResizeObserverEntry[], this as unknown as ResizeObserver)
+  }
+}
+
+describe('EventDetailPage 座位捲動預留空間（event-detail-selection-polish）', () => {
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    FakeResizeObserver.instances = []
+    vi.mocked(eventsApi.getEventById).mockReset().mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType()])
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function checkoutBarObservers() {
+    return FakeResizeObserver.instances.filter((observer) =>
+      [...observer.targets].some((target) => target.classList.contains('checkout-bar')),
+    )
+  }
+
+  function seatScrollMargin(wrapper: ReturnType<typeof mount>) {
+    return (wrapper.find('.purchase-column').element as HTMLElement).style.getPropertyValue('--seat-scroll-margin')
+  }
+
+  function mockCheckoutBarHeight(readHeight: () => number) {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('checkout-bar') ? readHeight() : 0
+    })
+  }
+
+  it('[BW-SEAT-A11Y-010] checkoutBarResize_WritesOffsetHeightPlusGapOnPurchaseColumn', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    let height = 240
+    mockCheckoutBarHeight(() => height)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(checkoutBarObservers()).toHaveLength(1)
+    const observer = checkoutBarObservers()[0]
+    observer.resize(215)
+    expect(seatScrollMargin(wrapper)).toBe('248px')
+
+    height = 100
+    observer.resize(75)
+    expect(seatScrollMargin(wrapper)).toBe('108px')
+  })
+
+  it('[BW-SEAT-A11Y-010] checkoutBar_WhenRemovedAndShownAgain_ObservesTheNewElement', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const wrapper = mountPage()
+    await flushPromises()
+    const firstBar = wrapper.find('.checkout-bar').element
+    await wrapper.find('[data-seat-id]').trigger('click')
+
+    await nextButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.checkout-bar').exists()).toBe(false)
+    expect(checkoutBarObservers()).toHaveLength(0)
+
+    await backToSelectionButton(wrapper).trigger('click')
+    await flushPromises()
+    const secondBar = wrapper.find('.checkout-bar').element
+    expect(secondBar).not.toBe(firstBar)
+    expect(checkoutBarObservers()).toHaveLength(1)
+    expect([...checkoutBarObservers()[0].targets]).toEqual([secondBar])
+  })
+
+  it('[BW-SEAT-A11Y-010] unmount_DisconnectsCheckoutBarObserver', async () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(checkoutBarObservers()).toHaveLength(1)
+    const observer = checkoutBarObservers()[0]
+
+    wrapper.unmount()
+
+    expect(observer.targets.size).toBe(0)
+  })
+
+  it('[BW-SEAT-A11Y-010] page_WithoutResizeObserver_LoadsAndLeavesScrollMarginToStylesheet', async () => {
+    // 不以 stubGlobal 設為 undefined：屬性仍存在時 Element Plus 會照樣 new，和沒有這個 API 的瀏覽器不同。
+    expect('ResizeObserver' in window).toBe(false)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('.checkout-bar').exists()).toBe(true)
+    expect(seatScrollMargin(wrapper)).toBe('')
   })
 })
