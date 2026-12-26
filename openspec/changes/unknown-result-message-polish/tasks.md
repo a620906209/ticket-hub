@@ -112,7 +112,7 @@
           Tests  2 failed | 119 passed (121)
     結果：測試如預期失敗
     ```
-- [x] 1.3 頂端的未收到下單結果訊息不被其他錯誤取代（BW-ORDER-UNKNOWN-013～024；回歸 BW-ORDER-UNKNOWN-007～012、BW-LOAD-RACE-005～012、CAPTCHA-BW-QUEUE-002）
+- [x] 1.3 頂端的未收到下單結果訊息不被其他錯誤取代（BW-ORDER-UNKNOWN-013～027；回歸 BW-ORDER-UNKNOWN-007～012、BW-LOAD-RACE-005～012、CAPTCHA-BW-QUEUE-002）
   - 測試檔：`src/pages/buyer/EventDetailPage.test.ts`
   - 測試：加入排隊的請求尚未回應時訊息仍在；驗證碼錯誤、`429`、`409 SalesNotOpen`、加入結果不明且仍未加入各一，兩則訊息各出現一次；連續兩次驗證碼錯誤不重複；訊息含移除說明時一併保留；載入失敗與該訊息並列時按「重試」，載入成功而排隊查詢失敗，兩則各出現一次；`403 RealNameRequired`、`409 SalesClosed` 只保留該訊息；與載入失敗並列時加入排隊，請求進行中與 `403` 失敗後都沒有「重試」且有關閉鈕；加入結果不明而重查時登入失效，或查詢期間轉為停售，訊息保留；買家先關閉訊息後再失敗只顯示新的錯誤；加入成功，以及結果不明後查得 `Waiting`、`Admitted`、不需排隊各一，頂端沒有任何錯誤元素。
   - 預期 RED：頂端只剩新的錯誤，不含「未收到下單結果」；重試案例則相反，不含查詢失敗。016 修改前因開始時清空而通過，以 `mutate`（分別移除兩條路徑的清除）證明會失敗。關閉後不再出現的案例修改前即通過，以 `mutate`（只依旗標判斷）證明會失敗。
@@ -1006,3 +1006,1277 @@
        明細查詢次數：3
     失敗 0
     ```
+- [x] 3.6 對抗式審查補強（BW-ORDER-UNKNOWN-025、026）
+  - 測試：重新查詢完成前就顯示提醒；期間加入排隊成功後，重新查詢成功、有選擇被移除、失敗，以及買家離頁，都不再顯示提醒；重試途中關閉提醒後，載入成功或失敗都不再顯示，有選擇被移除時仍說明，下一筆訂單照常提醒；首次重新查詢完成前關閉提醒並離頁，不跳提示訊息。
+  - 紀錄：「有選擇被移除仍說明」「下一筆訂單照常提醒」「離頁不跳提示」三案例是護欄，以下方 mutate 證明會失敗（離頁案例於修改後補上，故不在 RED 內）。`showUnknownOrderResult` 內重新顯示時重設關閉旗標的那一行沒有專屬測試：只有「關閉 → 因移除而再顯示 → 又一次載入失敗 → 再重試」才看得出差別，而再顯示後的第二次載入失敗要靠離頁失敗觸發的重新同步，離頁途中又不查詢到期狀態，嘗試寫測試未能走到該狀態；該行保留作為防護。
+
+    RED（修改正式程式碼前）：`docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts`
+
+    ```text
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] confirmOrder_WhileReloadPending_AlreadyShowsReminder
+    AssertionError: expected false to be '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' // Object.is equality
+
+    - Expected:
+    "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+    + Received:
+    false
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6543:76
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'沒有選擇被移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'有選擇被移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'載入失敗'）
+    AssertionError: expected 'API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_WhenBuyerClosesReminderMeanwhile_DoesNotShowItAgain（'載入失敗'）
+    AssertionError: expected 'API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到…' to be 'API 請求失敗（狀態碼 500）' // Object.is equality
+
+    Expected: "API 請求失敗（狀態碼 500）"
+    Received: "API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6580:76
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_WhenBuyerClosesReminderMeanwhile_DoesNotShowItAgain（'載入成功'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' to be '' // Object.is equality
+
+    - Expected
+    + Received
+
+    + 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6580:76
+
+    ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+     Test Files  1 failed (1)
+          Tests  6 failed | 467 passed (473)
+       Start at  08:30:18
+       Duration  32.10s (transform 6.18s, setup 0ms, import 7.42s, tests 23.99s, environment 542ms)
+    ```
+
+    GREEN：同一命令；第二段為再補離頁案例後
+
+    ```text
+     Test Files  1 passed (1)
+          Tests  473 passed (473)
+
+     Test Files  1 passed (1)
+          Tests  474 passed (474)
+    ```
+
+    審查後補強「關閉提醒後離頁不跳提示訊息」。RED（修改正式程式碼前，同一命令；當次另有一個案例因測試準備步驟錯誤而失敗，該案例已移除，見紀錄）：
+
+    ```text
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] confirmOrder_WhenBuyerClosesReminderThenLeavesDuringReload_ShowsNoToast
+    AssertionError: expected "Mock" to not be called at all, but actually been called 1 times
+
+    Received:
+
+      1st Mock call:
+
+        Array [
+          Object {
+            "duration": 10000,
+            "message": "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。",
+            "showClose": true,
+          },
+        ]
+
+
+    Number of calls: 1
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6622:30
+        6620|       await flushPromises()
+        6621|
+        6622|       expect(messageSpy).not.toHaveBeenCalled()
+           |                              ^
+        6623|     })
+        6624|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_AfterReminderReshownForRemoval_KeepsReminder
+    Error: Cannot call text on an empty DOMWrapper.
+     ❯ Object.get node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js:1482:27
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6644:32
+        6642|       await confirmOrder(wrapper)
+        6643|       await expireAdmission(serve)
+        6644|       expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+           |                                ^
+        6645|       await closeButton(wrapper).trigger('click')
+        6646|       reload.resolve(buildSeats({ 'seat-1': 'Held' }))
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 474 passed (476)
+    ```
+
+    GREEN：同一命令
+
+    ```text
+     Test Files  1 passed (1)
+          Tests  475 passed (475)
+    ```
+
+    重構：`handleRetryLoad` 與 `handleUnknownOrderResult` 共用 `showReloadedSelectionResult`，與修正同時完成，結果見 GREEN。
+
+    還原驗證（一次一個改動；`mutation:` 行為實際替換的字串，只略去通過與略過的測試列及分隔線）：
+
+    ```text
+    ### 1 不立即顯示提醒
+    mutation:   showUnknownOrderResult(false) -> （刪除）
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] confirmOrder_WhileReloadPending_AlreadyShowsReminder
+    AssertionError: expected false to be '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' // Object.is equality
+
+    - Expected:
+    "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+    + Received:
+    false
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6543:76
+        6541|     it('[BW-ORDER-UNKNOWN-025] confirmOrder_WhileReloadPending_Already…
+        6542|       const { wrapper, showJoinScreen } = await mountReloadingAfterUnk…
+        6543|       expect(actionError(wrapper).exists() && actionError(wrapper).tex…
+           |                                                                            ^
+        6544|
+        6545|       await showJoinScreen()
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] confirmOrder_WhenBuyerClosesReminderThenLeavesDuringReload_ShowsNoToast
+    Error: Cannot call trigger on an empty DOMWrapper.
+     ❯ Object.get node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js:1482:27
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6616:33
+        6614|       const { wrapper, reload, showJoinScreen } = await mountReloading…
+        6615|       await showJoinScreen()
+        6616|       await closeButton(wrapper).trigger('click')
+           |                                 ^
+        6617|
+        6618|       startLeavingPage()
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 68 passed | 405 skipped (475)
+       Start at  08:43:39
+       Duration  13.57s (transform 5.72s, setup 0ms, import 6.95s, tests 5.94s, environment 547ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 2 不檢查狀態是否已解除
+    mutation: if (isOrderResultUnknown) showUnknownOrderResult(invalidSelectionMessage !== '') -> if (true) showUnknownOrderResult(invalidSelectionMessage !== '')
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 寫入結果不明（api-request-timeout） > 下單 > [BW-ORDER-UNKNOWN-006] retry_AfterBuyerMovedOnToAnotherOrder_ShowsNormalInvalidSelections
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' to be 'A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留' // Object.is equality
+
+    Expected: "A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:5774:43
+        5772|       await clickRetry(wrapper)
+        5773|
+        5774|       expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其…
+           |                                           ^
+        5775|     })
+        5776|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterNextStep_ShowsOrdinaryRemovalInConfirmStep
+    AssertionError: expected 'Concert2099/12/31（週四） 20:00Venue 販售期間…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "Concert2099/12/31（週四） 20:00Venue 販售期間：即日起 ～ 2099/12/31（週四） 20:00販售中分區票價ANT$1,000確認訂單內容A-2NT$1,000總金額 NT$1,000確認訂單後，系統為你保留 10 分鐘；期限內未付款，訂單會自動取消並釋出座位與票券。付款完成後才會出票，票券與 QR Code 可在「我的訂單」查看。我已閱讀並同意注意事項未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。返回改選 確認訂單"
+
+     ❯ expectNoUnknownMessage src/pages/buyer/EventDetailPage.test.ts:6169:32
+        6167|
+        6168|   function expectNoUnknownMessage(wrapper: ReturnType<typeof mount>) {
+        6169|     expect(wrapper.text()).not.toContain(ORDER_UNKNOWN)
+           |                                ^
+        6170|   }
+        6171|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6341:7
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入成功）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入結果不明）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。Concert2099/12/31（週四） 20:00Venue前往購票 販售期間：即日起 ～ 2099/12/31（週四） 20:00販售中分區票價ANT$1,000選位購票排隊中，目前前方還有 3 人等待排隊中，請稍候目前前方還有 3 人等待系統會自動為您輪詢排隊狀態，輪到您時會自動開放選位與下單"
+
+     ❯ expectNoUnknownMessage src/pages/buyer/EventDetailPage.test.ts:6169:32
+        6167|
+        6168|   function expectNoUnknownMessage(wrapper: ReturnType<typeof mount>) {
+        6169|     expect(wrapper.text()).not.toContain(ORDER_UNKNOWN)
+           |                                ^
+        6170|   }
+        6171|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6357:9
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'沒有選擇被移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+        6563|
+        6564|       const text = pageError(wrapper).exists() ? pageError(wrapper).te…
+        6565|       expect(text).not.toContain(ORDER_UNKNOWN)
+           |                        ^
+        6566|       expect(text).toMatch(expected)
+        6567|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'有選擇被移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+        6563|
+        6564|       const text = pageError(wrapper).exists() ? pageError(wrapper).te…
+        6565|       expect(text).not.toContain(ORDER_UNKNOWN)
+           |                        ^
+        6566|       expect(text).toMatch(expected)
+        6567|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'載入失敗'）
+    AssertionError: expected 'API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6565:24
+        6563|
+        6564|       const text = pageError(wrapper).exists() ? pageError(wrapper).te…
+        6565|       expect(text).not.toContain(ORDER_UNKNOWN)
+           |                        ^
+        6566|       expect(text).toMatch(expected)
+        6567|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 下單錯誤在結帳列消失時的處理 > [BW-ORDER-UNKNOWN-014 護欄] retry_WhenOrderResultKnownAndQueueQueryFails_ShowsOnlyRemovalMessage
+    AssertionError: expected '排隊狀態查詢失敗 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，…' to be 'A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留' // Object.is equality
+
+    Expected: "A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留"
+    Received: "排隊狀態查詢失敗 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6821:41
+        6819|       await clickRetry(wrapper)
+        6820|
+        6821|       expect(pageError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選…
+           |                                         ^
+        6822|     })
+        6823|
+
+     Test Files  1 failed (1)
+          Tests  8 failed | 62 passed | 405 skipped (475)
+       Start at  08:43:54
+       Duration  13.55s (transform 5.60s, setup 0ms, import 6.83s, tests 6.10s, environment 488ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 3 解除後不說明被移除的選擇
+    mutation: else if (invalidSelectionMessage !== '') showCheckoutMessage(invalidSelectionMessage) -> （刪除）
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 寫入結果不明（api-request-timeout） > 下單 > [BW-ORDER-UNKNOWN-006] retry_AfterBuyerMovedOnToAnotherOrder_ShowsNormalInvalidSelections
+    AssertionError: expected '下單失敗，部分座位或票券可能已無法購買；你的選擇已保留，請稍後再試一次' to be 'A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留' // Object.is equality
+
+    Expected: "A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留"
+    Received: "下單失敗，部分座位或票券可能已無法購買；你的選擇已保留，請稍後再試一次"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:5774:43
+        5772|       await clickRetry(wrapper)
+        5773|
+        5774|       expect(actionError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其…
+           |                                           ^
+        5775|     })
+        5776|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterNextStep_ShowsOrdinaryRemovalInConfirmStep
+    Error: Cannot call text on an empty DOMWrapper.
+     ❯ Object.get node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js:1482:27
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6342:39
+        6340|
+        6341|       expectNoUnknownMessage(wrapper)
+        6342|       expect(confirmStepError(wrapper).text()).toMatch(REMOVAL)
+           |                                       ^
+        6343|       expect(wrapper.findAll('.confirm-seat-item')).toHaveLength(1)
+        6344|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入成功）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入結果不明）
+    Error: Cannot call text on an empty DOMWrapper.
+     ❯ Object.get node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js:1482:27
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6358:34
+        6356|
+        6357|         expectNoUnknownMessage(wrapper)
+        6358|         expect(pageError(wrapper).text()).toMatch(REMOVAL)
+           |                                  ^
+        6359|       },
+        6360|     )
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（'有選擇被移除'）
+    AssertionError: expected '' to match /已從選擇中移除|請重新選擇/
+
+    - Expected:
+    /已從選擇中移除|請重新選擇/
+
+    + Received:
+    ""
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6566:20
+        6564|       const text = pageError(wrapper).exists() ? pageError(wrapper).te…
+        6565|       expect(text).not.toContain(ORDER_UNKNOWN)
+        6566|       expect(text).toMatch(expected)
+           |                    ^
+        6567|     })
+        6568|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 下單錯誤在結帳列消失時的處理 > [BW-ORDER-UNKNOWN-014 護欄] retry_WhenOrderResultKnownAndQueueQueryFails_ShowsOnlyRemovalMessage
+    AssertionError: expected '排隊狀態查詢失敗' to be 'A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留' // Object.is equality
+
+    Expected: "A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留"
+    Received: "排隊狀態查詢失敗"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6821:41
+        6819|       await clickRetry(wrapper)
+        6820|
+        6821|       expect(pageError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選…
+           |                                         ^
+        6822|     })
+        6823|
+
+     Test Files  1 failed (1)
+          Tests  6 failed | 64 passed | 405 skipped (475)
+       Start at  08:44:09
+       Duration  13.30s (transform 5.58s, setup 0ms, import 6.76s, tests 5.91s, environment 498ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 4 解除後離頁仍跳提示
+    mutation: isReminderNeeded = isOrderResultUnknown &&  -> isReminderNeeded = 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-025] join_WhenSucceedsThenBuyerLeavesBeforeReloadCompletes_ShowsNoToast
+    AssertionError: expected "Mock" to not be called at all, but actually been called 1 times
+
+    Received:
+
+      1st Mock call:
+
+        Array [
+          Object {
+            "duration": 10000,
+            "message": "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。",
+            "showClose": true,
+          },
+        ]
+
+    Number of calls: 1
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6582:30
+        6580|       await flushPromises()
+        6581|
+        6582|       expect(messageSpy).not.toHaveBeenCalled()
+           |                              ^
+        6583|     })
+        6584|
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 69 passed | 405 skipped (475)
+       Start at  08:44:24
+       Duration  14.17s (transform 6.18s, setup 0ms, import 7.42s, tests 6.06s, environment 539ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 5 關閉後離頁仍跳提示
+    mutation: isReminderNeeded = isOrderResultUnknown && !isUnknownReminderDismissed -> isReminderNeeded = isOrderResultUnknown
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] confirmOrder_WhenBuyerClosesReminderThenLeavesDuringReload_ShowsNoToast
+    AssertionError: expected "Mock" to not be called at all, but actually been called 1 times
+
+    Received:
+
+      1st Mock call:
+
+        Array [
+          Object {
+            "duration": 10000,
+            "message": "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。",
+            "showClose": true,
+          },
+        ]
+
+    Number of calls: 1
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6622:30
+        6620|       await flushPromises()
+        6621|
+        6622|       expect(messageSpy).not.toHaveBeenCalled()
+           |                              ^
+        6623|     })
+        6624|
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 69 passed | 405 skipped (475)
+       Start at  08:44:40
+       Duration  13.53s (transform 5.69s, setup 0ms, import 6.86s, tests 5.97s, environment 575ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 6 不記錄已關閉
+    mutation:     isUnknownReminderDismissed = true -> （刪除）
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_WhenBuyerClosesReminderMeanwhile_DoesNotShowItAgain（'載入失敗'）
+    AssertionError: expected 'API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到…' to be 'API 請求失敗（狀態碼 500）' // Object.is equality
+
+    Expected: "API 請求失敗（狀態碼 500）"
+    Received: "API 請求失敗（狀態碼 500） 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6596:76
+        6594|       await flushPromises()
+        6595|
+        6596|       expect(pageError(wrapper).exists() ? pageError(wrapper).text() :…
+           |                                                                            ^
+        6597|     })
+        6598|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_WhenBuyerClosesReminderMeanwhile_DoesNotShowItAgain（'載入成功'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' to be '' // Object.is equality
+
+    - Expected
+    + Received
+
+    + 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6596:76
+        6594|       await flushPromises()
+        6595|
+        6596|       expect(pageError(wrapper).exists() ? pageError(wrapper).text() :…
+           |                                                                            ^
+        6597|     })
+        6598|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] confirmOrder_WhenBuyerClosesReminderThenLeavesDuringReload_ShowsNoToast
+    AssertionError: expected "Mock" to not be called at all, but actually been called 1 times
+
+    Received:
+
+      1st Mock call:
+
+        Array [
+          Object {
+            "duration": 10000,
+            "message": "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。",
+            "showClose": true,
+          },
+        ]
+
+    Number of calls: 1
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6622:30
+        6620|       await flushPromises()
+        6621|
+        6622|       expect(messageSpy).not.toHaveBeenCalled()
+           |                              ^
+        6623|     })
+        6624|
+
+     Test Files  1 failed (1)
+          Tests  3 failed | 67 passed | 405 skipped (475)
+       Start at  08:44:55
+       Duration  13.56s (transform 5.85s, setup 0ms, import 7.08s, tests 5.82s, environment 524ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 7 關閉後移除選擇也不說明
+    mutation: if (isUnknownReminderDismissed && !hasRemovedSelections) return -> if (isUnknownReminderDismissed) return
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] retry_WhenSelectionRemovedAfterBuyerClosedReminder_ExplainsRemoval
+    AssertionError: expected false to be '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' // Object.is equality
+
+    - Expected:
+    "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+    + Received:
+    false
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6608:72
+        6606|       await flushPromises()
+        6607|
+        6608|       expect(pageError(wrapper).exists() && pageError(wrapper).text())…
+           |                                                                        ^
+        6609|     })
+        6610|
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 69 passed | 405 skipped (475)
+       Start at  08:45:10
+       Duration  13.93s (transform 5.90s, setup 0ms, import 7.15s, tests 6.11s, environment 538ms)
+
+    結果：測試如預期失敗
+    exit=0
+
+    ### 8 下一筆訂單沿用已關閉
+    mutation:   hasRemovedByUnknownOrder = false
+      isUnknownReminderDismissed = false ->   hasRemovedByUnknownOrder = false
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+    ⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-026] confirmOrder_WhenNextOrderUnknownAfterClosingReminder_ShowsReminder
+    AssertionError: expected false to be '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' // Object.is equality
+
+    - Expected:
+    "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+    + Received:
+    false
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6636:76
+        6634|
+        6635|       expect(ordersApi.placeOrder).toHaveBeenCalledTimes(2)
+        6636|       expect(actionError(wrapper).exists() && actionError(wrapper).tex…
+           |                                                                            ^
+        6637|     })
+        6638|
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 69 passed | 405 skipped (475)
+       Start at  08:48:09
+       Duration  14.04s (transform 5.88s, setup 0ms, import 7.10s, tests 6.19s, environment 602ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    hardener 複查：沒有新增請求；`await` 之後先確認狀態仍未解除才寫訊息；旗標在下一筆結果不明的訂單開始時重設；重新載入的失敗由 `runLoad` 內部處理，不會產生未捕捉的 rejection。沒有其他缺漏。
+
+    全套（全部修改完成後）：
+
+    ```text
+    $ docker compose exec -T web npx vitest run
+     Test Files  66 passed (66)
+          Tests  1681 passed (1681)
+    $ docker compose exec -T web npx vue-tsc -b --noEmit ／ npm run lint
+    tsc=0
+
+    > web@0.0.0 lint
+    > eslint .
+
+    lint=0
+    $ docker compose exec -T web npm run test:bundle
+     Test Files  1 passed (1)
+          Tests  25 passed (25)
+    $ openspec validate unknown-result-message-polish
+    Change 'unknown-result-message-polish' is valid
+    $ bash scripts/check-doc-paths.sh
+    OK: 所有 docs 路徑引用都存在
+    ```
+
+    瀏覽器腳本重跑（命令同 3.4；025、026 只有元件測試，未在瀏覽器驗證）：
+
+    ```text
+    PASS 審核 504 且清單 500 顯示新提示
+    PASS 舊清單仍在
+    PASS 我的訂單 role=list
+    PASS 連結描述指到存在的元素
+       連結名稱／描述：前往付款／測試活動 2026/12/26（週六） 15:51
+    PASS 付款 504 後顯示付款結果不明
+    PASS 後台訂單列表時間附完整 title
+       列表時間（文字｜title）：12/26 15:51｜2026/12/26 15:51:04、12/26 16:51｜2026/12/26 16:51:13
+       未模擬：GET /organizers/mine
+    PASS 下單 504 後出現結果不明
+    PASS 資格到期後在加入排隊畫面頂端保留結果不明
+    PASS 後台訂單明細到期時間
+       明細時間（文字｜title）：12/26 16:51｜2026/12/26 16:51:14
+       未模擬：GET /organizers/mine
+    PASS 驗證碼錯誤時兩則並列
+       頂端文字：驗證碼錯誤 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。
+    PASS 加入成功後頂端清空並進入等待
+    PASS 到期自動查得 Paid 後訊息消失
+    PASS 沒有補成功提示
+       明細查詢次數：3
+    失敗 0
+    ```
+
+- [x] 3.7 提醒移到頂端後結帳列又出現時只顯示一次（BW-ORDER-UNKNOWN-027）
+  - 測試：重新查詢完成前移到頂端、加入排隊回應 `409 SalesClosed` 後查詢完成（有、無選擇被移除）；「重試」途中移到頂端、之後查得已入場。全頁只出現一次，且在結帳列。
+
+    RED（修改正式程式碼前）：`docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts`
+
+    ```text
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] join_WhenSalesClosedBeforeReloadCompletes_ShowsReminderOnce（'沒有選擇被移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] join_WhenSalesClosedBeforeReloadCompletes_ShowsReminderOnce（'有選擇被移除'）
+    AssertionError: expected [ '', …(2) ] to have a length of 2 but got 3
+
+    - Expected
+    + Received
+
+    - 2
+    + 3
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6640:51
+        6638|       await flushPromises()
+        6639|
+        6640|       expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+           |                                                   ^
+        6641|       expect(actionError(wrapper).text()).toBe(expected)
+        6642|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] retry_WhenAdmittedAfterReminderMovedToTop_ShowsReminderOnce
+    AssertionError: expected [ '', …(2) ] to have a length of 2 but got 3
+
+    - Expected
+    + Received
+
+    - 2
+    + 3
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6651:51
+        6649|       await flushPromises()
+        6650|
+        6651|       expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+           |                                                   ^
+        6652|       expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+        6653|     })
+
+     Test Files  1 failed (1)
+          Tests  3 failed | 475 passed (478)
+       Start at  08:55:39
+       Duration  30.86s (transform 6.21s, setup 0ms, import 7.43s, tests 22.74s, environment 534ms)
+    ```
+
+    GREEN：同一命令
+
+    ```text
+     Test Files  1 passed (1)
+          Tests  478 passed (478)
+    ```
+
+    重構：N/A。還原驗證（`scripts/verify-test-evidence.sh mutate`，略去通過與略過的測試列）：
+
+    ```text
+    mutation:     if (retained !== '') errorMessage.value = errorMessage.value.replace(retained, '').trim() -> 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] join_WhenSalesClosedBeforeReloadCompletes_ShowsReminderOnce（'沒有選擇被移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] join_WhenSalesClosedBeforeReloadCompletes_ShowsReminderOnce（'有選擇被移除'）
+    AssertionError: expected [ '', …(2) ] to have a length of 2 but got 3
+
+    - Expected
+    + Received
+
+    - 2
+    + 3
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6640:51
+        6638|       await flushPromises()
+        6639|
+        6640|       expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+           |                                                   ^
+        6641|       expect(actionError(wrapper).text()).toBe(expected)
+        6642|     })
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] retry_WhenAdmittedAfterReminderMovedToTop_ShowsReminderOnce
+    AssertionError: expected [ '', …(2) ] to have a length of 2 but got 3
+
+    - Expected
+    + Received
+
+    - 2
+    + 3
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6651:51
+        6649|       await flushPromises()
+        6650|
+        6651|       expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+           |                                                   ^
+        6652|       expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+        6653|     })
+
+     Test Files  1 failed (1)
+          Tests  3 failed | 70 passed | 405 skipped (478)
+       Start at  08:57:01
+       Duration  14.08s (transform 5.54s, setup 0ms, import 6.72s, tests 6.68s, environment 528ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    審查後補測試 `join_WhenSalesClosedAndReloadFails_KeepsLoadErrorAtTop`（重新查詢失敗時只移走提醒，保留載入失敗與「重試」）。正式程式碼已符合，沒有 RED；以 mutate 改成清空整個頂端，確認測試會失敗：
+
+    ```text
+    mutation:     if (retained !== '') errorMessage.value = errorMessage.value.replace(retained, '').trim() ->     if (retained !== '') errorMessage.value = ''
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN-027
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-027] join_WhenSalesClosedAndReloadFails_KeepsLoadErrorAtTop
+    Error: Cannot call text on an empty DOMWrapper.
+     ❯ Object.get node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js:1482:27
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6657:32
+        6655|       expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+        6656|       expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+        6657|       expect(pageError(wrapper).text()).toContain(LOAD_FAILED)
+           |                                ^
+        6658|       expect(pageError(wrapper).text()).not.toContain(ORDER_UNKNOWN)
+        6659|     })
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 3 passed | 475 skipped (479)
+       Start at  09:03:50
+       Duration  8.60s (transform 6.04s, setup 0ms, import 7.30s, tests 643ms, environment 524ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    hardener 複查：只調整同一函式內的訊息位置，沒有新增請求或非同步流程。
+
+    全套（全部修改完成後；取代 3.6 的全套結果）：
+
+    ```text
+    $ docker compose exec -T web npx vitest run
+     Test Files  66 passed (66)
+          Tests  1685 passed (1685)
+    $ docker compose exec -T web npx vue-tsc -b --noEmit ／ npm run lint
+    tsc=0
+
+    > web@0.0.0 lint
+    > eslint .
+
+    lint=0
+    $ docker compose exec -T web npm run test:bundle
+     Test Files  1 passed (1)
+          Tests  25 passed (25)
+    ```
+
+    瀏覽器腳本重跑（命令同 3.4；027 只有元件測試，未在瀏覽器驗證）：
+
+    ```text
+    PASS 審核 504 且清單 500 顯示新提示
+    PASS 舊清單仍在
+    PASS 付款 504 後顯示付款結果不明
+    PASS 我的訂單 role=list
+    PASS 連結描述指到存在的元素
+       連結名稱／描述：前往付款／測試活動 2026/12/26（週六） 15:58
+    PASS 後台訂單列表時間附完整 title
+       列表時間（文字｜title）：12/26 15:58｜2026/12/26 15:58:23、12/26 16:58｜2026/12/26 16:58:32
+       未模擬：GET /organizers/mine
+    PASS 下單 504 後出現結果不明
+    PASS 資格到期後在加入排隊畫面頂端保留結果不明
+    PASS 後台訂單明細到期時間
+       明細時間（文字｜title）：12/26 16:58｜2026/12/26 16:58:33
+       未模擬：GET /organizers/mine
+    PASS 驗證碼錯誤時兩則並列
+       頂端文字：驗證碼錯誤 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。
+    PASS 加入成功後頂端清空並進入等待
+    PASS 到期自動查得 Paid 後訊息消失
+    PASS 沒有補成功提示
+       明細查詢次數：3
+    失敗 0
+    ```
+
+- [x] 3.8 重新查詢完成前加入排隊的結果不明但已加入（BW-ORDER-UNKNOWN-028）
+  - 測試：「重試」與下單後的重新查詢 × 兩種完成順序 × `Waiting`／`Admitted`／不需排隊 × 有無選擇被移除；結果不明前已查得在佇列、確認的查詢失敗；提醒已移到結帳列；加入期間已送出下一筆訂單。
+  - 實作：在查詢回應寫入的同一步解除狀態；解除時一併清除結帳列的提醒；送出過下一筆訂單時不解除（design 決策 3）。
+
+    RED（修改正式程式碼前，基準為含 3.7 的工作樹）：`docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts`
+
+    ```text
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+    AssertionError: expected '' to match /已從選擇中移除|請重新選擇/
+
+    - Expected:
+    /已從選擇中移除|請重新選擇/
+
+    + Received:
+    ""
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6735:33
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+           |                                 ^
+        6736|     }
+        6737|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6763:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6763:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6763:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+    AssertionError: expected '' to match /已從選擇中移除|請重新選擇/
+
+    - Expected:
+    /已從選擇中移除|請重新選擇/
+
+    + Received:
+    ""
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6735:33
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+           |                                 ^
+        6736|     }
+        6737|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6784:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6784:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6784:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenAlreadyWaitingAndConfirmingQueryFails_ShowsOnlyRemovalNote
+    AssertionError: expected '' to match /已從選擇中移除|請重新選擇/
+
+    - Expected:
+    /已從選擇中移除|請重新選擇/
+
+    + Received:
+    ""
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6735:33
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+           |                                 ^
+        6736|     }
+        6737|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6806:7
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenConfirmedAfterReminderMovedToCheckoutBar_RemovesIt（'成功'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenConfirmedAfterReminderMovedToCheckoutBar_RemovesIt（'結果不明'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6825:7
+
+     Test Files  1 failed (1)
+          Tests  23 failed | 485 passed (508)
+       Start at  09:17:46
+       Duration  33.48s (transform 6.19s, setup 0ms, import 7.42s, tests 25.31s, environment 597ms)
+    ```
+
+    其中 `join_WhenSettledAfterNextOrderUnknown_KeepsReminderOfThatOrder` 在修正前即通過：修正前不清除結帳列，所以沒有這個問題；它防止本次修正引入，由下方第 4 項證明有效。
+
+    GREEN：同一命令
+
+    ```text
+     Test Files  1 passed (1)
+          Tests  508 passed (508)
+    ```
+
+    重構：N/A。還原驗證第一次執行時第 2 項沒有測試失敗（exit=1），因此補上 `join_WhenWaitingBeforeTimeoutAndConfirmingQueryFails_RemovesReminder`（修正前即通過，由第 2 項證明有效）後四項重跑。`scripts/verify-test-evidence.sh mutate`，略去通過與略過的測試列：
+
+    1. 查詢回應寫入時不解除
+
+    ```text
+    mutation:     if (isConfirmingUnknownJoin) resolveUnknownOrderIfJoined(latestStatus) -> 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 結果不明的訊息搬移 > [BW-ORDER-UNKNOWN-010] retry_AfterRejoinOnWaitingScreen_ShowsOrdinaryRemovalAtTop（加入結果不明）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。'
+
+    Expected: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。Concert2099/12/31（週四） 20:00Venue前往購票 販售期間：即日起 ～ 2099/12/31（週四） 20:00販售中分區票價ANT$1,000選位購票排隊中，目前前方還有 3 人等待排隊中，請稍候目前前方還有 3 人等待系統會自動為您輪詢排隊狀態，輪到您時會自動開放選位與下單"
+
+     ❯ expectNoUnknownMessage src/pages/buyer/EventDetailPage.test.ts:6169:32
+        6167|
+        6168|   function expectNoUnknownMessage(wrapper: ReturnType<typeof mount>) {
+        6169|     expect(wrapper.text()).not.toContain(ORDER_UNKNOWN)
+           |                                ^
+        6170|   }
+        6171|
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6357:9
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-016] join_WhenResultUnknownButConfirmed_RemovesUnknownMessage（'Waiting'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-016] join_WhenResultUnknownButConfirmed_RemovesUnknownMessage（'Admitted'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-016] join_WhenResultUnknownButConfirmed_RemovesUnknownMessage（'不需排隊'）
+    AssertionError: expected true to be false // Object.is equality
+
+    - Expected
+    + Received
+
+    - false
+    + true
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6718:43
+        6716|
+        6717|       expect(wrapper.text()).not.toContain('加入排隊')
+        6718|       expect(pageError(wrapper).exists()).toBe(false)
+           |                                           ^
+        6719|     })
+        6720|
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6763:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6763:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'沒有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'沒有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6784:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'重試'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Waiting'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'Admitted'，'有移除'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > 加入結果不明但查得已加入，'下單後的重新查詢'尚未完成 > [BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（'不需排隊'，'有移除'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6784:11
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenAlreadyWaitingAndConfirmingQueryFails_ShowsOnlyRemovalNote
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單…' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6806:7
+
+     Test Files  1 failed (1)
+          Tests  29 failed | 75 passed | 405 skipped (509)
+       Start at  09:21:56
+       Duration  16.38s (transform 6.06s, setup 0ms, import 7.32s, tests 8.37s, environment 551ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    2. 結果不明當下已在佇列也不解除
+
+    ```text
+    mutation:   resolveUnknownOrderIfJoined(queueStatus.value) -> 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenWaitingBeforeTimeoutAndConfirmingQueryFails_RemovesReminder
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6824:7
+
+     Test Files  1 failed (1)
+          Tests  1 failed | 103 passed | 405 skipped (509)
+       Start at  09:22:14
+       Duration  16.59s (transform 6.08s, setup 0ms, import 7.31s, tests 8.64s, environment 514ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    3. 不清除結帳列的提醒
+
+    ```text
+    mutation:   if (actionErrorMessage.value.startsWith(ORDER_RESULT_UNKNOWN_MESSAGE)) actionErrorMessage.value = '' -> 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenConfirmedAfterReminderMovedToCheckoutBar_RemovesIt（'成功'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenConfirmedAfterReminderMovedToCheckoutBar_RemovesIt（'結果不明'）
+    AssertionError: expected '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' not to contain '未收到'
+
+    Expected: "未收到"
+    Received: "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+     ❯ expectOnlyRemovalNote src/pages/buyer/EventDetailPage.test.ts:6734:37
+        6732|     function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, …
+        6733|       const messages = [pageError(wrapper), actionError(wrapper)].filt…
+        6734|       expect(messages.join('')).not.toContain('未收到')
+           |                                     ^
+        6735|       expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ :…
+        6736|     }
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6843:7
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 102 passed | 405 skipped (509)
+       Start at  09:22:32
+       Duration  16.74s (transform 6.01s, setup 0ms, import 7.21s, tests 8.79s, environment 593ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    4. 較早的加入結果也解除下一筆
+
+    ```text
+    mutation:   if (submittedOrderCount !== submittedOrderCountAtJoin) return -> 
+    $ docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts -t BW-ORDER-UNKNOWN
+
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenSettledAfterNextOrderUnknown_KeepsReminderOfThatOrder（'成功'）
+     FAIL  src/pages/buyer/EventDetailPage.test.ts > EventDetailPage 排隊查詢重試與訊息保留（queue-status-resilience） > 頂端的未收到下單結果訊息 > [BW-ORDER-UNKNOWN-028] join_WhenSettledAfterNextOrderUnknown_KeepsReminderOfThatOrder（'結果不明'）
+    AssertionError: expected false to be '未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。' // Object.is equality
+
+    - Expected:
+    "未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。"
+
+    + Received:
+    false
+
+     ❯ src/pages/buyer/EventDetailPage.test.ts:6866:76
+        6864|       await flushPromises()
+        6865|
+        6866|       expect(actionError(wrapper).exists() && actionError(wrapper).tex…
+           |                                                                            ^
+        6867|     })
+        6868|
+
+     Test Files  1 failed (1)
+          Tests  2 failed | 102 passed | 405 skipped (509)
+       Start at  09:22:51
+       Duration  19.16s (transform 7.07s, setup 0ms, import 8.52s, tests 9.85s, environment 646ms)
+
+    結果：測試如預期失敗
+    exit=0
+    ```
+
+    hardener 複查：沒有新增請求；旗標在確認查詢結束後重設，離頁與登入失效時確認流程照常結束。
+
+    全套（全部修改完成後；取代 3.7 的全套結果）：
+
+    ```text
+    $ docker compose exec -T web npx vitest run
+     Test Files  66 passed (66)
+          Tests  1715 passed (1715)
+    $ docker compose exec -T web npx vue-tsc -b --noEmit ／ npm run lint
+    tsc=0
+
+    > web@0.0.0 lint
+    > eslint .
+
+    lint=0
+    $ docker compose exec -T web npm run test:bundle
+     Test Files  1 passed (1)
+          Tests  25 passed (25)
+    $ openspec validate unknown-result-message-polish
+    Change 'unknown-result-message-polish' is valid
+    $ bash scripts/check-doc-paths.sh
+    OK: 所有 docs 路徑引用都存在
+    ```
+
+    瀏覽器腳本重跑（命令同 3.4；028 只有元件測試，未在瀏覽器驗證）：
+
+    ```text
+    PASS 審核 504 且清單 500 顯示新提示
+    PASS 舊清單仍在
+    PASS 我的訂單 role=list
+    PASS 連結描述指到存在的元素
+       連結名稱／描述：前往付款／測試活動 2026/12/26（週六） 16:21
+    PASS 付款 504 後顯示付款結果不明
+    PASS 後台訂單列表時間附完整 title
+       列表時間（文字｜title）：12/26 16:21｜2026/12/26 16:21:19、12/26 17:21｜2026/12/26 17:21:28
+       未模擬：GET /organizers/mine
+    PASS 下單 504 後出現結果不明
+    PASS 資格到期後在加入排隊畫面頂端保留結果不明
+    PASS 後台訂單明細到期時間
+       明細時間（文字｜title）：12/26 17:21｜2026/12/26 17:21:29
+       未模擬：GET /organizers/mine
+    PASS 驗證碼錯誤時兩則並列
+       頂端文字：驗證碼錯誤 未收到下單結果，訂單可能已成立。請先到「我的訂單」確認，再決定是否重新下單。部分選擇目前無法購買，可能已由這筆訂單保留，已從選擇中移除。
+    PASS 加入成功後頂端清空並進入等待
+    PASS 到期自動查得 Paid 後訊息消失
+    PASS 沒有補成功提示
+       明細查詢次數：3
+    失敗 0
+    ```
+
+    3.8 完成後的審查：`strict-reviewer` PASS、`spec-reviewer` PASS；其後依建議補上規格「含已顯示的移除說明」、決策 3 的理由與 027 查詢失敗案例的「重試」斷言。最終內容的全套測試：
+
+    ```text
+     Test Files  66 passed (66)
+          Tests  1715 passed (1715)
+    tsc=0
+    lint=0
+    Change 'unknown-result-message-polish' is valid
+    ```
+
+    全新的對抗式審查對最終內容判定 PASS，沒有 blocking。它在容器副本做 18 個變異，2 個沒有被測試抓到，列為後續待辦：`resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`。

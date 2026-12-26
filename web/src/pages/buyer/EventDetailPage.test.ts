@@ -6519,6 +6519,171 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
       expect(retryButton(wrapper)).toBeDefined()
     })
 
+    // 下單結果不明後的重新載入尚未回應；到期查詢在下單前已送出，可先回應而改為加入排隊畫面。
+    async function mountReloadingAfterUnknownOrder() {
+      const expiryQuery = deferred<QueueStatus>()
+      getStatusMock().mockResolvedValueOnce(admittedStatus(10_000)).mockReturnValueOnce(expiryQuery.promise)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirm()
+      await vi.advanceTimersByTimeAsync(13_000)
+      const reload = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(reload.promise)
+      await confirmOrder(wrapper)
+      const showJoinScreen = async () => {
+        expiryQuery.resolve(expiredStatus())
+        await flushPromises()
+        expect(findButtonByText(wrapper, '加入排隊').exists()).toBe(true)
+      }
+      return { wrapper, reload, showJoinScreen }
+    }
+
+    // 重新載入最長 30 秒，買家在這段期間就能重新加入排隊，不能等載入完成才提醒。
+    it('[BW-ORDER-UNKNOWN-025] confirmOrder_WhileReloadPending_AlreadyShowsReminder', async () => {
+      const { wrapper, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      expect(actionError(wrapper).exists() && actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+
+      await showJoinScreen()
+
+      expect(pageError(wrapper).exists() && pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it.each([
+      { result: '沒有選擇被移除', finish: (r: ReturnType<typeof deferred<EventSeat[]>>) => r.resolve(buildSeats()), expected: /^$/ },
+      { result: '有選擇被移除', finish: (r: ReturnType<typeof deferred<EventSeat[]>>) => r.resolve(buildSeats({ 'seat-1': 'Held' })), expected: /已從選擇中移除|請重新選擇/ },
+      { result: '載入失敗', finish: (r: ReturnType<typeof deferred<EventSeat[]>>) => r.reject(serverError()), expected: new RegExp(`^${LOAD_FAILED.replace(/[()（）]/g, '.')}$`) },
+    ])('[BW-ORDER-UNKNOWN-025] join_WhenSucceedsBeforeReloadCompletes_DoesNotShowReminderAgain（$result）', async ({ finish, expected }) => {
+      const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      await showJoinScreen()
+      getStatusMock().mockResolvedValue(waitingStatus(3))
+      await joinWithCaptcha(wrapper)
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+
+      finish(reload)
+      await flushPromises()
+
+      const text = pageError(wrapper).exists() ? pageError(wrapper).text() : ''
+      expect(text).not.toContain(ORDER_UNKNOWN)
+      expect(text).toMatch(expected)
+    })
+
+    // 買家看過提醒並重新加入排隊後才離開，不需要再以提示訊息提醒。
+    it('[BW-ORDER-UNKNOWN-025] join_WhenSucceedsThenBuyerLeavesBeforeReloadCompletes_ShowsNoToast', async () => {
+      const messageSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }) as never)
+      const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      await showJoinScreen()
+      getStatusMock().mockResolvedValue(waitingStatus(3))
+      await joinWithCaptcha(wrapper)
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+
+      startLeavingPage()
+      reload.resolve(buildSeats())
+      await flushPromises()
+
+      expect(messageSpy).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { result: '載入失敗', finish: (seats: ReturnType<typeof deferred<EventSeat[]>>) => seats.reject(serverError()), expected: LOAD_FAILED },
+      { result: '載入成功', finish: (seats: ReturnType<typeof deferred<EventSeat[]>>) => seats.resolve(buildSeats()), expected: '' },
+    ])('[BW-ORDER-UNKNOWN-026] retry_WhenBuyerClosesReminderMeanwhile_DoesNotShowItAgain（$result）', async ({ finish, expected }) => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      getStatusMock().mockResolvedValue(expiredStatus())
+      await closeButton(wrapper).trigger('click')
+
+      finish(seats)
+      await flushPromises()
+
+      expect(pageError(wrapper).exists() ? pageError(wrapper).text() : '').toBe(expected)
+    })
+
+    // 選擇消失一定要有說明，即使買家已關閉過提醒。
+    it('[BW-ORDER-UNKNOWN-026] retry_WhenSelectionRemovedAfterBuyerClosedReminder_ExplainsRemoval', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      getStatusMock().mockResolvedValue(expiredStatus())
+      await closeButton(wrapper).trigger('click')
+
+      seats.resolve(buildSeats({ 'seat-1': 'Held' }))
+      await flushPromises()
+
+      expect(pageError(wrapper).exists() && pageError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    // 買家已看過並關閉提醒，離開時不需要再以提示訊息提醒一次。
+    it('[BW-ORDER-UNKNOWN-026] confirmOrder_WhenBuyerClosesReminderThenLeavesDuringReload_ShowsNoToast', async () => {
+      const messageSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }) as never)
+      const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      await showJoinScreen()
+      await closeButton(wrapper).trigger('click')
+
+      startLeavingPage()
+      reload.resolve(buildSeats())
+      await flushPromises()
+
+      expect(messageSpy).not.toHaveBeenCalled()
+    })
+
+    // 提醒已移到頂端後結帳列又出現：載入完成會寫入結帳列，頂端那則要移走，否則同一句話出現兩次。
+    it.each([
+      { result: '沒有選擇被移除', latest: buildSeats(), expected: ORDER_UNKNOWN },
+      { result: '有選擇被移除', latest: buildSeats({ 'seat-1': 'Held' }), expected: ORDER_UNKNOWN + REMOVED_NOTE },
+    ])('[BW-ORDER-UNKNOWN-027] join_WhenSalesClosedBeforeReloadCompletes_ShowsReminderOnce（$result）', async ({ latest, expected }) => {
+      const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      await showJoinScreen()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new ApiError(409, { status: 409, title: 'SalesClosed' }))
+      await joinWithCaptcha(wrapper)
+      expect(wrapper.text()).toContain('本活動已停售')
+      getStatusMock().mockResolvedValue(expiredStatus())
+
+      reload.resolve(latest)
+      await flushPromises()
+
+      expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+      expect(actionError(wrapper).text()).toBe(expected)
+    })
+
+    // 只移走提醒：頂端的載入失敗與「重試」要留著，否則買家無法重新載入。
+    it('[BW-ORDER-UNKNOWN-027] join_WhenSalesClosedAndReloadFails_KeepsLoadErrorAtTop', async () => {
+      const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+      await showJoinScreen()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new ApiError(409, { status: 409, title: 'SalesClosed' }))
+      await joinWithCaptcha(wrapper)
+      getStatusMock().mockResolvedValue(expiredStatus())
+
+      reload.reject(serverError())
+      await flushPromises()
+
+      expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(pageError(wrapper).text()).toContain(LOAD_FAILED)
+      expect(pageError(wrapper).text()).not.toContain(ORDER_UNKNOWN)
+      expect(retryButton(wrapper)).toBeDefined()
+    })
+
+    it('[BW-ORDER-UNKNOWN-027] retry_WhenAdmittedAfterReminderMovedToTop_ShowsReminderOnce', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      getStatusMock().mockResolvedValue(admittedStatus(300_000))
+
+      seats.resolve(buildSeats())
+      await flushPromises()
+
+      expect(wrapper.text().split(ORDER_UNKNOWN)).toHaveLength(2)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-026] confirmOrder_WhenNextOrderUnknownAfterClosingReminder_ShowsReminder', async () => {
+      const { wrapper, serve } = await mountJoinPromptWithUnknownOrder()
+      await closeButton(wrapper).trigger('click')
+      serve(admittedStatus(300_000))
+      await joinWithCaptcha(wrapper)
+      if (selectedSeatCount(wrapper) === 0) await wrapper.findAll('.seat-btn')[0]!.trigger('click')
+      await goToConfirmStep(wrapper)
+
+      await confirmOrder(wrapper)
+
+      expect(ordersApi.placeOrder).toHaveBeenCalledTimes(2)
+      expect(actionError(wrapper).exists() && actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
     it('[BW-ORDER-UNKNOWN-015] join_AfterBuyerClosedUnknownMessage_ShowsOnlyNewError', async () => {
       const { wrapper } = await mountJoinPromptWithUnknownOrder()
       await closeButton(wrapper).trigger('click')
@@ -6552,6 +6717,154 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
 
       expect(wrapper.text()).not.toContain('加入排隊')
       expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    // 載入流程與加入後的確認等的是同一個查詢：狀態須在載入流程繼續之前解除，否則提醒會再出現，或移除說明一顯示就被清空。
+    const CONFIRMED_STATUSES = [
+      { status: 'Waiting', latest: () => waitingStatus(3) },
+      { status: 'Admitted', latest: () => admittedStatus(300_000) },
+      { status: '不需排隊', latest: () => buildQueueStatus({ queueModeEnabled: false }) },
+    ]
+    const JOIN_CONFIRMED_CASES = CONFIRMED_STATUSES.flatMap((confirmed) =>
+      [false, true].map((hasRemoved) => ({ ...confirmed, hasRemoved, removal: hasRemoved ? '有移除' : '沒有移除' })),
+    )
+    const latestSeats = (hasRemoved: boolean) => buildSeats(hasRemoved ? { 'seat-1': 'Held' } : {})
+
+    function expectOnlyRemovalNote(wrapper: ReturnType<typeof mount>, hasRemoved: boolean): void {
+      const messages = [pageError(wrapper), actionError(wrapper)].filter((el) => el.exists()).map((el) => el.text())
+      expect(messages.join('')).not.toContain('未收到')
+      expect(messages.join('')).toMatch(hasRemoved ? /已從選擇中移除|請重新選擇/ : /^$/)
+    }
+
+    describe.each([
+      { load: '重試', mountLoading: mountRetryingWithReminderAtTop },
+      {
+        load: '下單後的重新查詢',
+        mountLoading: async () => {
+          const { wrapper, reload, showJoinScreen } = await mountReloadingAfterUnknownOrder()
+          await showJoinScreen()
+          return { wrapper, seats: reload }
+        },
+      },
+    ])('加入結果不明但查得已加入，$load尚未完成', ({ mountLoading }) => {
+      it.each(JOIN_CONFIRMED_CASES)(
+        '[BW-ORDER-UNKNOWN-028] join_WhenLoadCompletesDuringConfirmingQuery_ShowsOnlyRemovalNote（$status，$removal）',
+        async ({ latest, hasRemoved }) => {
+          const { wrapper, seats } = await mountLoading()
+          const confirming = deferred<QueueStatus>()
+          getStatusMock().mockReturnValue(confirming.promise)
+          vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+          await joinWithCaptcha(wrapper)
+
+          seats.resolve(latestSeats(hasRemoved))
+          await flushPromises()
+          confirming.resolve(latest())
+          await flushPromises()
+
+          expectOnlyRemovalNote(wrapper, hasRemoved)
+        },
+      )
+
+      it.each(JOIN_CONFIRMED_CASES)(
+        '[BW-ORDER-UNKNOWN-028] join_WhenFailsDuringQueueQueryOfLoad_ShowsOnlyRemovalNote（$status，$removal）',
+        async ({ latest, hasRemoved }) => {
+          const { wrapper, seats } = await mountLoading()
+          const join = deferred<{ id: string }>()
+          vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+          await joinWithCaptcha(wrapper)
+          const loadQuery = deferred<QueueStatus>()
+          getStatusMock().mockReturnValueOnce(loadQuery.promise).mockResolvedValue(latest())
+          seats.resolve(latestSeats(hasRemoved))
+          await flushPromises()
+
+          join.reject(new RequestTimeoutError())
+          await flushPromises()
+          loadQuery.resolve(expiredStatus())
+          await flushPromises()
+
+          expectOnlyRemovalNote(wrapper, hasRemoved)
+        },
+      )
+    })
+
+    // 「重試」自己的查詢先得知已在佇列、之後加入才逾時，且確認的那次查詢失敗：已確認過，不需要再等。
+    it('[BW-ORDER-UNKNOWN-028] join_WhenAlreadyWaitingAndConfirmingQueryFails_ShowsOnlyRemovalNote', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+      await joinWithCaptcha(wrapper)
+      const loadQuery = deferred<QueueStatus>()
+      getStatusMock().mockReturnValueOnce(loadQuery.promise).mockRejectedValue(serverError())
+      seats.resolve(latestSeats(true))
+      await flushPromises()
+
+      join.reject(new RequestTimeoutError())
+      await flushPromises()
+      loadQuery.resolve(waitingStatus(3))
+      await flushPromises()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expectOnlyRemovalNote(wrapper, true)
+    })
+
+    it('[BW-ORDER-UNKNOWN-028] join_WhenWaitingBeforeTimeoutAndConfirmingQueryFails_RemovesReminder', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+      await joinWithCaptcha(wrapper)
+      getStatusMock().mockResolvedValueOnce(waitingStatus(3)).mockRejectedValue(serverError())
+      seats.resolve(buildSeats())
+      await flushPromises()
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+
+      join.reject(new RequestTimeoutError())
+      await flushPromises()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expectOnlyRemovalNote(wrapper, false)
+    })
+
+    it.each([
+      { result: '成功', settle: (join: ReturnType<typeof deferred<{ id: string }>>) => join.resolve({ id: 'entry-1' }) },
+      { result: '結果不明', settle: (join: ReturnType<typeof deferred<{ id: string }>>) => join.reject(new RequestTimeoutError()) },
+    ])('[BW-ORDER-UNKNOWN-028] join_WhenConfirmedAfterReminderMovedToCheckoutBar_RemovesIt（$result）', async ({ settle }) => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+      await joinWithCaptcha(wrapper)
+      getStatusMock().mockResolvedValue(admittedStatus(300_000))
+      seats.resolve(buildSeats())
+      await flushPromises()
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+
+      settle(join)
+      await flushPromises()
+
+      expectOnlyRemovalNote(wrapper, false)
+    })
+
+    // 加入請求最長 90 秒，期間買家可能已入場並送出下一筆；較早的加入結果不能解除較晚那筆的提醒。
+    it.each([
+      { result: '成功', settle: (join: ReturnType<typeof deferred<{ id: string }>>) => join.resolve({ id: 'entry-1' }) },
+      { result: '結果不明', settle: (join: ReturnType<typeof deferred<{ id: string }>>) => join.reject(new RequestTimeoutError()) },
+    ])('[BW-ORDER-UNKNOWN-028] join_WhenSettledAfterNextOrderUnknown_KeepsReminderOfThatOrder（$result）', async ({ settle }) => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+      await joinWithCaptcha(wrapper)
+      getStatusMock().mockResolvedValue(admittedStatus(300_000))
+      seats.resolve(buildSeats())
+      await flushPromises()
+      await goToConfirmStep(wrapper)
+      await confirmOrder(wrapper)
+      expect(ordersApi.placeOrder).toHaveBeenCalledTimes(2)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+
+      settle(join)
+      await flushPromises()
+
+      expect(actionError(wrapper).exists() && actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
     })
 
     it('[BW-ORDER-UNKNOWN-017] join_WhenRealNameRequired_KeepsOnlyUnknownMessage', async () => {
