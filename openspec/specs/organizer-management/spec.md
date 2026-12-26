@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change organizer-management. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 已登入會員可以申請建立 Organizer
 系統 SHALL 允許任何已通過身份驗證的 Member 申請建立一個 `Organizer`，僅需提供 `Name`（必填，去除頭尾空白後長度須為 1～100 字元，不要求全系統唯一）。申請成功後，系統 SHALL 建立狀態為 `Pending` 的 `Organizer`，並自動建立一筆對應的 `OrganizerMember`（申請人、`Role = Owner`）。`Pending` 狀態的 Organizer MUST NOT 被用於切換操作情境。至於 `Pending` 狀態是否能用於建立活動，由後續採用 `OrganizerId` claim 做授權依據的能力（見 `event-management-organizer-scoping`）自行定義與保證，本次不作保證（本次不觸碰 `event-management` 的授權規則，見 design.md Context）。本次自助申請流程建立的 Organizer 僅有申請人一位成員；系統本次不提供邀請或新增既有 Organizer 成員的功能。
 
@@ -58,7 +60,7 @@ TBD - created by archiving change organizer-management. Update Purpose after arc
 
 停權立即阻擋兩個由本能力自己保證的時機點：(a) 該 Organizer 成員之後嘗試切換操作情境進入該 Organizer（見「會員可以切換目前操作中的 Organizer」需求）；(b) 該成員下一次以 Refresh Token 換發 Access Token 時（見「切換操作情境時同步記錄於 Refresh Token」需求）。**至於既有其他能力要如何感知並強制這個狀態變化**（例如某個已核發、帶有該 Organizer `OrganizerId` claim 的 Access Token，是否可能在過期前仍通過某個其他能力的授權檢查），屬於採用該 claim 做為授權依據的能力自己的責任與範圍，不由本能力保證即時撤銷；這個議題在首個實際採用 `OrganizerId` claim 做授權依據的變更（`event-management-organizer-scoping`）中有明確定義與測試。
 
-平台管理員本次也沒有繞過此限制查看被停權 Organizer 資料的能力，如需這類稽核能力需另開提案。
+除 `event-poster-takedown` 能力的海報列表（含被停權 Organizer 的活動）外，平台管理員沒有繞過此限制查看被停權 Organizer 資料的能力，如需其他稽核能力需另開提案。
 
 #### Scenario: ORG-SUSPEND-001 平台管理員停權已核准的 Organizer
 - **WHEN** `Admin` 角色使用者對狀態為 `Approved` 的 Organizer 呼叫停權端點
