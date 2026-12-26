@@ -80,7 +80,22 @@ describe('座位按鈕樣式', () => {
     expect(styleSource.indexOf('--seat-width: 36px')).toBeGreaterThan(styleSource.indexOf('--seat-width: 44px'))
   })
 
+  it('BW-SEAT-A11Y-009 座位尺寸只在預設與滑鼠條件兩處定義', () => {
+    const definesSeatSize = (block: (typeof defaultBlocks)[number]) =>
+      block.properties.has('--seat-width') || block.properties.has('--seat-height')
+
+    expect(parseCssBlocks(styleSource).filter(definesSeatSize)).toHaveLength(2)
+    expect(defaultBlocks.filter(definesSeatSize)).toHaveLength(1)
+    expect(finePointerBlocks.filter(definesSeatSize)).toHaveLength(1)
+  })
+
   it('BW-SEAT-A11Y-009 排標籤的行高跟著座位高度', () => {
     expect(findProperty(defaultBlocks, '.seat-row-label', 'line-height')).toBe('var(--seat-height)')
+  })
+})
+
+describe('座位捲動預留空間樣式', () => {
+  it('BW-SEAT-A11Y-010 座位下方的捲動預留空間使用結帳列高度變數，沒有變數時退回 160px', () => {
+    expect(findProperty(defaultBlocks, '.seat-btn', 'scroll-margin-bottom')).toBe('var(--seat-scroll-margin, 160px)')
   })
 })

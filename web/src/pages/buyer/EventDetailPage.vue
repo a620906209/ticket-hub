@@ -335,6 +335,7 @@ function handleSeatGridKeydown(keyboardEvent: KeyboardEvent, zoneSeats: EventSea
 }
 
 const SEAT_SCROLL_GAP_PX = 8
+const EMPTY_QUICK_PICK_COUNT_MESSAGE = '請先填寫自動選位的張數'
 
 // 結帳列的座位清單會換行，高度隨分區名稱與張數改變，須在捲動當下量測，否則座位會被 sticky 結帳列擋住。
 function scrollSeatAboveCheckoutBar(seatButton: HTMLElement): void {
@@ -344,6 +345,17 @@ function scrollSeatAboveCheckoutBar(seatButton: HTMLElement): void {
   // 留著會蓋過樣式表的 scroll-margin-bottom，結帳列之後變高時，Tab 回到該座位會被擋住。
   seatButton.style.scrollMarginBottom = ''
 }
+
+// Tab 進入座位時由瀏覽器自行捲動，程式沒有量測的時機，因此結帳列尺寸一改變就把高度寫成樣式表可讀的變數。
+// 用 offsetHeight 而非 contentRect：後者不含內距與框線，預留空間會不足。
+const checkoutBarObserver =
+  typeof ResizeObserver === 'undefined'
+    ? null
+    : new ResizeObserver(() => {
+        const checkoutBar = checkoutBarRef.value
+        if (!checkoutBar) return
+        purchaseColumnRef.value?.style.setProperty('--seat-scroll-margin', `${checkoutBar.offsetHeight + SEAT_SCROLL_GAP_PX}px`)
+      })
 
 const seatZones = computed(() => groupSeatsByZone(seats.value))
 
@@ -404,6 +416,26 @@ function handleCountChange(ticketType: TicketType, rawValue: number | undefined)
   countQuantities[ticketType.id] = rawValue ?? 0
 }
 
+// 點座位、自動選位、下一步、確認訂單四處共用同一句：已選的不一定是座位，也可能是計數票。
+function buildOrderLimitMessage(): string {
+  return `這個活動每筆訂單最多購買 ${maxTicketsPerOrder.value} 張，請調整已選座位或購買數量`
+}
+
+// 只有這幾種前端檢查產生的錯誤會在原因消失時自動清除。兩種限購錯誤文字相同，須另記來源。
+type AutoClearableKind = 'limit' | 'quickPickLimit' | 'emptyCount'
+let autoClearableError: { kind: AutoClearableKind; message: string; countAtError: number | null } | null = null
+
+function showAutoClearableError(kind: AutoClearableKind, message: string): void {
+  autoClearableError = { kind, message, countAtError: quickPickCount.value }
+  actionErrorMessage.value = message
+}
+
+function clearAutoClearableError(): void {
+  // 畫面上已換成別的訊息（例如下單失敗）時不能清掉它。
+  if (actionErrorMessage.value === autoClearableError?.message) actionErrorMessage.value = ''
+  autoClearableError = null
+}
+
 function buildSelection(seat: EventSeat): SelectedSeat | null {
   const ticketType = ticketTypeByZone.value.get(seat.zoneCode)
   if (!ticketType) {
@@ -435,7 +467,7 @@ function toggleSeat(seat: EventSeat): void {
   }
 
   if (remainingCapacity.value <= 0) {
-    actionErrorMessage.value = `這個活動每筆訂單最多購買 ${maxTicketsPerOrder.value} 張，請先取消已選的座位再選新的`
+    showAutoClearableError('limit', buildOrderLimitMessage())
     return
   }
 
@@ -470,6 +502,15 @@ function scrollToPurchaseColumn(): void {
   purchaseHeadingRef.value?.focus({ preventScroll: true })
 }
 const checkoutBarRef = ref<HTMLElement | null>(null)
+// 進入確認步驟等情況會移除結帳列，重新出現時是新的元素，須改觀察新的。
+watch(
+  checkoutBarRef,
+  (checkoutBar) => {
+    checkoutBarObserver?.disconnect()
+    if (checkoutBar) checkoutBarObserver?.observe(checkoutBar)
+  },
+  { flush: 'post' },
+)
 const nextStepButtonRef = ref<ButtonInstance | null>(null)
 // 錯誤導致的退回不移動焦點，由 role="alert" 公告訊息（design.md 決策 7）；只有買家自己返回時才把焦點交回「下一步」。
 let isReturningByError = false
@@ -636,9 +677,27 @@ const quickPickInputBounds = computed(() =>
       { min: 1, max: Math.max(remainingCapacity.value, quickPickCount.value ?? 0) },
 )
 
+// el-input-number 只在掛載時寫入 aria-valuemax，之後上限改變不會更新；重新掛載會讓輸入中的焦點遺失，改為直接寫到內層 input。
+function writeAriaValueMax(element: HTMLElement, { value }: { value: number }): void {
+  element.querySelector('input')?.setAttribute('aria-valuemax', String(value))
+}
+const vAriaValueMax = { mounted: writeAriaValueMax, updated: writeAriaValueMax }
+
 function handleQuickPickCountChange(value: number | null | undefined): void {
   quickPickCount.value = value == null ? null : Math.min(value, remainingCapacity.value)
 }
+
+// 額度增加後仍超量（例如 4 張降為 3 張、限購 2 張）時原因還在，不清除。
+watch(remainingCapacity, (capacity, previousCapacity) => {
+  if (autoClearableError?.kind === 'emptyCount') return
+  if (capacity > previousCapacity && capacity >= 0) clearAutoClearableError()
+})
+
+watch(quickPickCount, (count) => {
+  if (count === null || !autoClearableError) return
+  const { kind, countAtError } = autoClearableError
+  if (kind === 'emptyCount' || (kind === 'quickPickLimit' && count !== countAtError)) clearAutoClearableError()
+})
 
 // 只列出「有座位制票種對應」的分區：座位是依座位圖建立的，票種是 Admin 另外設定的，
 // 兩者不保證同步——某分區可能還沒有對應的 RequiresSeat = true 票種。若把這種分區也
@@ -664,10 +723,13 @@ function handleQuickPick(): void {
   }
   if (!canPurchase.value) return
   const requestedCount = quickPickCount.value ?? 0
-  if (requestedCount <= 0 && !isOrderLimitReached.value) return
-
   errorMessage.value = ''
   actionErrorMessage.value = ''
+  // 額度已滿時不看張數，一律走下方的限購錯誤。
+  if (requestedCount <= 0 && !isOrderLimitReached.value) {
+    showAutoClearableError('emptyCount', EMPTY_QUICK_PICK_COUNT_MESSAGE)
+    return
+  }
   const candidates = seats.value.filter(
     (seat) =>
       seat.status === 'Available' &&
@@ -679,7 +741,7 @@ function handleQuickPick(): void {
   // 實際可抽的數量直接送出，那樣送出的訂單張數會跟買家要求的不一致（spec Scenario「區域隨選
   // 張數超過可售座位或限購剩餘額度」）。
   if (isOrderLimitReached.value || requestedCount > remainingCapacity.value) {
-    actionErrorMessage.value = `這個活動每筆訂單最多購買 ${maxTicketsPerOrder.value} 張，請先取消已選的座位再選新的`
+    showAutoClearableError('quickPickLimit', buildOrderLimitMessage())
     return
   }
   if (requestedCount > candidates.length) {
@@ -1118,7 +1180,7 @@ watch(
 function isWithinOrderLimit(): boolean {
   const totalCount = selectedSeats.value.length + countTotal.value
   if (totalCount > maxTicketsPerOrder.value) {
-    actionErrorMessage.value = `這個活動每筆訂單最多購買 ${maxTicketsPerOrder.value} 張，請調整已選座位或購買數量`
+    showAutoClearableError('limit', buildOrderLimitMessage())
     return false
   }
   return true
@@ -1277,6 +1339,7 @@ onUnmounted(() => {
     salesClockTimer = null
   }
   document.removeEventListener('visibilitychange', handleVisibilityChange)
+  checkoutBarObserver?.disconnect()
 })
 </script>
 
@@ -1302,8 +1365,9 @@ onUnmounted(() => {
           <img v-if="event.posterUrl" :src="event.posterUrl" alt="" class="poster" />
           <h1 tabindex="-1">{{ event.title }}</h1>
           <p class="start-at">{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
+          <p class="venue-name">{{ event.venueName }}</p>
           <el-button v-if="salesStatus === 'Open' && !showConfirmStep" class="jump-to-purchase" @click="scrollToPurchaseColumn">
-            {{ seats.length > 0 ? '前往選位' : '前往購票' }}
+            {{ hasCheckoutArea && seats.length > 0 ? '前往選位' : '前往購票' }}
           </el-button>
           <p class="sales-window">
             販售期間：{{ event.salesStartAtUtc ? formatDateTime(event.salesStartAtUtc) : '即日起' }} ～
@@ -1428,7 +1492,7 @@ onUnmounted(() => {
           </section>
 
           <template v-else>
-          <p class="limit-hint">每筆訂單限購 {{ maxTicketsPerOrder }} 張{{ isOrderLimitReached ? '（已選滿）' : '' }}</p>
+          <p class="limit-hint" role="status">每筆訂單限購 {{ maxTicketsPerOrder }} 張{{ isOrderLimitReached ? '（已選滿）' : '' }}</p>
 
           <div class="quick-pick">
             <span class="quick-pick-label">區域隨選：</span>
@@ -1441,6 +1505,7 @@ onUnmounted(() => {
               :key="String(isOrderLimitReached)"
               :model-value="isOrderLimitReached ? 0 : quickPickCount"
               :min="quickPickInputBounds.min"
+              v-aria-value-max="quickPickInputBounds.max"
               :max="quickPickInputBounds.max"
               :step="1"
               :precision="0"
@@ -1522,6 +1587,7 @@ onUnmounted(() => {
               <el-input-number
                 :model-value="countQuantities[ticketType.id] ?? 0"
                 :min="0"
+                v-aria-value-max="countMaxFor(ticketType)"
                 :max="countMaxFor(ticketType)"
                 :step="1"
                 :precision="0"
@@ -1649,9 +1715,24 @@ onUnmounted(() => {
   border-radius: 8px;
   display: block;
 }
+/* 直式海報在單欄版面會把前往購票的按鈕推出首屏；寬高都設 auto 才會依原比例縮小 */
+@media (max-width: 720px) {
+  .poster {
+    width: auto;
+    max-width: 100%;
+    max-height: 40vh;
+    margin: 0 auto;
+  }
+}
 .start-at {
   color: var(--color-text-secondary);
+  margin: 0 0 4px;
+}
+.venue-name {
+  color: var(--color-text-secondary);
   margin: 0 0 12px;
+  /* 場館名稱是主辦方輸入，可能是沒有空格的長字串，要能任意處換行而不是撐寬頁面 */
+  overflow-wrap: anywhere;
 }
 .description {
   white-space: pre-wrap;
@@ -1805,8 +1886,8 @@ onUnmounted(() => {
   height: var(--seat-height);
   font-size: 12px;
   padding: 0;
-  /* 結帳列的估計高度，供瀏覽器自行捲動（例如 Tab 進入座位）時使用；由程式捲動時改用實際高度 */
-  scroll-margin-bottom: 160px;
+  /* 供瀏覽器自行捲動（例如 Tab 進入座位）時使用：變數是結帳列的實際高度，無法量測時退回估計值 */
+  scroll-margin-bottom: var(--seat-scroll-margin, 160px);
 }
 /* 觸控裝置點擊後會殘留 hover，讓座位看起來像已選，只在真正能懸停的裝置高亮 */
 @media (hover: hover) and (pointer: fine) {
