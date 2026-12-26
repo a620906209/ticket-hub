@@ -5,7 +5,7 @@
 ## What Changes
 
 - CSP 的 `img-src` 加上 `https:`，其餘指令不變。
-- 買家端海報不送 `Referer`；詳情頁的海報載入失敗時移除圖片，與列表頁一致。
+- 買家端海報不送 `Referer`；詳情頁的海報載入失敗時移除圖片，與列表頁一致。海報管理頁縮圖的屬性順序一併調整，使 Safari 也不送 `Referer`。
 - 建立活動表單的海報網址只接受 `https://` 網址或站內路徑，送出前即提示。
 
 ## Capabilities
@@ -22,7 +22,7 @@
 
 ## Impact
 
-- `deploy/nginx/security-headers.conf`、`scripts/verify-edge-headers.sh`、`EventDetailPage.vue`、`EventListPage.vue`、`EventCreatePage.vue`。
+- `deploy/nginx/security-headers.conf`、`scripts/verify-edge-headers.sh`、`EventDetailPage.vue`、`EventListPage.vue`、`EventCreatePage.vue`、`PosterManagementPage.vue`、`web/src/utils/validators.ts`。
 - 不改後端、資料庫與 API。
 - 買家瀏覽器會向主辦方指定的圖床發出請求，圖床可得知買家 IP 與瀏覽器資訊；產品負責人已接受（見 design.md）。
 - 外站圖片事後被換成不當內容時，由平台管理員在海報管理頁下架（`event-poster-takedown`，為本 change 的前置，須先歸檔）。該頁的縮圖在正式環境也會因本次變更而能顯示。

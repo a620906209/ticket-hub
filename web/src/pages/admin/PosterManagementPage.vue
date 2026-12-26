@@ -165,14 +165,15 @@ async function submit(): Promise<void> {
         </template>
         <el-table-column label="海報" width="120">
           <template #default="{ row }">
+            <!-- 圖片的 src 必須排在最後：WebKit 在設定 src 當下就發出請求，之後才設定的 referrerpolicy、loading 來不及生效。 -->
             <span v-if="failedImageEventIds.has(row.eventId)" class="image-failed">圖片無法載入</span>
             <img
               v-else
               class="thumbnail"
-              :src="row.posterUrl"
               :alt="`${row.title} 的海報`"
               referrerpolicy="no-referrer"
               loading="lazy"
+              :src="row.posterUrl"
               @error="failedImageEventIds.add(row.eventId)"
             />
           </template>

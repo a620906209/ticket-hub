@@ -117,6 +117,10 @@ describe('PosterManagementPage 海報管理', () => {
     for (const image of images) {
       expect(image.attributes('referrerpolicy')).toBe('no-referrer')
       expect(image.attributes('loading')).toBe('lazy')
+      // WebKit 在設定 src 當下就發出請求，晚於 src 設定的屬性對該次請求無效。
+      const attributeNames = image.element.getAttributeNames()
+      expect(attributeNames.indexOf('referrerpolicy')).toBeLessThan(attributeNames.indexOf('src'))
+      expect(attributeNames.indexOf('loading')).toBeLessThan(attributeNames.indexOf('src'))
     }
   })
 
