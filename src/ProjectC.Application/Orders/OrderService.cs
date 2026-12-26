@@ -624,7 +624,8 @@ public sealed class OrderService
         // （quantitySelections 為空）不觸發票種列表快取失效（design.md 決策 4 訂正）。
         if (sync.HasQuantitySelections)
         {
-            await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(sync.EventId), cancellationToken);
+            // 資料已提交，請求取消不得讓快取停留在舊資料，因此不沿用請求的 Token。
+            await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(sync.EventId), CancellationToken.None);
         }
     }
 
@@ -812,7 +813,8 @@ public sealed class OrderService
 
         if (invalidatesTicketTypeCache)
         {
-            await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(order.EventId), cancellationToken);
+            // 資料已提交，請求取消不得讓快取停留在舊資料，因此不沿用請求的 Token。
+            await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(order.EventId), CancellationToken.None);
         }
 
         return result;

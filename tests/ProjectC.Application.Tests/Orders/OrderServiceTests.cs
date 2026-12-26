@@ -866,6 +866,51 @@ public class OrderServiceTests
     }
 
     [Fact]
+    public async Task PlaceOrderAsync_WhenCanceledAfterCommit_StillRemovesTicketTypeCacheAndReturnsOrderId()
+    {
+        var fixture = new Fixture();
+        var (@event, ticketType) = fixture.SeedEventWithCountBasedTicketType();
+        var request = new PlaceOrderRequest([new PlaceOrderSelectionRequest(null, ticketType.Id, 1)]);
+        using var cancellation = new CancellationTokenSource();
+        fixture.UnitOfWork.OnCommitted = cancellation.Cancel;
+
+        var result = await fixture.CreateOrderService().PlaceOrderAsync(Guid.NewGuid(), request, cancellation.Token);
+
+        result.IsSuccess.Should().BeTrue();
+        fixture.OrderRepository.Data.Should().ContainSingle(o => o.Id == result.Value);
+        fixture.QueryCache.RemoveCalls.Should().Equal(GetTicketTypesHandler.BuildCacheKey(@event.Id));
+    }
+
+    [Fact]
+    public async Task CancelOrderAsync_WhenCanceledAfterCommit_StillRemovesTicketTypeCache()
+    {
+        var (fixture, order, buyerId, _) = await PlaceCountingOrderAsync(new Fixture());
+        fixture.QueryCache.RemoveCalls.Clear();
+        using var cancellation = new CancellationTokenSource();
+        fixture.UnitOfWork.OnCommitted = cancellation.Cancel;
+
+        var result = await fixture.CreateOrderService().CancelOrderAsync(order.Id, buyerId, cancellation.Token);
+
+        result.IsSuccess.Should().BeTrue();
+        fixture.QueryCache.RemoveCalls.Should().Equal(GetTicketTypesHandler.BuildCacheKey(order.EventId));
+    }
+
+    [Fact]
+    public async Task CancelExpiredOrderAsync_WhenCanceledAfterCommit_StillRemovesTicketTypeCache()
+    {
+        var (fixture, order, _, _) = await PlaceCountingOrderAsync(new Fixture());
+        fixture.QueryCache.RemoveCalls.Clear();
+        fixture.DateTimeProvider.UtcNow = order.HeldUntilUtc.AddSeconds(1);
+        using var cancellation = new CancellationTokenSource();
+        fixture.UnitOfWork.OnCommitted = cancellation.Cancel;
+
+        var result = await fixture.CreateOrderService().CancelExpiredOrderAsync(order.Id, cancellation.Token);
+
+        result.IsSuccess.Should().BeTrue();
+        fixture.QueryCache.RemoveCalls.Should().Equal(GetTicketTypesHandler.BuildCacheKey(order.EventId));
+    }
+
+    [Fact]
     public async Task ConfirmOrderAsync_WhenPureCountingOrder_SucceedsWithoutFurtherReducingAvailableQuantity()
     {
         var (fixture, order, buyerId, ticketType) = await PlaceCountingOrderAsync(new Fixture(), availableQuantity: 10, quantity: 3);

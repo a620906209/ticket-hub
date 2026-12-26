@@ -138,6 +138,10 @@
 - [ ] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。
 - [ ] 在帶 `redirect` 的登入頁登出會丟失返回位置，且要等撤銷請求結束才導頁（審查讀碼發現、既有行為）。
 
+## 密碼重設（backend-text-and-cache-robustness 提出）
+
+- [ ] 申請重設密碼沒有限流：`POST /api/auth/password-reset/request` 為匿名端點，沒有套用限流（登入端點有 `login` 政策），可被大量呼叫，對已註冊的 Email 會持續產生重設 Token 紀錄。
+
 ## 真實測試
 
 自動化測試以假回應涵蓋以下情境；以真實後端跑完整流程須登入買家與後台帳號，並在請求途中暫停後端，目前未自動化，須人工執行。登入的圖形驗證碼可照常輸入，或在本機 `docker-compose.override.yml` 的 `api.environment` 設定 `Captcha__VerificationMode: AcceptAny` 後重建 `api` 容器（只寫在 `.env` 不會生效；Production 禁止）。

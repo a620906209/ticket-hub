@@ -48,6 +48,8 @@ public sealed class FakeQueryCache : IQueryCache
 
     public async Task RemoveAsync(string key, CancellationToken cancellationToken)
     {
+        // 與 RedisQueryCache 相同：已取消的 Token 在送出刪除指令前就丟例外，因此也不留下清除紀錄。
+        cancellationToken.ThrowIfCancellationRequested();
         RemoveCalls.Add(key);
         _store.Remove(key);
         if (OnRemoveAsync is { } callback)

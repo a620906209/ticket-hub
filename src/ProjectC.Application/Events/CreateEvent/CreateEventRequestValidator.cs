@@ -1,4 +1,5 @@
 using FluentValidation;
+using ProjectC.Application.Common.Validation;
 using ProjectC.Application.Orders.PlaceOrder;
 
 namespace ProjectC.Application.Events.CreateEvent;
@@ -7,12 +8,12 @@ public sealed class CreateEventRequestValidator : AbstractValidator<CreateEventR
 {
     public CreateEventRequestValidator()
     {
-        RuleFor(x => x.Title).NotEmpty().MaximumLength(200);
+        RuleFor(x => x.Title).NotEmpty().MaximumLength(200).MustNotContainNullCharacter();
         RuleFor(x => x.StartAtUtc).NotEqual(default(DateTime));
         RuleFor(x => x.VenueId).NotEqual(Guid.Empty);
         RuleFor(x => x.SeatMapId).NotEqual(Guid.Empty);
-        RuleFor(x => x.Description).MaximumLength(2000);
-        RuleFor(x => x.PosterUrl).MaximumLength(500);
+        RuleFor(x => x.Description).MaximumLength(2000).MustNotContainNullCharacter();
+        RuleFor(x => x.PosterUrl).MaximumLength(500).MustNotContainNullCharacter();
         // 不得大於下單系統上限，否則買家頁顯示的限購值大於實際可下單張數（place-order-request-limits design.md 決策 3）。
         RuleFor(x => x.MaxTicketsPerOrder)
             .GreaterThan(0)

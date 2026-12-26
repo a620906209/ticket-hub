@@ -1,4 +1,5 @@
 using FluentValidation;
+using ProjectC.Application.Common.Validation;
 
 namespace ProjectC.Application.Tickets.CreateTicketType;
 
@@ -6,7 +7,7 @@ public sealed class CreateTicketTypeRequestValidator : AbstractValidator<CreateT
 {
     public CreateTicketTypeRequestValidator()
     {
-        RuleFor(x => x.ZoneCode).NotEmpty().MaximumLength(50);
+        RuleFor(x => x.ZoneCode).NotEmpty().MaximumLength(50).MustNotContainNullCharacter();
         RuleFor(x => x.Price).GreaterThan(0);
 
         // RequiresSeat = true（綁座位）：不接受 AvailableQuantity，庫存數量須由座位圖決定。

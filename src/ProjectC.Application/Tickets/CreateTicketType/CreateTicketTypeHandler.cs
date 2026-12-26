@@ -101,9 +101,10 @@ public sealed class CreateTicketTypeHandler
         _ticketTypeRepository.Add(ticketType);
         await transaction.CommitAsync(cancellationToken);
 
-        await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(eventId), cancellationToken);
+        // 資料已提交，請求取消不得讓快取停留在舊資料，因此不沿用請求的 Token。
+        await _queryCache.RemoveAsync(GetTicketTypesHandler.BuildCacheKey(eventId), CancellationToken.None);
         // 活動列表快取含票價區間
-        await _queryCache.RemoveAsync(GetEventsHandler.CacheKey, cancellationToken);
+        await _queryCache.RemoveAsync(GetEventsHandler.CacheKey, CancellationToken.None);
         return Result<Guid>.Success(ticketType.Id);
     }
 }

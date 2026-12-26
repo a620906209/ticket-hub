@@ -10,6 +10,10 @@ public sealed class FakeUnitOfWork : IUnitOfWork
     // 預設不啟用：僅供 timings 分段測試讓 BeginTransactionMs 可區分於 0。
     public TimeSpan? BeginTransactionDelay { get; set; }
 
+    // 供取消時點測試使用：分別在提交前與提交完成當下觸發。
+    public Action? OnCommitStarting { get; set; }
+    public Action? OnCommitted { get; set; }
+
     public async Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken)
     {
         BeginTransactionCallCount++;
@@ -18,7 +22,7 @@ public sealed class FakeUnitOfWork : IUnitOfWork
             await Task.Delay(delay, cancellationToken);
         }
 
-        LastTransaction = new FakeUnitOfWorkTransaction();
+        LastTransaction = new FakeUnitOfWorkTransaction(OnCommitStarting, OnCommitted);
         return LastTransaction;
     }
 
@@ -44,14 +48,17 @@ public sealed class FakeUnitOfWorkConnection : IUnitOfWorkConnection
     }
 }
 
-public sealed class FakeUnitOfWorkTransaction : IUnitOfWorkTransaction
+public sealed class FakeUnitOfWorkTransaction(Action? onCommitStarting = null, Action? onCommitted = null) : IUnitOfWorkTransaction
 {
     public bool Committed { get; private set; }
     public bool RolledBack { get; private set; }
 
     public Task CommitAsync(CancellationToken cancellationToken)
     {
+        onCommitStarting?.Invoke();
+        cancellationToken.ThrowIfCancellationRequested();
         Committed = true;
+        onCommitted?.Invoke();
         return Task.CompletedTask;
     }
 

@@ -1,4 +1,5 @@
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Authentication.Login.LoginRequest] | ProjectC.Application.Authentication.Login.LoginRequestValidator
+Scoped | FluentValidation.IValidator`1[ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetRequest] | ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Authentication.PasswordReset.ResetPasswordRequest] | ProjectC.Application.Authentication.PasswordReset.ResetPasswordRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Common.Paging.PageRequest] | ProjectC.Application.Common.Paging.PageRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Events.CreateEvent.CreateEventRequest] | ProjectC.Application.Events.CreateEvent.CreateEventRequestValidator
@@ -22,6 +23,7 @@ Scoped | ProjectC.Application.Authentication.Login.LoginRequestValidator | Proje
 Scoped | ProjectC.Application.Authentication.Logout.LogoutHandler | ProjectC.Application.Authentication.Logout.LogoutHandler
 Scoped | ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetHandler | ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetHandler
 Scoped | ProjectC.Application.Authentication.PasswordReset.ResetPasswordHandler | ProjectC.Application.Authentication.PasswordReset.ResetPasswordHandler
+Scoped | ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetRequestValidator | ProjectC.Application.Authentication.PasswordReset.RequestPasswordResetRequestValidator
 Scoped | ProjectC.Application.Authentication.PasswordReset.ResetPasswordRequestValidator | ProjectC.Application.Authentication.PasswordReset.ResetPasswordRequestValidator
 Scoped | ProjectC.Application.Authentication.Refresh.RefreshTokenHandler | ProjectC.Application.Authentication.Refresh.RefreshTokenHandler
 Scoped | ProjectC.Application.Captcha.GetCaptcha.GetCaptchaHandler | ProjectC.Application.Captcha.GetCaptcha.GetCaptchaHandler
