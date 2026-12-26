@@ -81,10 +81,11 @@ onMounted(reloadCurrentPage)
     <el-alert v-if="errorMessage" :title="errorMessage" type="error" show-icon style="margin-bottom: 16px" />
 
     <div v-if="orders.length > 0" v-loading="loading">
-      <ul class="order-list">
+      <!-- list-style: none 在 Safari 會移除清單語意 -->
+      <ul class="order-list" role="list">
         <li v-for="order in orders" :key="order.id" class="order-card">
           <div class="order-card-header">
-            <h2 class="order-card-title">{{ order.eventTitle }}</h2>
+            <h2 :id="`order-title-${order.id}`" class="order-card-title">{{ order.eventTitle }}</h2>
             <OrderStatusTag :status="order.status" />
           </div>
           <dl class="order-card-info">
@@ -102,7 +103,7 @@ onMounted(reloadCurrentPage)
             </div>
             <div>
               <dt>下單時間</dt>
-              <dd>{{ formatDateTimeWithWeekday(order.createdAtUtc) }}</dd>
+              <dd :id="`order-created-${order.id}`">{{ formatDateTimeWithWeekday(order.createdAtUtc) }}</dd>
             </div>
           </dl>
           <div v-if="isPending(order)" class="order-card-hold">
@@ -112,6 +113,7 @@ onMounted(reloadCurrentPage)
           <!-- 用連結而非 el-button：這是換頁，要能開新分頁；只套按鈕外觀 -->
           <router-link
             :to="`/orders/${order.id}`"
+            :aria-describedby="`order-title-${order.id} order-created-${order.id}`"
             class="el-button el-button--large order-card-link"
             :class="{ 'el-button--primary': isPending(order) }"
           >{{ isPending(order) ? '前往付款' : '查看明細' }}</router-link>

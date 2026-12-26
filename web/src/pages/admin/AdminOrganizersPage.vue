@@ -10,13 +10,16 @@ const loading = ref(false)
 const error = ref('')
 const actingId = ref('')
 
-async function loadPending(): Promise<void> {
+// 回傳清單是否已更新：審核結果不明時，提示內容取決於畫面上是不是最新清單。
+async function loadPending(): Promise<boolean> {
   loading.value = true
   error.value = ''
   try {
     organizers.value = await getPendingOrganizers()
+    return true
   } catch (loadError) {
     error.value = toErrorMessage(loadError, '載入待審核主辦方清單失敗')
+    return false
   } finally {
     loading.value = false
   }
@@ -30,8 +33,12 @@ async function handleActionFailure(actError: unknown, fallback: string): Promise
     ElMessage.error(toErrorMessage(actError, fallback))
     return
   }
-  await loadPending()
-  ElMessage.warning('未收到審核結果，請依最新清單確認；申請仍在清單中時可再審核一次。')
+  const isListRefreshed = await loadPending()
+  ElMessage.warning(
+    isListRefreshed
+      ? '未收到審核結果，請依最新清單確認；申請仍在清單中時可再審核一次。'
+      : '未收到審核結果，待審核清單也更新失敗。請重新整理頁面，確認申請是否仍在清單中再決定是否重新審核。',
+  )
 }
 
 async function handleApprove(organizer: PendingOrganizer): Promise<void> {

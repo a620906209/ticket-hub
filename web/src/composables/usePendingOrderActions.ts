@@ -23,6 +23,7 @@ const EXPIRY_REFETCH_DELAY_MS = 2000
 const RATE_LIMITED_MESSAGE = '請求過於頻繁，請稍後再試'
 const PAYMENT_UNKNOWN_MESSAGE = '未收到付款結果，付款可能已完成。請稍後重新整理頁面確認訂單狀態，再決定是否重新付款。'
 const CANCEL_UNKNOWN_MESSAGE = '未收到取消結果，訂單可能已取消。請稍後重新整理頁面確認訂單狀態，再決定是否再次取消。'
+const UNKNOWN_RESULT_MESSAGES = [PAYMENT_UNKNOWN_MESSAGE, CANCEL_UNKNOWN_MESSAGE]
 
 function toDetailErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 404) return '找不到這筆訂單'
@@ -88,6 +89,8 @@ export function usePendingOrderActions() {
       const detail = await getMyOrderDetail(requestedOrderId)
       if (requestVersion !== detailRequestVersion) return
       order.value = detail
+      // 到期自動查詢不會經過清除訊息的操作路徑；狀態已確定時，結果不明的提醒會與畫面矛盾。
+      if (detail.status !== 'Pending' && UNKNOWN_RESULT_MESSAGES.includes(actionErrorMessage.value)) actionErrorMessage.value = ''
       hasRefreshFailed.value = false
       loadErrorMessage.value = ''
     } catch (error) {

@@ -123,7 +123,7 @@ describe('AdminOrganizersPage 審核結果不明（api-request-timeout）', () =
       expect(organizersApi[api]).toHaveBeenCalledTimes(1)
     })
 
-    it('[AWU-WRITE-UNKNOWN-003] review_WhenResultUnknownAndReloadFails_ShowsWarningAndLoadError', async () => {
+    it('[AWU-WRITE-UNKNOWN-005] review_WhenResultUnknownAndReloadFails_AsksToReloadPage', async () => {
       const warningSpy = vi.spyOn(ElMessage, 'warning')
       vi.mocked(organizersApi.getPendingOrganizers)
         .mockResolvedValueOnce([pendingOrg])
@@ -132,8 +132,13 @@ describe('AdminOrganizersPage 審核結果不明（api-request-timeout）', () =
 
       const wrapper = await review(button)
 
-      expect(warningSpy).toHaveBeenCalledExactlyOnceWith(UNKNOWN_MESSAGE)
+      // 清單沒有更新成功，不能請使用者「依最新清單」確認。
+      expect(warningSpy).toHaveBeenCalledExactlyOnceWith(
+        '未收到審核結果，待審核清單也更新失敗。請重新整理頁面，確認申請是否仍在清單中再決定是否重新審核。',
+      )
       expect(wrapper.find('.el-alert').text()).toContain('清單查詢失敗。')
+      expect(wrapper.text()).toContain('Pending Org')
+      expect(organizersApi[api]).toHaveBeenCalledTimes(1)
     })
 
     it('[AWU-WRITE-UNKNOWN-003] review_When409_KeepsExistingFailureMessage', async () => {

@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import AdminOrderListPage from './AdminOrderListPage.vue'
 import * as adminApi from '../../api/admin'
 import { ApiError } from '../../api/httpClient'
 import type { OrderSummary, PagedResult } from '../../types/apiResponses'
+import { formatDateTimeDisplay } from '../../utils/compactDateTime'
 
 function pagedResult<T>(items: T[], overrides: Partial<PagedResult<T>> = {}): PagedResult<T> {
   return { items, page: 1, pageSize: 20, totalCount: items.length, ...overrides }
@@ -133,7 +134,7 @@ describe('AdminOrderListPage 後台訂單列表', () => {
     expect(findCellText(wrapper, '3f2a9c1e', '活動')).toBe('春季音樂會')
     expect(findCellText(wrapper, '3f2a9c1e', '張數')).toBe('2')
     expect(findCellText(wrapper, '3f2a9c1e', '總金額')).toBe('NT$2,500')
-    expect(findCellText(wrapper, '3f2a9c1e', '建立時間')).toBe(new Date(createdAtUtc).toLocaleString())
+    expect(findCellText(wrapper, '3f2a9c1e', '建立時間')).toBe(formatDateTimeDisplay(createdAtUtc, Date.now()).text)
     expect(wrapper.find('.el-table__body a').attributes('href')).toBe(`/admin/orders/${orderId}`)
   })
 
@@ -149,7 +150,7 @@ describe('AdminOrderListPage 後台訂單列表', () => {
     await flushPromises()
 
     expect(wrapper.findAll('.el-table__body tr')).toHaveLength(4)
-    expect(findCellText(wrapper, 'aaaa0001', '持有到期時間')).toBe(new Date('2026-09-30T10:00:00Z').toLocaleString())
+    expect(findCellText(wrapper, 'aaaa0001', '持有到期時間')).toBe(formatDateTimeDisplay('2026-09-30T10:00:00Z', Date.now()).text)
     expect(findCellText(wrapper, 'bbbb0002', '持有到期時間')).toBe('—')
     expect(findCellText(wrapper, 'cccc0003', '持有到期時間')).toBe('—')
     expect(findCellText(wrapper, 'dddd0004', '持有到期時間')).toBe('—')
@@ -438,5 +439,56 @@ describe('AdminOrderListPage 分頁（order-list-pagination）', () => {
     expect(wrapper.text()).not.toContain('過期的失敗')
     expect(rowTexts(wrapper)).toContain('Event 3-1')
     expect(activePage(wrapper)).toBe('3')
+  })
+})
+
+describe('AdminOrderListPage 時間格式', () => {
+  // 以本地時間建構，斷言不受執行環境時區影響。
+  const createdAtUtc = new Date(2026, 11, 22, 9, 5, 7).toISOString()
+  const heldUntilUtc = new Date(2026, 11, 22, 9, 15, 7).toISOString()
+  const orderId = 'aaaa0001-0000-4000-8000-000000000000'
+
+  beforeEach(() => {
+    vi.mocked(adminApi.getAdminOrders).mockReset()
+    vi.useFakeTimers({ toFake: ['Date'] })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function findTime(wrapper: VueWrapper, header: string) {
+    const column = findColumnIndex(wrapper, header)
+    const span = wrapper.findAll('.el-table__body tr')[0]!.findAll('td')[column]!.find('span[title]')
+    return span.exists() ? [span.text(), span.attributes('title')] : [findCellText(wrapper, 'aaaa0001', header)]
+  }
+
+  it('[AWU-ORDER-TIME-001] orderTimes_WhenCurrentYear_ShowCompactTextWithFullTitle', async () => {
+    vi.setSystemTime(new Date(2026, 11, 23, 12, 0, 0))
+    vi.mocked(adminApi.getAdminOrders).mockResolvedValue(pagedResult([
+      createOrder({ id: orderId, status: 'Pending', createdAtUtc, heldUntilUtc }),
+    ]))
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(findTime(wrapper, '建立時間')).toEqual(['12/22 09:05', '2026/12/22 09:05:07'])
+    expect(findTime(wrapper, '持有到期時間')).toEqual(['12/22 09:15', '2026/12/22 09:15:07'])
+  })
+
+  // 查詢跨過年界時，以回應到達時的年份為準。
+  it('[AWU-ORDER-TIME-002] orderTimes_WhenYearChangedBeforeQueryCompletes_ShowYear', async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 59))
+    const query = createDeferred<PagedResult<OrderSummary>>()
+    vi.mocked(adminApi.getAdminOrders).mockReturnValue(query.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 1))
+    query.resolve(pagedResult([createOrder({ id: orderId, status: 'Paid', createdAtUtc, heldUntilUtc })]))
+    await flushPromises()
+
+    expect(findTime(wrapper, '建立時間')).toEqual(['2026/12/22 09:05', '2026/12/22 09:05:07'])
+    expect(findTime(wrapper, '持有到期時間')).toEqual(['—'])
   })
 })

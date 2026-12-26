@@ -5,12 +5,14 @@ import { getAdminOrderById } from '../../api/admin'
 import type { OrderDetail } from '../../types/apiResponses'
 import { toErrorMessage } from '../../utils/errors'
 import { formatCurrency } from '../../utils/currency'
+import { formatDateTimeDisplay } from '../../utils/compactDateTime'
 import OrderStatusTag from '../../components/OrderStatusTag.vue'
 
 const route = useRoute()
 const orderId = route.params.id as string
 
 const order = ref<OrderDetail | null>(null)
+const loadedAtMs = ref(Date.now())
 const loading = ref(false)
 const errorMessage = ref('')
 
@@ -19,6 +21,7 @@ async function loadOrder(): Promise<void> {
   errorMessage.value = ''
   try {
     order.value = await getAdminOrderById(orderId)
+    loadedAtMs.value = Date.now()
   } catch (error) {
     errorMessage.value = toErrorMessage(error, '載入訂單明細失敗')
   } finally {
@@ -37,7 +40,11 @@ onMounted(loadOrder)
     <template v-if="order">
       <p>訂單 Id：{{ order.id }}</p>
       <p>狀態：<OrderStatusTag :status="order.status" /></p>
-      <p v-if="order.status === 'Pending'">持有到期時間：{{ new Date(order.heldUntilUtc).toLocaleString() }}</p>
+      <p v-if="order.status === 'Pending'">
+        持有到期時間：<span class="held-until" :title="formatDateTimeDisplay(order.heldUntilUtc, loadedAtMs).title">{{
+          formatDateTimeDisplay(order.heldUntilUtc, loadedAtMs).text
+        }}</span>
+      </p>
       <el-table v-loading="loading" :data="order.items">
         <el-table-column label="座位 Id">
           <template #default="{ row }">{{ row.eventSeatId ?? '—（計數票）' }}</template>

@@ -837,6 +837,31 @@ describe('OrderDetailPage 訂單明細', () => {
         expect(wrapper.text()).toContain('訂單編號order-b')
       })
 
+      // 前一筆重新查詢的回應已被丟棄，order 是新訂單的 Pending：未檢查訂單是否切換，就會把舊訊息掛到新訂單上。
+      it('[BW-PENDING-UNKNOWN-007] confirmPayment_WhenOrderSwitchedToPendingOrderDuringUnknownRefresh_KeepsNewOrderClean', async () => {
+        const refreshA = createDeferred<MyOrderDetail>()
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildPendingOrder({ id: 'order-a' }))
+          .mockReturnValueOnce(refreshA.promise)
+          .mockResolvedValue(buildPendingOrder({ id: 'order-b' }))
+        vi.mocked(ordersApi.confirmOrder).mockRejectedValue(new RequestTimeoutError())
+        const { wrapper, router } = await mountDetailPage('/orders/order-a')
+
+        await pressAction(wrapper, '確認付款')
+        await router.push('/orders/order-b')
+        await flushPromises()
+        refreshA.resolve(buildPaidOrder({ id: 'order-a' }))
+        await flushPromises()
+
+        expect(errorTitles(wrapper)).toEqual([])
+        expect(ElMessage.success).not.toHaveBeenCalled()
+        expect(wrapper.text()).toContain('訂單編號order-b')
+        expect(wrapper.text()).toContain('待付款')
+        expect(wrapper.text()).not.toContain('已付款')
+        expect(isButtonDisabled(wrapper, '確認付款')).toBe(false)
+        expect(isButtonDisabled(wrapper, '取消訂單')).toBe(false)
+      })
+
       it('[BW-PENDING-013] confirmPayment_WhenUnmountedDuringUnknownRefresh_ShowsNothing', async () => {
         const refresh = createDeferred<MyOrderDetail>()
         vi.mocked(ordersApi.getMyOrderDetail)
@@ -1254,6 +1279,116 @@ describe('OrderDetailPage 訂單明細', () => {
 
       expect(vi.mocked(ordersApi.getMyOrderDetail).mock.calls).toEqual([['order-a'], ['order-b']])
       expect(wrapper.text()).not.toContain('付款期限已到')
+    })
+
+    // 到期自動查詢不經過操作或手動重新整理，結果不明的訊息若不在這裡移除，會和已確定的狀態並存。
+    describe('結果不明的訊息與之後的自動查詢', () => {
+      const PAYMENT_UNKNOWN = '未收到付款結果，付款可能已完成。請稍後重新整理頁面確認訂單狀態，再決定是否重新付款。'
+      const CANCEL_UNKNOWN = '未收到取消結果，訂單可能已取消。請稍後重新整理頁面確認訂單狀態，再決定是否再次取消。'
+      const unknownCases = [
+        { button: '確認付款', api: 'confirmOrder', message: PAYMENT_UNKNOWN, status: 'Paid', statusText: '已付款' },
+        { button: '確認付款', api: 'confirmOrder', message: PAYMENT_UNKNOWN, status: 'Expired', statusText: '已逾時' },
+        { button: '取消訂單', api: 'cancelOrder', message: CANCEL_UNKNOWN, status: 'Cancelled', statusText: '已取消' },
+        { button: '取消訂單', api: 'cancelOrder', message: CANCEL_UNKNOWN, status: 'Expired', statusText: '已逾時' },
+      ] as const
+
+      function errorTitles(wrapper: Awaited<ReturnType<typeof mountDetailPage>>['wrapper']): string[] {
+        return wrapper.findAll('.el-alert--error .el-alert__title').map((title) => title.text())
+      }
+
+      async function pressAction(wrapper: Awaited<ReturnType<typeof mountDetailPage>>['wrapper'], button: string) {
+        await findButton(wrapper, button)!.trigger('click')
+        await flushPromises()
+      }
+
+      beforeEach(() => {
+        vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+      })
+
+      it.each(unknownCases)(
+        '[BW-PENDING-UNKNOWN-006] autoRefetch_WhenOrderNoLongerPending_RemovesUnknownMessage（$button，$status）',
+        async ({ button, api, message, status, statusText }) => {
+          vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildExpiringOrder())
+            .mockResolvedValueOnce(buildExpiringOrder())
+            .mockResolvedValue(status === 'Paid' ? buildPaidOrder() : buildExpiringOrder({ status }))
+          vi.mocked(ordersApi[api]).mockRejectedValue(new RequestTimeoutError())
+          const { wrapper } = await mountDetailPage()
+          await pressAction(wrapper, button)
+          expect(errorTitles(wrapper)).toEqual([message])
+
+          await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+          expect(wrapper.text()).toContain(statusText)
+          expect(errorTitles(wrapper)).toEqual([])
+          expect(ElMessage.success).not.toHaveBeenCalled()
+          expect(ordersApi[api]).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it.each(
+        actionCases.flatMap((testCase) => [
+          { ...testCase, outcome: '仍為 Pending' },
+          { ...testCase, outcome: '查詢失敗' },
+        ]),
+      )(
+        '[BW-PENDING-UNKNOWN-008] autoRefetch_WhenStillUnconfirmed_KeepsUnknownMessage（$button，$outcome）',
+        async ({ button, api, outcome }) => {
+          const detail = vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildExpiringOrder())
+            .mockResolvedValueOnce(buildExpiringOrder())
+          if (outcome === '查詢失敗') detail.mockRejectedValue(new TypeError('Failed to fetch'))
+          else detail.mockResolvedValue(buildExpiringOrder())
+          vi.mocked(ordersApi[api]).mockRejectedValue(new RequestTimeoutError())
+          const { wrapper } = await mountDetailPage()
+          await pressAction(wrapper, button)
+
+          await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+          expect(ordersApi.getMyOrderDetail).toHaveBeenCalledTimes(3)
+          expect(errorTitles(wrapper)).toContain(api === 'confirmOrder' ? PAYMENT_UNKNOWN : CANCEL_UNKNOWN)
+          expect(ordersApi[api]).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      it.each(actionCases)(
+        '[BW-PENDING-UNKNOWN-009] autoRefetch_WhenActionExplicitlyFailed_KeepsFailureMessage（$button）',
+        async ({ button, api }) => {
+          vi.mocked(ordersApi.getMyOrderDetail)
+            .mockResolvedValueOnce(buildExpiringOrder())
+            .mockResolvedValueOnce(buildExpiringOrder())
+            .mockResolvedValue(buildExpiringOrder({ status: 'Expired' }))
+          vi.mocked(ordersApi[api]).mockRejectedValue(new ApiError(409, { detail: '操作被拒' }))
+          const { wrapper } = await mountDetailPage()
+          await pressAction(wrapper, button)
+
+          await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+          expect(wrapper.text()).toContain('已逾時')
+          expect(errorTitles(wrapper)).toEqual(['操作被拒'])
+          expect(ordersApi[api]).toHaveBeenCalledTimes(1)
+        },
+      )
+
+      // 判斷依據若是另存的旗標而漏更新，會把後來的明確失敗訊息一起清掉。
+      it('[BW-PENDING-UNKNOWN-009] autoRefetch_WhenExplicitFailureFollowsUnknownResult_KeepsFailureMessage', async () => {
+        vi.mocked(ordersApi.getMyOrderDetail)
+          .mockResolvedValueOnce(buildExpiringOrder())
+          .mockResolvedValueOnce(buildExpiringOrder())
+          .mockResolvedValueOnce(buildExpiringOrder())
+          .mockResolvedValue(buildExpiringOrder({ status: 'Expired' }))
+        vi.mocked(ordersApi.confirmOrder)
+          .mockRejectedValueOnce(new RequestTimeoutError())
+          .mockRejectedValue(new ApiError(409, { detail: '付款被拒' }))
+        const { wrapper } = await mountDetailPage()
+        await pressAction(wrapper, '確認付款')
+        await pressAction(wrapper, '確認付款')
+
+        await vi.advanceTimersByTimeAsync(HELD_MS + WITHIN_SPEC_LIMIT_MS)
+
+        expect(wrapper.text()).toContain('已逾時')
+        expect(errorTitles(wrapper)).toEqual(['付款被拒'])
+      })
     })
   })
 

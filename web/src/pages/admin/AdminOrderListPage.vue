@@ -4,9 +4,11 @@ import { getAdminOrders } from '../../api/admin'
 import type { OrderSummary } from '../../types/apiResponses'
 import OrderStatusTag from '../../components/OrderStatusTag.vue'
 import { formatCurrency } from '../../utils/currency'
+import { formatDateTimeDisplay } from '../../utils/compactDateTime'
 import { toErrorMessage } from '../../utils/errors'
 
 const orders = ref<OrderSummary[]>([])
+const loadedAtMs = ref(Date.now())
 const loading = ref(false)
 const errorMessage = ref('')
 // 查詢中或失敗時清單也是空的，不可宣稱沒有訂單；回傳空字串而非 undefined，否則表格會改顯示預設的空白文字
@@ -37,6 +39,7 @@ async function loadPage(page: number): Promise<void> {
         return
       }
     }
+    loadedAtMs.value = Date.now()
     orders.value = result.items
     pageSize.value = result.pageSize
     totalCount.value = result.totalCount
@@ -89,11 +92,18 @@ onMounted(reloadCurrentPage)
         <template #default="{ row }"><OrderStatusTag :status="row.status" /></template>
       </el-table-column>
       <el-table-column label="建立時間" min-width="180">
-        <template #default="{ row }">{{ new Date(row.createdAtUtc).toLocaleString() }}</template>
+        <template #default="{ row }">
+          <span :title="formatDateTimeDisplay(row.createdAtUtc, loadedAtMs).title">{{
+            formatDateTimeDisplay(row.createdAtUtc, loadedAtMs).text
+          }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="持有到期時間" min-width="180">
         <template #default="{ row }">
-          {{ row.status === 'Pending' ? new Date(row.heldUntilUtc).toLocaleString() : '—' }}
+          <span v-if="row.status === 'Pending'" :title="formatDateTimeDisplay(row.heldUntilUtc, loadedAtMs).title">{{
+            formatDateTimeDisplay(row.heldUntilUtc, loadedAtMs).text
+          }}</span>
+          <template v-else>—</template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="120">
