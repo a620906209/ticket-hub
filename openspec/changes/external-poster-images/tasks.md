@@ -1,0 +1,25 @@
+每項依序：先寫測試並取得 RED、最小實作、GREEN、`bash scripts/verify-test-evidence.sh` 還原驗證；證據貼原文。前端測試命令：`docker compose exec -T web npx vitest run <測試檔>`，GREEN 條件為該檔全數通過。
+
+- [ ] 1.1 CSP 的 `img-src`（ESH-005、ESH-014；ESH-006 行為不變，沿用 edge-security-headers 歸檔時的瀏覽器驗證，理由見 design.md 決策 5）
+  - 先改 `scripts/verify-edge-headers.sh`：更新預期值，並新增 ESH-014 斷言（從回應標頭拆出各指令，檢查 `img-src` 含 `https:`、不含 `http:` 與 `*`，其他指令都不含 `https:`、`http:`、`*`；拆解時不可讓 `*` 被 shell 展開；沒有 CSP 標頭時判定 FAIL）；執行取得 RED（各路徑 CSP 比對與 `img-src` 含 `https:` 為 FAIL），再改 `deploy/nginx/security-headers.conf`，重跑全部 PASS。
+  - 還原驗證：用 `verify-test-evidence.sh restore` 還原 `deploy/nginx/security-headers.conf`，另用 `mutate` 一次一個改動：`script-src` 加上 `https:`、`img-src` 加上 `http:`、`img-src` 加上 `*`；每次的 ESH-014 斷言都須 FAIL。它不認得此腳本的輸出，結束碼會是 2，改以完整輸出中的 `FAIL [...]` 行為證據並註明原因；結束後以 `git diff` 確認設定檔已還原，再重跑一次腳本全部 PASS。
+  - 紀錄（RED／GREEN／還原驗證）：
+- [ ] 1.2 詳情頁海報載入失敗與不送來源網址（BW-POSTER-001～003；回歸 BW-CARD-004、005）
+  - 測試檔：`src/pages/buyer/EventDetailPage.test.ts`、`src/pages/buyer/EventListPage.test.ts`
+  - 測試：測試資料含非空的說明；對圖片觸發 `error` 後圖片移除、海報位置沒有其他 `img` 或佔位元素、沒有錯誤訊息，活動名稱、時間、說明與購票區塊仍在；下單失敗觸發活動資料重新載入後圖片再次出現；兩頁的圖片 `referrerpolicy` 為 `no-referrer`。
+  - `mutate`：只拿掉「重新載入後清除旗標」，BW-POSTER-002 須單獨失敗。
+  - 預期 RED：`error` 後圖片仍在；沒有 `referrerpolicy` 屬性。
+  - 紀錄（RED／GREEN／重構／還原驗證）：
+- [ ] 1.3 建立活動表單的海報網址提示（AWU-POSTER-URL-001、002）
+  - 測試檔：`src/pages/admin/EventCreatePage.test.ts`
+  - 測試：Scenario 所列每個值（含只含空白）各一個案例，斷言欄位訊息、是否送出與送出的值。
+  - 預期 RED：不接受的網址仍送出建立請求；送出的值含空白。
+  - 紀錄（RED／GREEN／重構／還原驗證）：
+- [ ] 1.4 hardener 最終檢查（TDD：N/A，檢查性質；補強時另附 RED）
+  - 紀錄：
+- [ ] 1.5 全套驗證：vitest、`npx vue-tsc -b --noEmit`、`npm run lint`、`npm run test:bundle`、`openspec validate external-poster-images`、`bash scripts/check-doc-paths.sh`（TDD：N/A）
+  - 紀錄：
+- [ ] 1.6 待辦：勾選 `docs/todo/2026-12-24-buyer-ux-followup-todo.md` 的站外圖片項目，並新增待辦「桌面版詳情頁的海報沒有高度上限」（TDD：N/A，文件）
+- [ ] 1.7 真實瀏覽器（Chrome）經邊界 nginx 驗證 CSP（額外確認，ESH-006 以外的 AC 已由 1.1～1.3 自動化測試覆蓋）
+  - 以本次原始碼重建 `projectc/web` 映像，在開發環境 compose network 起暫時容器（上游沿用開發 `api`，瀏覽器以 `http://localhost:<port>` 開啟），開啟買家列表頁後在頁面內插入三種資源並監聽 `securitypolicyviolation`：外站 `https` 圖片須 `naturalWidth > 0` 且無違規；外站 `http` 圖片須有 `img-src` 違規；外站 `https` script 須有 `script-src` 違規。另以列表或詳情頁實際顯示的海報，以及平台海報管理頁的縮圖，確認能顯示且請求沒有 `Referer`。不符任一項即失敗；`http` 圖片的結果只適用於 HTTP 頁面，HTTPS 頁面會自動升級。
+  - 紀錄：
