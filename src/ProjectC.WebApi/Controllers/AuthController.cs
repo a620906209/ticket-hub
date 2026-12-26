@@ -72,8 +72,8 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> RequestPasswordReset(RequestPasswordResetRequest request, CancellationToken cancellationToken)
     {
         // 刻意忽略 Handler 回傳的明文 Token，且無論 Email 是否存在都回傳相同訊息，避免帳號枚舉與 Token 外洩（見 design.md）。
-        await _requestPasswordResetHandler.HandleAsync(request, cancellationToken);
-        return Ok(new { message = "如果該 Email 已註冊，密碼重設說明已經產生。" });
+        var result = await _requestPasswordResetHandler.HandleAsync(request, cancellationToken);
+        return result.ToActionResult(_ => Ok(new { message = "如果該 Email 已註冊，密碼重設說明已經產生。" }));
     }
 
     [HttpPost("password-reset/confirm")]

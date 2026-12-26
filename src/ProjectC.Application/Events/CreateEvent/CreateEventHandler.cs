@@ -83,7 +83,8 @@ public sealed class CreateEventHandler
         _eventSeatRepository.AddRange(eventSeats);
         await transaction.CommitAsync(cancellationToken);
 
-        await _queryCache.RemoveAsync(GetEventsHandler.CacheKey, cancellationToken);
+        // 資料已提交，請求取消不得讓快取停留在舊資料，因此不沿用請求的 Token。
+        await _queryCache.RemoveAsync(GetEventsHandler.CacheKey, CancellationToken.None);
         return Result<Guid>.Success(@event.Id);
     }
 }

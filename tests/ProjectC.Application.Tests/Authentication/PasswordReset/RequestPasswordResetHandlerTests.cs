@@ -14,7 +14,7 @@ public class RequestPasswordResetHandlerTests
 
     public RequestPasswordResetHandlerTests()
     {
-        _handler = new RequestPasswordResetHandler(_dbContext, _tokenService, new FakeDateTimeProvider(), new AuthOptions());
+        _handler = new RequestPasswordResetHandler(_dbContext, _tokenService, new FakeDateTimeProvider(), new AuthOptions(), new RequestPasswordResetRequestValidator());
     }
 
     [Fact]
@@ -37,6 +37,17 @@ public class RequestPasswordResetHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         result.Value.Should().BeNull();
+        _dbContext.PasswordResetTokenData.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenEmailContainsNullCharacter_FailsWithoutIssuingToken()
+    {
+        _dbContext.MemberData.Add(Member.Register("user\0@example.com", "Alice", "hashed:secret"));
+
+        var result = await _handler.HandleAsync(new RequestPasswordResetRequest("user\0@example.com"), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
         _dbContext.PasswordResetTokenData.Should().BeEmpty();
     }
 }

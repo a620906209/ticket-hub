@@ -1,6 +1,8 @@
+using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using ProjectC.Application.Common;
 using ProjectC.Application.Common.Interfaces;
+using ProjectC.Application.Common.Validation;
 using ProjectC.Domain.Authentication;
 
 namespace ProjectC.Application.Authentication.PasswordReset;
@@ -11,17 +13,20 @@ public sealed class RequestPasswordResetHandler
     private readonly ITokenService _tokenService;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly AuthOptions _authOptions;
+    private readonly IValidator<RequestPasswordResetRequest> _validator;
 
     public RequestPasswordResetHandler(
         IApplicationDbContext dbContext,
         ITokenService tokenService,
         IDateTimeProvider dateTimeProvider,
-        AuthOptions authOptions)
+        AuthOptions authOptions,
+        IValidator<RequestPasswordResetRequest> validator)
     {
         _dbContext = dbContext;
         _tokenService = tokenService;
         _dateTimeProvider = dateTimeProvider;
         _authOptions = authOptions;
+        _validator = validator;
     }
 
     /// <summary>
@@ -30,6 +35,12 @@ public sealed class RequestPasswordResetHandler
     /// </summary>
     public async Task<Result<string?>> HandleAsync(RequestPasswordResetRequest request, CancellationToken cancellationToken)
     {
+        var validation = await _validator.ValidateAsync(request, cancellationToken);
+        if (!validation.IsValid)
+        {
+            return Result<string?>.Failure(validation.ToValidationError());
+        }
+
         var member = await _dbContext.Members.FirstOrDefaultAsync(m => m.Email == request.Email, cancellationToken);
         if (member is null)
         {

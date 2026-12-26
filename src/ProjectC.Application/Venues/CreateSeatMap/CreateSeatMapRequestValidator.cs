@@ -1,4 +1,5 @@
 using FluentValidation;
+using ProjectC.Application.Common.Validation;
 
 namespace ProjectC.Application.Venues.CreateSeatMap;
 
@@ -26,9 +27,9 @@ public sealed class SeatRequestValidator : AbstractValidator<SeatRequest>
 {
     public SeatRequestValidator()
     {
-        RuleFor(x => x.ZoneCode).NotEmpty().MaximumLength(50);
-        RuleFor(x => x.SeatNumber).NotEmpty().MaximumLength(50);
+        RuleFor(x => x.ZoneCode).NotEmpty().MaximumLength(50).MustNotContainNullCharacter();
+        RuleFor(x => x.SeatNumber).NotEmpty().MaximumLength(50).MustNotContainNullCharacter();
         // null 代表沒有排；空白不當作沒有排，避免呼叫端以為排已存入。
-        RuleFor(x => x.RowLabel).NotEmpty().MaximumLength(10).When(x => x.RowLabel is not null);
+        RuleFor(x => x.RowLabel).NotEmpty().MaximumLength(10).MustNotContainNullCharacter().When(x => x.RowLabel is not null);
     }
 }

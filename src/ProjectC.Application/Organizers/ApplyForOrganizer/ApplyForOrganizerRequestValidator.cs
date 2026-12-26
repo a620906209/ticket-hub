@@ -1,4 +1,5 @@
 using FluentValidation;
+using ProjectC.Application.Common.Validation;
 
 namespace ProjectC.Application.Organizers.ApplyForOrganizer;
 
@@ -6,7 +7,7 @@ public sealed class ApplyForOrganizerRequestValidator : AbstractValidator<ApplyF
 {
     public ApplyForOrganizerRequestValidator()
     {
-        RuleFor(x => x.Name).NotEmpty().WithMessage("主辦方名稱為必填。");
+        RuleFor(x => x.Name).NotEmpty().WithMessage("主辦方名稱為必填。").MustNotContainNullCharacter();
         RuleFor(x => x.Name)
             .Must(name => name.Trim().Length <= 100)
             .When(x => !string.IsNullOrWhiteSpace(x.Name))
