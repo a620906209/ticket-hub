@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormItemRule } from 'element-plus'
 import { createEvent, getVenueById, getVenues } from '../../api/admin'
 import type { VenueSummary } from '../../types/apiResponses'
-import { maxLengthRule, optionalPositiveIntegerRule, requiredRule } from '../../utils/validators'
+import { maxLengthRule, optionalPositiveIntegerRule, posterUrlRule, requiredRule } from '../../utils/validators'
 import { toErrorMessage, toWriteErrorMessage } from '../../utils/errors'
 import { buildSeatMapOptions, type SeatMapOption } from '../../utils/seatMapLabel'
 import { SYSTEM_MAX_TICKETS_PER_ORDER } from '../../utils/orderLimits'
@@ -118,7 +118,7 @@ const eventRules = {
   venueId: [requiredRule('請選擇場館')],
   seatMapId: [requiredRule('請選擇座位圖')],
   description: [maxLengthRule(2000, '活動說明長度不可超過 2000 字')],
-  posterUrl: [maxLengthRule(500, '海報網址長度不可超過 500 字')],
+  posterUrl: [maxLengthRule(500, '海報網址長度不可超過 500 字'), posterUrlRule('海報網址須以 https:// 開頭')],
   maxTicketsPerOrder: [optionalPositiveIntegerRule('每筆訂單限購張數須為正整數')],
   salesStartAt: [salesStartAtRule],
   salesEndAt: [salesEndAtRule],
@@ -158,7 +158,7 @@ async function handleCreateEvent(): Promise<void> {
       venueId: eventForm.venueId,
       seatMapId: eventForm.seatMapId,
       description: eventForm.description || undefined,
-      posterUrl: eventForm.posterUrl || undefined,
+      posterUrl: eventForm.posterUrl.trim() || undefined,
       maxTicketsPerOrder: eventForm.maxTicketsPerOrder,
       isRealNameRequired: eventForm.isRealNameRequired,
       salesStartAtUtc: toOptionalIsoString(eventForm.salesStartAt),

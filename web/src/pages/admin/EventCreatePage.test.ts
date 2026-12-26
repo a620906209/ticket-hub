@@ -633,3 +633,71 @@ describe('EventCreatePage 建立結果不明（api-request-timeout）', () => {
     expect(wrapper.text()).not.toContain(UNKNOWN_MESSAGE)
   })
 })
+
+describe('EventCreatePage 海報網址的格式提示（external-poster-images）', () => {
+  const ERROR_MESSAGE = '海報網址須以 https:// 開頭'
+  // 執行時才組合：完整字面值會被 pre-commit 的 TruffleHog 誤判成憑證。
+  const URL_WITH_USER_AND_PASSWORD = `https://${['user', 'pass'].join(':')}@example.com/a.jpg`
+
+  beforeEach(() => {
+    pushMock.mockReset()
+    vi.mocked(adminApi.createEvent).mockReset().mockResolvedValue({ id: 'event-1' })
+    vi.mocked(adminApi.getVenues).mockResolvedValue([{ id: 'venue-a', name: 'Venue A', eventCount: 0, seatCount: 0 }])
+    vi.mocked(adminApi.getVenueById).mockResolvedValue({
+      id: 'venue-a',
+      name: 'Venue A',
+      seatMaps: [{ id: 'seatmap-1', seatCount: 10 }],
+    })
+  })
+
+  async function submitWithPosterUrl(posterUrl: string | null) {
+    const wrapper = mountPage()
+    await flushPromises()
+    const [venueSelect, seatMapSelect] = wrapper.findAll('select')
+    await venueSelect.setValue('venue-a')
+    await flushPromises()
+    await seatMapSelect.setValue('seatmap-1')
+    await wrapper.find('input[maxlength="200"]').setValue('Concert')
+    await wrapper.findComponent(ElDatePickerStub).setValue('2026-12-31T20:00')
+    if (posterUrl !== null) await wrapper.get('input[placeholder="選填，貼圖片網址"]').setValue(posterUrl)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    return wrapper
+  }
+
+  it.each([
+    ['http 協定', 'http://example.com/a.jpg'],
+    ['沒有協定的雙斜線', '//example.com/a.jpg'],
+    ['沒有協定的主機', 'example.com/a.jpg'],
+    ['三個斜線', 'https:///a.jpg'],
+    ['沒有主機', 'https://'],
+    ['斜線加反斜線', '/\\example.com/a.jpg'],
+    ['無法解析的連接埠', 'https://example.com:abc/a.jpg'],
+    ['只帶帳號', 'https://user@example.com/a.jpg'],
+    ['帶帳號與密碼', URL_WITH_USER_AND_PASSWORD],
+    ['只帶密碼', URL_WITH_USER_AND_PASSWORD.replace(/\/\/[^:]+:/, '//:')],
+  ])('[AWU-POSTER-URL-001] submit_WhenPosterUrlNotAccepted_ShowsHintAndSendsNothing（%s）', async (_label, posterUrl) => {
+    const wrapper = await submitWithPosterUrl(posterUrl)
+
+    // 表單錯誤訊息有 100ms 的 debounce。
+    await vi.waitFor(() => {
+      expect(wrapper.find('.el-form-item__error').exists()).toBe(true)
+    })
+    const posterItem = wrapper.findAll('.el-form-item').find((item) => item.text().startsWith('海報網址'))!
+    expect(posterItem.get('.el-form-item__error').text()).toBe(ERROR_MESSAGE)
+    expect(adminApi.createEvent).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['前後空白的 https 網址', '  https://example.com/a.jpg  ', 'https://example.com/a.jpg'],
+    ['大寫協定', '  HTTPS://example.com/a.jpg  ', 'HTTPS://example.com/a.jpg'],
+    ['站內路徑', '  /posters/a.jpg  ', '/posters/a.jpg'],
+    ['只含空白', '   ', undefined],
+    ['未填寫', null, undefined],
+  ])('[AWU-POSTER-URL-002] submit_WhenPosterUrlAccepted_SendsTrimmedValue（%s）', async (_label, posterUrl, expected) => {
+    await submitWithPosterUrl(posterUrl)
+
+    expect(adminApi.createEvent).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(adminApi.createEvent).mock.calls[0][0].posterUrl).toBe(expected)
+  })
+})

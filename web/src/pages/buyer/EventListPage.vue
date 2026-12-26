@@ -107,12 +107,14 @@ onMounted(() => loadPage(currentPage.value))
     <el-empty v-if="hasLoadedPage && totalCount === 0" description="目前沒有活動" />
     <div v-else-if="hasLoadedPage || !errorMessage" v-loading="loading" class="event-grid">
       <router-link v-for="event in events" :key="event.id" :to="`/events/${event.id}`" class="event-card">
+        <!-- src 必須排在最後：WebKit 在設定 src 當下就發出請求，之後才設定的 referrerpolicy、loading 來不及生效。 -->
         <img
           v-if="event.posterUrl && !failedPosterEventIds.has(event.id)"
           class="poster"
-          :src="event.posterUrl"
           alt=""
           loading="lazy"
+          referrerpolicy="no-referrer"
+          :src="event.posterUrl"
           @error="failedPosterEventIds.add(event.id)"
         />
         <h2>{{ event.title }}</h2>

@@ -8643,3 +8643,74 @@ describe('EventDetailPage 座位捲動預留空間（event-detail-selection-poli
     expect(seatScrollMargin(wrapper)).toBe('')
   })
 })
+
+describe('EventDetailPage 海報圖片的載入（external-poster-images）', () => {
+  const POSTER_URL = 'https://images.example.com/poster.jpg'
+
+  beforeEach(() => {
+    mockIsAuthenticated = true
+    pushMock.mockReset()
+    vi.mocked(eventsApi.getEventById)
+      .mockReset()
+      .mockResolvedValue(buildEvent({ posterUrl: POSTER_URL, description: '年度巡迴演唱會' }))
+    vi.mocked(eventsApi.getEventSeats).mockReset().mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockReset().mockResolvedValue([buildSeatTicketType()])
+    vi.mocked(ordersApi.placeOrder).mockReset().mockRejectedValue(new ApiError(409, { status: 409, title: 'Conflict' }))
+  })
+
+  async function mountAndFailPoster() {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('img.poster').trigger('error')
+    return wrapper
+  }
+
+  it('[BW-POSTER-001] poster_WhenLoadFails_RemovesImageAndKeepsInformationAndPurchase', async () => {
+    const wrapper = await mountAndFailPoster()
+
+    const infoColumn = wrapper.get('.info-column')
+    expect(infoColumn.find('img').exists()).toBe(false)
+    // 海報原本是欄位的第一個元素：移除後直接接標題，沒有佔位元素。
+    expect(infoColumn.element.firstElementChild!.tagName).toBe('H1')
+    expect(wrapper.find('.el-alert--error').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('失敗')
+    expect(infoColumn.get('h1').text()).toBe('Concert')
+    expect(infoColumn.get('.start-at').text()).toBe(formatDateTimeWithWeekday('2099-12-31T20:00:00Z'))
+    expect(infoColumn.get('.description').text()).toBe('年度巡迴演唱會')
+    expect(wrapper.get('.purchase-column h2').text()).toBe('選位購票')
+    await wrapper.get('.seat-btn').trigger('click')
+    expect(wrapper.text()).toContain('已選 1 個座位')
+  })
+
+  it('[BW-POSTER-002] poster_WhenEventReloadsAfterLoadFailure_ShowsImageAgain', async () => {
+    const wrapper = await mountAndFailPoster()
+
+    await wrapper.get('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+
+    expect(eventsApi.getEventById).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('img.poster').attributes('src')).toBe(POSTER_URL)
+  })
+
+  it('[BW-POSTER-002] poster_WhenReloadFails_StaysRemoved', async () => {
+    const wrapper = await mountAndFailPoster()
+    vi.mocked(eventsApi.getTicketTypes).mockRejectedValue(new ApiError(500, null))
+
+    await wrapper.get('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+
+    expect(eventsApi.getEventById).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.info-column img').exists()).toBe(false)
+  })
+
+  it('[BW-POSTER-003] poster_WhenShown_SendsNoReferrer', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const image = wrapper.get('img.poster')
+    expect(image.attributes('referrerpolicy')).toBe('no-referrer')
+    // WebKit 在設定 src 當下就發出請求，晚於 src 設定的屬性對該次請求無效。
+    const attributeNames = image.element.getAttributeNames()
+    expect(attributeNames.indexOf('referrerpolicy')).toBeLessThan(attributeNames.indexOf('src'))
+  })
+})

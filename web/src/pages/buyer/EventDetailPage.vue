@@ -41,6 +41,7 @@ const authStore = useAuthStore()
 const eventId = route.params.id as string
 
 const event = ref<EventSummary | null>(null)
+const isPosterLoadFailed = ref(false)
 const seats = ref<EventSeat[]>([])
 const ticketTypes = ref<TicketType[]>([])
 const selectedSeats = ref<SelectedSeat[]>([])
@@ -1061,6 +1062,8 @@ async function runLoad(sequence: number): Promise<boolean> {
       event.value = (eventResult as PromiseFulfilledResult<EventSummary>).value
       seats.value = (seatsResult as PromiseFulfilledResult<EventSeat[]>).value
       ticketTypes.value = (ticketTypesResult as PromiseFulfilledResult<TicketType[]>).value
+      // 圖片可能只是暫時失敗：重新取得活動資料後讓它再載入一次。
+      isPosterLoadFailed.value = false
     }
     isRefreshed = true
     // 離開本頁後才到的回應：不再查詢排隊與實名狀態。
@@ -1426,7 +1429,15 @@ onUnmounted(() => {
     <template v-if="event">
       <div class="layout">
         <aside class="info-column">
-          <img v-if="event.posterUrl" :src="event.posterUrl" alt="" class="poster" />
+          <!-- src 必須排在最後：WebKit 在設定 src 當下就發出請求，之後才設定的 referrerpolicy 來不及生效。 -->
+          <img
+            v-if="event.posterUrl && !isPosterLoadFailed"
+            alt=""
+            class="poster"
+            referrerpolicy="no-referrer"
+            :src="event.posterUrl"
+            @error="isPosterLoadFailed = true"
+          />
           <h1 tabindex="-1">{{ event.title }}</h1>
           <p class="start-at">{{ formatDateTimeWithWeekday(event.startAtUtc) }}</p>
           <p class="venue-name">{{ event.venueName }}</p>

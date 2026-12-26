@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 邊界 nginx 的安全標頭／HSTS／gzip 驗證（edge-security-headers spec ESH-001～005、007、008、010～012）。
+# 邊界 nginx 的安全標頭／HSTS／gzip 驗證（edge-security-headers spec ESH-001～005、007、008、010～012、014）。
 # 以 projectc/web:local 起一個 web 容器，把工作樹的 deploy/nginx 設定複製進去；另起同映像的容器掛網路別名
 # `api` 當上游替身（回 200／404／500 的固定小回應），逐路徑斷言；任一 FAIL 即非 0 結束。
 # 用法：bash scripts/verify-edge-headers.sh
@@ -19,7 +19,7 @@ readonly NGINX_DIR="deploy/nginx"
 readonly SNIPPET_SOURCE="$NGINX_DIR/security-headers.conf"
 readonly SNIPPET_TARGET="etc/nginx/snippets/security-headers.conf"
 
-readonly EXPECTED_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+readonly EXPECTED_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 readonly EXPECTED_HEADERS=(
   "Content-Security-Policy|$EXPECTED_CSP"
   "X-Content-Type-Options|nosniff"
@@ -135,6 +135,48 @@ assert_security_headers() {
   [ "$all_ok" -eq 1 ] && pass "$label" "$url（$status）五個安全標頭各一次且值相符"
 }
 
+# 逐指令檢查來源清單；以 read 拆字而非未加引號的展開，避免 CSP 內的 * 被 shell 展開成檔名。
+assert_only_images_allow_external() {
+  local url="$1"
+  local csp
+  csp="$(header_value "$(fetch_headers "$url")" Content-Security-Policy)"
+  if [ -z "$csp" ]; then
+    fail "ESH-014" "$url 沒有 Content-Security-Policy"
+    return
+  fi
+  local directives=() tokens=() directive source has_img_https=0 all_ok=1
+  IFS=';' read -r -a directives <<< "$csp"
+  for directive in "${directives[@]}"; do
+    read -r -a tokens <<< "$directive"
+    [ "${#tokens[@]}" -gt 0 ] || continue
+    if [ "${tokens[0]}" = "img-src" ]; then
+      for source in "${tokens[@]:1}"; do
+        case "$source" in
+          https:) has_img_https=1 ;;
+          http:* | *'*'*)
+            fail "ESH-014" "$url 的 img-src 不應含 $source"
+            all_ok=0
+            ;;
+        esac
+      done
+    else
+      for source in "${tokens[@]:1}"; do
+        case "$source" in
+          *https:* | *http:* | *'*'*)
+            fail "ESH-014" "$url 的 ${tokens[0]} 不應含 $source"
+            all_ok=0
+            ;;
+        esac
+      done
+    fi
+  done
+  if [ "$has_img_https" -ne 1 ]; then
+    fail "ESH-014" "$url 的 img-src 沒有 https:"
+    all_ok=0
+  fi
+  [ "$all_ok" -eq 1 ] && pass "ESH-014" "$url 只有 img-src 允許外站 https 來源"
+}
+
 # 實際映像由 Dockerfile 組出；本腳本以 docker cp 注入工作樹的設定，所以另以靜態斷言確認 Dockerfile 有複製 snippet。
 if grep -qF "COPY --from=deploy nginx/security-headers.conf /$SNIPPET_TARGET" deploy/web.Dockerfile; then
   pass "ESH-001" "deploy/web.Dockerfile 複製 security-headers.conf 至 /$SNIPPET_TARGET"
@@ -157,6 +199,11 @@ assert_security_headers "ESH-004" "$base/assets/does-not-exist.js" 404
 assert_security_headers "ESH-003/005" "$base/api/ok" 200
 assert_security_headers "ESH-003" "$base/api/client-error" 404
 assert_security_headers "ESH-003" "$base/api/server-error" 500
+
+# ESH-014：三個 location 各取一個路徑。
+for path in "/" "/assets/$js_asset" "/api/ok"; do
+  assert_only_images_allow_external "$base$path"
+done
 
 asset_headers="$(fetch_headers "$base/assets/$js_asset")"
 if [ "$(header_value "$asset_headers" Cache-Control)" = "public, max-age=31536000, immutable" ]; then

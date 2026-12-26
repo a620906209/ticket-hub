@@ -69,3 +69,31 @@ export function optionalPositiveIntegerRule(message: string) {
     trigger: 'blur' as const,
   }
 }
+
+// 正式環境的 CSP 只讓外站圖片走 https；這只是操作提示，不合法的值僅會讓圖片載入失敗，後端不重複檢查。
+function isDisplayablePosterUrl(url: string): boolean {
+  // `//` 與 `/\` 開頭會被瀏覽器當成沒有指定協定的外站網址，不算站內路徑。
+  if (url.startsWith('/')) return url[1] !== '/' && url[1] !== '\\'
+  // URL 解析器會把 `https:///a.jpg` 修成主機為 a.jpg，須先要求主機緊接在雙斜線後。
+  if (!/^https:\/\/[^/\\?#]/i.test(url)) return false
+  try {
+    const { username, password } = new URL(url)
+    return username === '' && password === ''
+  } catch {
+    return false
+  }
+}
+
+export function posterUrlRule(message: string) {
+  return {
+    validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+      const url = value.trim()
+      if (url !== '' && !isDisplayablePosterUrl(url)) {
+        callback(new Error(message))
+        return
+      }
+      callback()
+    },
+    trigger: 'blur' as const,
+  }
+}

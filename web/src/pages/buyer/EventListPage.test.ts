@@ -577,3 +577,25 @@ describe('EventListPage（買家）載入失敗的既有規則', () => {
     expect(eventsApi.getEvents).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('EventListPage 海報圖片的載入（external-poster-images）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(eventsApi.getEvents).mockReset()
+  })
+
+  it('[BW-POSTER-003] poster_WhenShown_SendsNoReferrer', async () => {
+    vi.mocked(eventsApi.getEvents).mockResolvedValue(
+      buildPage([buildEvent({ posterUrl: 'https://images.example.com/poster.jpg' })]),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const image = wrapper.get('.event-card img')
+    expect(image.attributes('referrerpolicy')).toBe('no-referrer')
+    // WebKit 在設定 src 當下就發出請求，晚於 src 設定的屬性對該次請求無效。
+    const attributeNames = image.element.getAttributeNames()
+    expect(attributeNames.indexOf('referrerpolicy')).toBeLessThan(attributeNames.indexOf('src'))
+    expect(attributeNames.indexOf('loading')).toBeLessThan(attributeNames.indexOf('src'))
+  })
+})
