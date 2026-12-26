@@ -32,4 +32,4 @@
 
 - 前端：`usePendingOrderActions.ts`、`EventDetailPage.vue`、`MyOrdersPage.vue`、`AdminOrganizersPage.vue`、`AdminOrderListPage.vue`、`AdminOrderDetailPage.vue` 與對應測試。
 - 後端、API、資料庫：無。
-- 只影響 2 個 capability、8 項 task，不需拆分。
+- 只影響 2 個 capability、11 項 task，不需拆分。

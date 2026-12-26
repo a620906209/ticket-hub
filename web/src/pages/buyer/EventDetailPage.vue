@@ -196,6 +196,8 @@ const hasAdmissionExpiredDuringStay = ref(false)
 let isAdmissionUsedByOrder = false
 // 結果不明且重新載入也失敗時，之後按「重試」仍要沿用結果不明的訊息，不能改說「已無法購買」。
 let isOrderResultUnknown = false
+// 移除只發生一次，之後的「重試」不會再得知；記住它，重新顯示提醒時才不會遺漏說明。
+let hasRemovedByUnknownOrder = false
 // 已有結果（成立、不明或資格不足被拒）的訂單次數：在那之前送出的排隊查詢，回應 Admitted 或失敗都不能採信。
 let settledOrderCount = 0
 const admissionPromptText = computed(() => {
@@ -774,15 +776,35 @@ async function scrollToFirstSeat(selections: SelectedSeat[]): Promise<void> {
 // 頂端訊息是否來自排隊狀態查詢失敗。不比對文字：沒有 detail 的閘道錯誤，查詢失敗與載入失敗的文字相同。
 let isShowingQueueQueryError = false
 
+// 「未收到下單結果」是買家重新下單前唯一的提醒；頂端仍顯示它時回傳原句（含移除說明），買家關閉後不再帶回。
+function findRetainedUnknownMessage(): string {
+  if (!isOrderResultUnknown || !errorMessage.value.includes(ORDER_RESULT_UNKNOWN_MESSAGE)) return ''
+  return errorMessage.value.includes(REMOVED_BY_UNKNOWN_ORDER_NOTE)
+    ? `${ORDER_RESULT_UNKNOWN_MESSAGE}${REMOVED_BY_UNKNOWN_ORDER_NOTE}`
+    : ORDER_RESULT_UNKNOWN_MESSAGE
+}
+
 function showPageError(message: string): void {
-  errorMessage.value = message
+  const retained = findRetainedUnknownMessage()
+  errorMessage.value =
+    retained && !message.includes(ORDER_RESULT_UNKNOWN_MESSAGE) ? `${message} ${retained}` : message
   isLoadFailed.value = false
   isShowingQueueQueryError = false
 }
 
-// 加入排隊成功後，先前查詢失敗的訊息已不適用。
+// 加入排隊成功後，先前查詢失敗的訊息已不適用；與它並列的「結果不明」另有解除條件，須留下。
 function clearQueueQueryError(): void {
-  if (isShowingQueueQueryError) errorMessage.value = ''
+  if (!isShowingQueueQueryError) return
+  errorMessage.value = findRetainedUnknownMessage()
+  isShowingQueueQueryError = false
+}
+
+// 確認已加入排隊後，下單結果不明的狀態解除，頂端的提醒一併移除。
+// 加入期間「重試」又失敗時，載入失敗與加入無關，須留下，否則買家無法重新載入。
+function resolveUnknownOrderByJoining(): void {
+  const retained = findRetainedUnknownMessage()
+  if (retained !== '') errorMessage.value = isLoadFailed.value ? errorMessage.value.replace(retained, '').trim() : ''
+  isOrderResultUnknown = false
 }
 
 function stopQueuePolling(): void {
@@ -893,7 +915,8 @@ async function handleJoinQueue(): Promise<void> {
   }
 
   joiningQueue.value = true
-  errorMessage.value = ''
+  // 清掉上一次的訊息，但保留「未收到下單結果」。
+  showPageError(findRetainedUnknownMessage())
   try {
     await joinQueue(eventId, captchaToken.value, captchaAnswer.value)
     // 驗證碼為一次性（後端 GETDEL 核對後即刪除），加入成功後舊 token 已失效。必須清空，
@@ -903,7 +926,7 @@ async function handleJoinQueue(): Promise<void> {
     captchaToken.value = ''
     hasAdmissionExpiredDuringStay.value = false
     isAdmissionUsedByOrder = false
-    isOrderResultUnknown = false
+    resolveUnknownOrderByJoining()
     clearQueueQueryError()
     if (!(await refreshQueueStatusAfterJoining(true))) {
       // 加入 API 回應成功代表已在佇列；若其實已入場，下一次查詢就會更正。
@@ -971,7 +994,11 @@ async function resolveUnknownJoinResult(): Promise<void> {
     void refreshCaptcha()
     return
   }
-  isOrderResultUnknown = false
+  // 登入失效或停售時加入畫面也會消失，但沒有確認已加入排隊，提醒要留著。
+  const status = queueStatus.value
+  if (status && (!status.queueModeEnabled || status.status === 'Waiting' || status.status === 'Admitted')) {
+    resolveUnknownOrderByJoining()
+  }
   hasAdmissionExpiredDuringStay.value = false
   clearQueueQueryError()
 }
@@ -1120,6 +1147,7 @@ function buildOrderFailureMessage(error: unknown, invalidSelectionMessage: strin
 // 訂單可能已成立：不說「下單失敗」，也不逐項說明失效原因，因為座位可能就是被這筆訂單保留。
 async function handleUnknownOrderResult(): Promise<void> {
   isOrderResultUnknown = true
+  hasRemovedByUnknownOrder = false
   isAdmissionUsedByOrder = true
   settledOrderCount++
   hasAdmissionExpiredDuringStay.value = false
@@ -1137,8 +1165,9 @@ function notifyUnknownOrderResult(): void {
 }
 
 function showUnknownOrderResult(hasRemovedSelections: boolean): void {
+  if (hasRemovedSelections) hasRemovedByUnknownOrder = true
   showCheckoutMessage(
-    hasRemovedSelections
+    hasRemovedByUnknownOrder
       ? `${ORDER_RESULT_UNKNOWN_MESSAGE}${REMOVED_BY_UNKNOWN_ORDER_NOTE}`
       : ORDER_RESULT_UNKNOWN_MESSAGE,
   )
@@ -1153,11 +1182,17 @@ function showCheckoutMessage(message: string): void {
   if (event.value === null && !message.startsWith(ORDER_RESULT_UNKNOWN_MESSAGE)) return
   if (!hasCheckoutArea.value) {
     actionErrorMessage.value = ''
+    // 同一則提醒可能已先移到頂端，且還沒有移除說明：就地換成這一則，並列的其他錯誤才不會被蓋掉。
+    const retained = message.startsWith(ORDER_RESULT_UNKNOWN_MESSAGE) ? findRetainedUnknownMessage() : ''
+    if (retained !== '') {
+      errorMessage.value = errorMessage.value.replace(retained, message)
+      return
+    }
     // 載入失敗的訊息附帶「重試」，用 showPageError 覆蓋會讓買家無法重新載入，所以接在它後面。
-    if (isLoadFailed.value && errorMessage.value !== '') {
-      // 「重試」等待到期查詢時，結帳列的「結果不明」可能已先移到頂端，不再接一次。
-      if (!errorMessage.value.includes(message)) errorMessage.value = `${errorMessage.value} ${message}`
-    } else showPageError(message)
+    // 「結果不明」與頂端的其他錯誤（排隊查詢失敗、加入排隊失敗）是兩件事，也要並列。
+    const isAppendable = isLoadFailed.value || message.startsWith(ORDER_RESULT_UNKNOWN_MESSAGE)
+    if (isAppendable && errorMessage.value !== '') errorMessage.value = `${errorMessage.value} ${message}`
+    else showPageError(message)
   } else {
     actionErrorMessage.value = message
   }

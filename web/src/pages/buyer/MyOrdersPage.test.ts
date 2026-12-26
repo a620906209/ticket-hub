@@ -379,6 +379,32 @@ describe('MyOrdersPage 訂單資訊與付款入口（order-info-display）', () 
     }
   })
 
+  it('[BW-MYORDER-A11Y-001] orderList_WhenSameEventHasTwoOrders_LinksDescribedByTitleAndCreatedAt', async () => {
+    const createdAts = [new Date(2026, 11, 24, 9, 5, 0), new Date(2026, 11, 25, 18, 30, 0)]
+    vi.mocked(ordersApi.getMyOrders).mockResolvedValue(pagedResult(createdAts.map((createdAt, index) => ({
+      ...buildInfoOrder('Paid'),
+      id: `order-${index}`,
+      createdAtUtc: createdAt.toISOString(),
+    }))))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // list-style: none 在 Safari 會移除清單語意，須明確標示。
+    expect(wrapper.get('.order-list').attributes('role')).toBe('list')
+    const descriptions = wrapper.findAll('.order-card a').map((link) =>
+      (link.attributes('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => {
+        const matches = wrapper.element.querySelectorAll(`[id="${id}"]`)
+        expect(matches).toHaveLength(1)
+        return matches[0]!.textContent?.trim()
+      }),
+    )
+    expect(descriptions).toEqual([
+      ['活動 Paid', '2026/12/24（週四） 09:05'],
+      ['活動 Paid', '2026/12/25（週五） 18:30'],
+    ])
+    expect(wrapper.findAll('.order-card a').map((link) => link.text())).toEqual(['查看明細', '查看明細'])
+  })
+
   it('[BW-MYORDER-INFO-002] orderLink_WhenPending_IsPrimaryPaymentEntry_OtherwiseViewDetail', async () => {
     const wrapper = await mountWithAllStatuses()
 

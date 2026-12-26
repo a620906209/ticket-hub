@@ -6360,6 +6360,290 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
     )
   })
 
+  // 加入排隊畫面頂端的「未收到下單結果」是買家重新下單前唯一的提醒，其他錯誤只能與它並列。
+  describe('頂端的未收到下單結果訊息', () => {
+    const NOT_OPEN = '尚未開賣，請於開賣時間後再試'
+    const JOIN_UNKNOWN = '未收到加入排隊的結果，請再加入一次；若先前已加入，不會影響原本的順位。'
+    const CAPTCHA_ERROR = () => new ApiError(400, { status: 400, title: 'CaptchaInvalid', detail: '驗證碼錯誤' })
+    const REAL_NAME_ERROR = () => new ApiError(403, { status: 403, title: 'RealNameRequired', detail: '此活動需實名登記後才能購票。' })
+
+    async function mountJoinPromptWithUnknownOrder({ hasRemoved = false, event = {} as Partial<EventSummary> } = {}) {
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true, ...event }))
+      const serve = serveQueueStatus(admittedStatus(10_000))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirm()
+      if (hasRemoved) vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats({ 'seat-1': 'Held' }))
+      await confirmOrder(wrapper)
+      await expireAdmission(serve)
+      expect(pageError(wrapper).text()).toBe(hasRemoved ? ORDER_UNKNOWN + REMOVED_NOTE : ORDER_UNKNOWN)
+      return { wrapper, serve }
+    }
+
+    // 加入排隊畫面頂端同時有載入失敗（附「重試」）與未收到下單結果。
+    async function mountJoinPromptWithLoadFailure() {
+      const serve = serveQueueStatus(admittedStatus(10_000))
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirm()
+      vi.mocked(eventsApi.getEventById).mockRejectedValueOnce(serverError())
+      await confirmOrder(wrapper)
+      await expireAdmission(serve)
+      expect(pageError(wrapper).text()).toBe(`${LOAD_FAILED} ${ORDER_UNKNOWN}`)
+      expect(retryButton(wrapper)).toBeDefined()
+      return wrapper
+    }
+
+    function closeButton(wrapper: ReturnType<typeof mount>) {
+      return wrapper.find('.page-error .el-alert__close-btn')
+    }
+
+    it('[BW-ORDER-UNKNOWN-013] join_WhileRequestPending_KeepsUnknownMessage', async () => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder({ hasRemoved: true })
+      vi.mocked(queueApi.joinQueue).mockReturnValue(deferred<{ id: string }>().promise)
+
+      await joinWithCaptcha(wrapper)
+
+      expect(queueApi.joinQueue).toHaveBeenCalledTimes(1)
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    it.each([
+      { failure: '驗證碼錯誤', error: CAPTCHA_ERROR, message: '驗證碼錯誤' },
+      { failure: '429', error: () => new ApiError(429, { status: 429, detail: '請求過於頻繁' }), message: '請求過於頻繁' },
+      { failure: 'SalesNotOpen', error: () => new ApiError(409, { status: 409, title: 'SalesNotOpen' }), message: NOT_OPEN },
+      { failure: '結果不明', error: () => new RequestTimeoutError(), message: JOIN_UNKNOWN },
+      { failure: '其他錯誤', error: () => new ApiError(500, { status: 500, detail: '伺服器發生錯誤' }), message: '伺服器發生錯誤' },
+    ])('[BW-ORDER-UNKNOWN-013] join_WhenFails_ShowsErrorWithUnknownMessage（$failure）', async ({ error, message }) => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder({ hasRemoved: true })
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(error())
+
+      await joinWithCaptcha(wrapper)
+
+      expect(pageError(wrapper).text()).toBe(`${message} ${ORDER_UNKNOWN}${REMOVED_NOTE}`)
+    })
+
+    it('[BW-ORDER-UNKNOWN-013] join_WhenFailsTwice_ShowsEachMessageOnce', async () => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(CAPTCHA_ERROR())
+
+      await joinWithCaptcha(wrapper)
+      await joinWithCaptcha(wrapper)
+
+      expect(queueApi.joinQueue).toHaveBeenCalledTimes(2)
+      expect(pageError(wrapper).text()).toBe(`驗證碼錯誤 ${ORDER_UNKNOWN}`)
+    })
+
+    it('[BW-ORDER-UNKNOWN-014] retry_WhenLoadSucceedsButQueueQueryFails_ShowsBothMessages', async () => {
+      const wrapper = await mountJoinPromptWithLoadFailure()
+      getStatusMock().mockRejectedValue(new ApiError(500, { status: 500, detail: '排隊狀態查詢失敗' }))
+
+      await clickRetry(wrapper)
+
+      expect(pageError(wrapper).text()).toBe(`排隊狀態查詢失敗 ${ORDER_UNKNOWN}`)
+      expect(retryButton(wrapper)).toBeUndefined()
+    })
+
+    // 到期查詢在重試途中先把提醒移到頂端，座位查詢之後才得知有選擇被移除。
+    async function mountRetryingWithReminderAtTop() {
+      const expiryQuery = deferred<QueueStatus>()
+      getStatusMock().mockResolvedValueOnce(admittedStatus(10_000)).mockReturnValueOnce(expiryQuery.promise)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      const wrapper = await mountOnConfirm()
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValue(serverError())
+      await confirmOrder(wrapper)
+      await vi.advanceTimersByTimeAsync(13_000)
+      const seats = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValue(seats.promise)
+
+      await clickRetry(wrapper)
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      return { wrapper, seats }
+    }
+
+    it('[BW-ORDER-UNKNOWN-020] retry_WhenReminderAlreadyAtTopAndSelectionRemoved_ShowsReminderOnce', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      getStatusMock().mockRejectedValue(new ApiError(500, { status: 500, detail: '排隊狀態查詢失敗' }))
+
+      seats.resolve(buildSeats({ 'seat-1': 'Held' }))
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toBe(`排隊狀態查詢失敗 ${ORDER_UNKNOWN}${REMOVED_NOTE}`)
+    })
+
+    it('[BW-ORDER-UNKNOWN-022] retry_WhenJoinFailsBeforeSelectionRemoved_KeepsJoinError', async () => {
+      const { wrapper, seats } = await mountRetryingWithReminderAtTop()
+      getStatusMock().mockResolvedValue(expiredStatus())
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(CAPTCHA_ERROR())
+      await joinWithCaptcha(wrapper)
+
+      seats.resolve(buildSeats({ 'seat-1': 'Held' }))
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toBe(`驗證碼錯誤 ${ORDER_UNKNOWN}${REMOVED_NOTE}`)
+    })
+
+    it('[BW-ORDER-UNKNOWN-024] join_WhenFailsDuringRetry_KeepsJoinErrorWithReminder', async () => {
+      const wrapper = await mountJoinPromptWithLoadFailure()
+      const load = deferred<EventSummary>()
+      vi.mocked(eventsApi.getEventById).mockReturnValueOnce(load.promise)
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(CAPTCHA_ERROR())
+      await clickRetry(wrapper)
+      await joinWithCaptcha(wrapper)
+      expect(pageError(wrapper).text()).toBe('驗證碼錯誤')
+
+      load.resolve(buildEvent({ isQueueModeEnabled: true }))
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toBe(`驗證碼錯誤 ${ORDER_UNKNOWN}`)
+    })
+
+    it('[BW-ORDER-UNKNOWN-021] join_WhenSucceedsAfterRetryFails_KeepsLoadFailureAndRetry', async () => {
+      const wrapper = await mountJoinPromptWithLoadFailure()
+      const load = deferred<EventSummary>()
+      const join = deferred<{ id: string }>()
+      vi.mocked(eventsApi.getEventById).mockReturnValueOnce(load.promise)
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+      await clickRetry(wrapper)
+      await joinWithCaptcha(wrapper)
+      load.reject(serverError())
+      await flushPromises()
+      expect(pageError(wrapper).text()).toBe(`${LOAD_FAILED} ${ORDER_UNKNOWN}`)
+
+      getStatusMock().mockResolvedValue(waitingStatus(3))
+      join.resolve({ id: 'entry-1' })
+      await flushPromises()
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(pageError(wrapper).text()).toBe(LOAD_FAILED)
+      expect(retryButton(wrapper)).toBeDefined()
+    })
+
+    it('[BW-ORDER-UNKNOWN-015] join_AfterBuyerClosedUnknownMessage_ShowsOnlyNewError', async () => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder()
+      await closeButton(wrapper).trigger('click')
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(CAPTCHA_ERROR())
+
+      await joinWithCaptcha(wrapper)
+
+      expect(pageError(wrapper).text()).toBe('驗證碼錯誤')
+    })
+
+    it('[BW-ORDER-UNKNOWN-016] join_WhenSucceeds_RemovesUnknownMessage', async () => {
+      const { wrapper, serve } = await mountJoinPromptWithUnknownOrder()
+      serve(waitingStatus(3))
+
+      await joinWithCaptcha(wrapper)
+
+      expect(waitingPanel(wrapper).exists()).toBe(true)
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it.each([
+      { result: 'Waiting', status: () => waitingStatus(3) },
+      { result: 'Admitted', status: () => admittedStatus(300_000) },
+      { result: '不需排隊', status: () => buildQueueStatus({ queueModeEnabled: false }) },
+    ])('[BW-ORDER-UNKNOWN-016] join_WhenResultUnknownButConfirmed_RemovesUnknownMessage（$result）', async ({ status }) => {
+      const { wrapper, serve } = await mountJoinPromptWithUnknownOrder()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      serve(status())
+
+      await joinWithCaptcha(wrapper)
+
+      expect(wrapper.text()).not.toContain('加入排隊')
+      expect(pageError(wrapper).exists()).toBe(false)
+    })
+
+    it('[BW-ORDER-UNKNOWN-017] join_WhenRealNameRequired_KeepsOnlyUnknownMessage', async () => {
+      vi.mocked(membersApi.getMyProfile).mockRejectedValue(new ApiError(500, null))
+      const { wrapper } = await mountJoinPromptWithUnknownOrder({ event: { isRealNameRequired: true } })
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(REAL_NAME_ERROR())
+
+      await joinWithCaptcha(wrapper)
+
+      expect(wrapper.text()).toContain('購票前需先登記實名')
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-017] join_WhenSalesClosed_KeepsOnlyUnknownMessage', async () => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new ApiError(409, { status: 409, title: 'SalesClosed' }))
+
+      await joinWithCaptcha(wrapper)
+
+      expect(wrapper.text()).toContain('本活動已停售')
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-018] join_WhenLoadFailureShownTogether_RemovesLoadFailureAndRetry', async () => {
+      vi.mocked(membersApi.getMyProfile).mockRejectedValue(new ApiError(500, null))
+      vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent({ isQueueModeEnabled: true, isRealNameRequired: true }))
+      const wrapper = await mountJoinPromptWithLoadFailure()
+      const join = deferred<{ id: string }>()
+      vi.mocked(queueApi.joinQueue).mockReturnValue(join.promise)
+
+      await joinWithCaptcha(wrapper)
+
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(retryButton(wrapper)).toBeUndefined()
+      expect(closeButton(wrapper).exists()).toBe(true)
+
+      join.reject(REAL_NAME_ERROR())
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+      expect(retryButton(wrapper)).toBeUndefined()
+      expect(closeButton(wrapper).exists()).toBe(true)
+    })
+
+    it('[BW-ORDER-UNKNOWN-019] join_WhenResultUnknownAndLoginExpiresOnRequery_KeepsUnknownMessage', async () => {
+      const { wrapper } = await mountJoinPromptWithUnknownOrder()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      getStatusMock().mockImplementation(async () => {
+        invalidateLogin()
+        throw new ApiError(401, null)
+      })
+
+      await joinWithCaptcha(wrapper)
+
+      expect(wrapper.text()).not.toContain('加入排隊')
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-019] join_WhenResultUnknownAndSalesCloseDuringRequery_KeepsUnknownMessage', async () => {
+      const salesEndAtUtc = new Date(NOW.getTime() + 60_000).toISOString()
+      const { wrapper } = await mountJoinPromptWithUnknownOrder({ event: { salesEndAtUtc } })
+      const query = deferred<QueueStatus>()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      getStatusMock().mockReturnValue(query.promise)
+      await joinWithCaptcha(wrapper)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      query.resolve(buildQueueStatus({ status: 'NotJoined' }))
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('本活動已停售')
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    // 重查失敗的訊息與提醒並列時，清除查詢錯誤不可連提醒一起清掉。
+    it('[BW-ORDER-UNKNOWN-019] join_WhenSalesCloseAndRequeryFails_KeepsUnknownMessage', async () => {
+      const salesEndAtUtc = new Date(NOW.getTime() + 60_000).toISOString()
+      const { wrapper } = await mountJoinPromptWithUnknownOrder({ event: { salesEndAtUtc } })
+      const query = deferred<QueueStatus>()
+      vi.mocked(queueApi.joinQueue).mockRejectedValue(new RequestTimeoutError())
+      getStatusMock().mockReturnValue(query.promise)
+      await joinWithCaptcha(wrapper)
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      query.reject(serverError())
+      await flushPromises()
+
+      expect(wrapper.text()).toContain('本活動已停售')
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+  })
+
   describe('下單錯誤在結帳列消失時的處理', () => {
     it('[BW-FLOW-008] orderError_AfterReadmission_IsNotShownAgain', async () => {
       const serve = serveQueueStatus(admittedStatus(10_000))
@@ -6407,6 +6691,17 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
 
       expect(pageError(wrapper).text()).toBe(`${LOAD_FAILED} 訂單內容不正確`)
       expect(retryButton(wrapper)).toBeDefined()
+    })
+
+    // 並列只適用於「結果不明」；一般的移除說明沿用取代，不留下查詢錯誤。
+    it('[BW-ORDER-UNKNOWN-014 護欄] retry_WhenOrderResultKnownAndQueueQueryFails_ShowsOnlyRemovalMessage', async () => {
+      const wrapper = await mountWithExpiredAndFailedReload()
+      vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats({ 'seat-1': 'Held' }))
+      getStatusMock().mockRejectedValue(new ApiError(500, { status: 500, detail: '排隊狀態查詢失敗' }))
+
+      await clickRetry(wrapper)
+
+      expect(pageError(wrapper).text()).toBe('A 區 1 號已無法購買，已從選擇中移除，其餘選擇已保留')
     })
 
     it.each([
@@ -7011,6 +7306,77 @@ describe('EventDetailPage 排隊查詢重試與訊息保留（queue-status-resil
 
       expect(pageError(wrapper).text()).toContain(`${LOAD_FAILED} ${ORDER_UNKNOWN}`)
       expect(retryButton(wrapper)).toBeDefined()
+    })
+
+    // 移除說明只在移除當次得知；離頁失敗後重新同步也失敗，買家再重試時沒有新的移除，說明不可因此消失。
+    async function mountLoadFailureAfterRemovalByUnknownOrder() {
+      const { wrapper, serve, failLeaving } = await placeOrderWhileLeaving(true)
+      vi.mocked(ordersApi.placeOrder).mockRejectedValue(new RequestTimeoutError())
+      vi.mocked(eventsApi.getEventSeats).mockResolvedValue(buildSeats({ 'seat-1': 'Held' }))
+      await selectAllSeatsAndConfirm(wrapper)
+      expect(wrapper.text()).toContain(ORDER_UNKNOWN + REMOVED_NOTE)
+      vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(serverError())
+      await failLeaving()
+      expect(pageError(wrapper).text()).toBe(LOAD_FAILED)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+      return { wrapper, serve }
+    }
+
+    it('[BW-ORDER-UNKNOWN-023 護欄] confirmOrder_WhenNextUnknownOrderRemovesNothing_ShowsNoNote', async () => {
+      const { wrapper } = await mountLoadFailureAfterRemovalByUnknownOrder()
+      await clickRetry(wrapper)
+      if (selectedSeatCount(wrapper) === 0) await wrapper.findAll('.seat-btn')[1]!.trigger('click')
+      expect(selectedSeatCount(wrapper)).toBe(1)
+      await goToConfirmStep(wrapper)
+
+      await confirmOrder(wrapper)
+
+      expect(ordersApi.placeOrder).toHaveBeenCalledTimes(3)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN)
+    })
+
+    it('[BW-ORDER-UNKNOWN-023] retry_WhenReminderInCheckoutBarHasRemovalNote_KeepsNote', async () => {
+      const { wrapper } = await mountLoadFailureAfterRemovalByUnknownOrder()
+
+      await clickRetry(wrapper)
+
+      expect(pageError(wrapper).exists()).toBe(false)
+      expect(actionError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+    })
+
+    it.each([
+      { result: '成功', isLoadFailing: false },
+      { result: '仍失敗', isLoadFailing: true },
+    ])('[BW-ORDER-UNKNOWN-023] retry_WhenReminderAlreadyAtTopHasRemovalNote_KeepsNote（$result）', async ({ isLoadFailing }) => {
+      const { wrapper, serve } = await mountLoadFailureAfterRemovalByUnknownOrder()
+      serve(expiredStatus())
+      await vi.advanceTimersByTimeAsync(303_000)
+      expect(pageError(wrapper).text()).toBe(`${LOAD_FAILED} ${ORDER_UNKNOWN}${REMOVED_NOTE}`)
+      if (isLoadFailing) vi.mocked(eventsApi.getEventSeats).mockRejectedValueOnce(serverError())
+
+      await clickRetry(wrapper)
+
+      const reminder = ORDER_UNKNOWN + REMOVED_NOTE
+      expect(pageError(wrapper).text()).toBe(isLoadFailing ? `${LOAD_FAILED} ${reminder}` : reminder)
+    })
+
+    it('[BW-ORDER-UNKNOWN-023] retry_WhenReminderWithNoteMovesToTopMeanwhile_KeepsNote', async () => {
+      const { wrapper, serve } = await mountLoadFailureAfterRemovalByUnknownOrder()
+      const expiryQuery = deferred<QueueStatus>()
+      getStatusMock().mockReturnValueOnce(expiryQuery.promise)
+      await vi.advanceTimersByTimeAsync(303_000)
+      const seats = deferred<EventSeat[]>()
+      vi.mocked(eventsApi.getEventSeats).mockReturnValueOnce(seats.promise)
+      await clickRetry(wrapper)
+      serve(expiredStatus())
+      expiryQuery.resolve(expiredStatus())
+      await flushPromises()
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
+
+      seats.resolve(buildSeats({ 'seat-1': 'Held' }))
+      await flushPromises()
+
+      expect(pageError(wrapper).text()).toBe(ORDER_UNKNOWN + REMOVED_NOTE)
     })
 
     // 開始重新同步時訊息還在購買區，途中入場資格到期才移到頂端；重新同步停在座位查詢。
