@@ -29,10 +29,14 @@ public class EventRepository : IEventRepository
         return await _dbContext.Events.AsNoTracking().Where(e => eventIds.Contains(e.Id)).ToListAsync(cancellationToken);
     }
 
-    public async Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken)
-    {
-        var scopedEvents = _dbContext.Events.AsNoTracking().Where(e => e.OrganizerId == organizerId);
+    public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken)
+        => ToPageAsync(_dbContext.Events.AsNoTracking().Where(e => e.OrganizerId == organizerId), skip, take, cancellationToken);
 
+    public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+        => ToPageAsync(_dbContext.Events.AsNoTracking().Where(e => e.PosterUrl != null && e.PosterUrl != ""), skip, take, cancellationToken);
+
+    private static async Task<EventPage> ToPageAsync(IQueryable<Event> scopedEvents, int skip, int take, CancellationToken cancellationToken)
+    {
         var totalCount = await scopedEvents.CountAsync(cancellationToken);
         var items = await scopedEvents
             .OrderBy(e => e.CreatedAtUtc == null)

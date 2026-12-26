@@ -389,6 +389,56 @@ public class QueryCachingComponentTests
         }
     }
 
+    // QC-EVT-VER-002、003（event-poster-takedown）：下架與恢復只清除 v4；舊 key 預先存在時內容不變，未預先存在時不得被建立。
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TakeDownAndRestorePoster_RemoveOnlyV4Key(bool preloadOlderKeys)
+    {
+        var factory = new CachingComponentTestWebApplicationFactory();
+        await factory.InitializeAsync();
+        try
+        {
+            var (eventId, _, _) = await SeedEventAsync(factory);
+            var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+            using (var scope = factory.Services.CreateScope())
+            {
+                // 共用的種子不帶海報；以 EF ExecuteUpdate 補上。
+                var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await dbContext.Events.Where(e => e.Id == eventId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.PosterUrl, "https://example.com/poster.png"));
+            }
+            var redis = GetRedisDatabase(factory);
+            string[] olderKeys = [LegacyEventListCacheKey, PreviousEventListCacheKeyV2, PreviousEventListCacheKeyV3];
+            foreach (var key in olderKeys)
+            {
+                await redis.KeyDeleteAsync(key);
+                if (preloadOlderKeys)
+                {
+                    await redis.StringSetAsync(key, $"old-{key}");
+                }
+            }
+
+            foreach (var action in new[] { "take-down", "restore" })
+            {
+                await redis.StringSetAsync(EventListCacheKeyV4, $"v4-{Guid.NewGuid():N}");
+
+                var response = await admin.PatchAsJsonAsync($"/api/admin/posters/{eventId}/{action}", new { reason = "原因" });
+
+                response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+                (await redis.KeyExistsAsync(EventListCacheKeyV4)).Should().BeFalse();
+                foreach (var key in olderKeys)
+                {
+                    ((string?)await redis.StringGetAsync(key)).Should().Be(preloadOlderKeys ? $"old-{key}" : null);
+                }
+            }
+        }
+        finally
+        {
+            await ((IAsyncLifetime)factory).DisposeAsync();
+        }
+    }
+
     // QC-EVT-INV-003：建立票種後，下一次列表請求立即反映新的票價區間，不等 TTL。
     [Fact]
     public async Task CreateTicketType_WhenEventListIsCached_NextRequestReturnsNewPriceRange()

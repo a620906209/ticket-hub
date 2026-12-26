@@ -27,6 +27,9 @@ using ProjectC.Application.Organizers.GetPendingOrganizers;
 using ProjectC.Application.Organizers.ReviewOrganizer;
 using ProjectC.Application.Organizers.SuspendOrganizer;
 using ProjectC.Application.Organizers.SwitchOrganizerContext;
+using ProjectC.Application.Posters.GetPosters;
+using ProjectC.Application.Posters.RestorePoster;
+using ProjectC.Application.Posters.TakeDownPoster;
 using ProjectC.Application.PurchaseQueue.GetMyQueueStatus;
 using ProjectC.Application.PurchaseQueue.JoinPurchaseQueue;
 using ProjectC.Application.Tickets.CreateTicketType;
@@ -83,6 +86,10 @@ public static class ApplicationHandlerServiceCollectionExtensions
         services.AddScoped<ReviewOrganizerHandler>();
         services.AddScoped<SuspendOrganizerHandler>();
         services.AddScoped<SwitchOrganizerContextHandler>();
+
+        services.AddScoped<GetPostersHandler>();
+        services.AddScoped<TakeDownPosterHandler>();
+        services.AddScoped<RestorePosterHandler>();
 
         services.AddScoped<RegisterMemberHandler>();
         services.AddScoped<GetMyProfileHandler>();

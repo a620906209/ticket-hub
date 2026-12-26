@@ -28,6 +28,17 @@ public sealed class Event
     /// <summary>停售時間；null 表示停售時間沿用 <see cref="StartAtUtc"/>。建構時指定、之後不可變。</summary>
     public DateTime? SalesEndAtUtc { get; }
 
+    public DateTime? PosterTakenDownAtUtc { get; private set; }
+
+    public Guid? PosterTakenDownByMemberId { get; private set; }
+
+    public string? PosterTakedownReason { get; private set; }
+
+    public bool IsPosterTakenDown => PosterTakenDownAtUtc is not null;
+
+    /// <summary>公開查詢一律讀這個屬性而非 <see cref="PosterUrl"/>：下架期間原網址保留供恢復，但不得外流給買家。</summary>
+    public string? PublicPosterUrl => IsPosterTakenDown ? null : PosterUrl;
+
     public Event(
         Guid id,
         string title,
@@ -124,4 +135,33 @@ public sealed class Event
     public void EnableQueueMode() => IsQueueModeEnabled = true;
 
     public void DisableQueueMode() => IsQueueModeEnabled = false;
+
+    /// <summary>狀態檢查由呼叫端先做並回傳業務錯誤；這裡丟例外只是防止任何路徑覆蓋掉既有的下架紀錄。</summary>
+    public void TakeDownPoster(Guid takenDownByMemberId, DateTime takenDownAtUtc, string reason)
+    {
+        if (takenDownByMemberId == Guid.Empty)
+            throw new ArgumentException("Operator is required.", nameof(takenDownByMemberId));
+        if (takenDownAtUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("Takedown time must be UTC.", nameof(takenDownAtUtc));
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("Takedown reason is required.", nameof(reason));
+        if (string.IsNullOrEmpty(PosterUrl))
+            throw new InvalidOperationException("Event has no poster to take down.");
+        if (IsPosterTakenDown)
+            throw new InvalidOperationException("Event poster is already taken down.");
+
+        PosterTakenDownByMemberId = takenDownByMemberId;
+        PosterTakenDownAtUtc = takenDownAtUtc;
+        PosterTakedownReason = reason;
+    }
+
+    public void RestorePoster()
+    {
+        if (!IsPosterTakenDown)
+            throw new InvalidOperationException("Event poster is not taken down.");
+
+        PosterTakenDownByMemberId = null;
+        PosterTakenDownAtUtc = null;
+        PosterTakedownReason = null;
+    }
 }

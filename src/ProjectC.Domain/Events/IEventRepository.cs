@@ -15,6 +15,9 @@ public interface IEventRepository
     /// 分頁、排序、總數 MUST 在資料庫端完成（list-pagination）。</summary>
     Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken);
 
+    /// <summary>跨所有主辦方分頁查詢有海報的活動（<c>PosterUrl</c> 不為 null 且不為空字串，含已下架者）；排序與 <see cref="GetPageByOrganizerIdAsync"/> 相同。</summary>
+    Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken);
+
     void Add(Event @event);
 
     /// <summary>將既有活動標記為已修改，供 <c>SetEventQueueModeHandler</c> 之類的一般欄位更新使用。</summary>

@@ -46,14 +46,17 @@ public class OrderCreatedAtBackfillMigrationTests
     private static Task MigrateToAsync(ApplicationDbContext dbContext, string? targetMigration = null)
         => dbContext.GetService<IMigrator>().MigrateAsync(targetMigration);
 
-    /// <summary>Events／Members 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入；Orders 以 SQL 寫入（不含 CreatedAtUtc）。
-    /// 不建立座位：Seats 之後新增了 RowLabel 欄，以目前的 EF model 寫入舊 schema 會失敗，而這裡的驗證用不到座位。</summary>
-    private static async Task<(Guid EventId, Guid BuyerId)> SeedEventAndBuyerAsync(ApplicationDbContext dbContext)
+    /// <summary>回傳時資料庫停在 <see cref="MigrationBeforeCreatedAt"/>。活動與會員以 EF 寫入，目前的 EF model 含之後才新增的欄位
+    /// （例如 Events 的海報下架欄位），所以先在最新 schema 寫入再退版；Orders 之後才以 SQL 寫入（不含 CreatedAtUtc）。
+    /// 不建立座位，這裡的驗證用不到。</summary>
+    private static async Task<(Guid EventId, Guid BuyerId)> SeedEventAndBuyerBeforeCreatedAtAsync(ApplicationDbContext dbContext)
     {
+        await MigrateToAsync(dbContext);
         var (eventId, _) = await TicketingTestData.SeedEventWithSeatsAsync(dbContext, seatCount: 0);
         var buyer = Member.Register($"legacy-buyer-{Guid.NewGuid():N}@example.com", "Legacy Buyer", "hash");
         dbContext.Members.Add(buyer);
         await dbContext.SaveChangesAsync();
+        await MigrateToAsync(dbContext, MigrationBeforeCreatedAt);
         return (eventId, buyer.Id);
     }
 
@@ -83,8 +86,7 @@ public class OrderCreatedAtBackfillMigrationTests
     public async Task Up_WhenLegacyOrdersExist_BackfillsEachFromOwnHeldUntilAndMakesColumnNotNull()
     {
         await using var dbContext = await CreateDatabaseAsync();
-        await MigrateToAsync(dbContext, MigrationBeforeCreatedAt);
-        var (eventId, buyerId) = await SeedEventAndBuyerAsync(dbContext);
+        var (eventId, buyerId) = await SeedEventAndBuyerBeforeCreatedAtAsync(dbContext);
         var heldUntilA = new DateTime(2026, 3, 1, 8, 30, 0, DateTimeKind.Utc);
         var heldUntilB = new DateTime(2026, 9, 15, 20, 5, 0, DateTimeKind.Utc);
         var orderA = await InsertLegacyOrderAsync(dbContext, eventId, buyerId, heldUntilA);
@@ -108,8 +110,7 @@ public class OrderCreatedAtBackfillMigrationTests
     public async Task DownThenUp_KeepsOrdersAndRestoresSameCreatedAt()
     {
         await using var dbContext = await CreateDatabaseAsync();
-        await MigrateToAsync(dbContext, MigrationBeforeCreatedAt);
-        var (eventId, buyerId) = await SeedEventAndBuyerAsync(dbContext);
+        var (eventId, buyerId) = await SeedEventAndBuyerBeforeCreatedAtAsync(dbContext);
         await InsertLegacyOrderAsync(dbContext, eventId, buyerId, new DateTime(2026, 3, 1, 8, 30, 0, DateTimeKind.Utc));
         await InsertLegacyOrderAsync(dbContext, eventId, buyerId, new DateTime(2026, 9, 15, 20, 5, 0, DateTimeKind.Utc));
         await MigrateToAsync(dbContext, CreatedAtMigration);

@@ -716,6 +716,9 @@ public class PurchaseQueueMirrorReconciliationTests : IClassFixture<CustomWebApp
 
         public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken) => _inner.GetPageByOrganizerIdAsync(organizerId, skip, take, cancellationToken);
 
+        public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+            => _inner.GetPageWithPosterAsync(skip, take, cancellationToken);
+
         public Task<IReadOnlyList<Event>> GetByIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => _inner.GetByIdsAsync(eventIds, cancellationToken);
 
         public Task<Event?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => _inner.GetByIdAsync(id, cancellationToken);
@@ -897,6 +900,9 @@ public class PurchaseQueueMirrorReconciliationTests : IClassFixture<CustomWebApp
         public Task<IReadOnlyList<Event>> GetAllAsync(CancellationToken cancellationToken) => _inner.GetAllAsync(cancellationToken);
 
         public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken) => _inner.GetPageByOrganizerIdAsync(organizerId, skip, take, cancellationToken);
+
+        public Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken)
+            => _inner.GetPageWithPosterAsync(skip, take, cancellationToken);
 
         public Task<IReadOnlyList<Event>> GetByIdsAsync(IReadOnlyList<Guid> eventIds, CancellationToken cancellationToken) => _inner.GetByIdsAsync(eventIds, cancellationToken);
 

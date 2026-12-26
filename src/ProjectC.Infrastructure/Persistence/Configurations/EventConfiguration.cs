@@ -30,6 +30,12 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         // 同上須明確對映；不設預設值：null 本身有語意（不設開賣下界／停售時間沿用 StartAtUtc），既有活動不回填。
         builder.Property(e => e.SalesStartAtUtc);
         builder.Property(e => e.SalesEndAtUtc);
+        // 三個下架欄位以 PosterTakenDownAtUtc 是否為 null 表示狀態，既有活動皆為未下架，不需回填。
+        builder.Property(e => e.PosterTakenDownAtUtc);
+        builder.Property(e => e.PosterTakenDownByMemberId);
+        builder.Property(e => e.PosterTakedownReason).HasMaxLength(500);
+        builder.Ignore(e => e.IsPosterTakenDown);
+        builder.Ignore(e => e.PublicPosterUrl);
 
         // Event 只用純量欄位參照 Venue／SeatMap，沒有 navigation，一樣用 HasOne<T>().WithMany() 建立 FK 約束。
         builder.HasOne<Venue>()
@@ -53,6 +59,12 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.HasOne<Member>()
             .WithMany()
             .HasForeignKey(e => e.CreatedByMemberId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // 下架紀錄同屬稽核資料，理由同上。
+        builder.HasOne<Member>()
+            .WithMany()
+            .HasForeignKey(e => e.PosterTakenDownByMemberId)
             .OnDelete(DeleteBehavior.Restrict);
     }
 }
