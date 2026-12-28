@@ -131,7 +131,7 @@ TBD - created by archiving change ticketing-event-management. Update Purpose aft
 - **THEN** 該場地仍在列表中，活動數與座位總數皆為 0
 
 ### Requirement: 透過管理 API 建立活動與票種
-系統 SHALL 提供已切換至一個 Approved Organizer 的使用者建立 `Event`（指定場地與座位圖）與 `TicketType`（指定分區代碼與票價，並指定是否綁座位 `RequiresSeat`）的端點，建立規則遵循既有 `event-catalog` 能力的規範（包含活動建立時自動產生對應 `EventSeat` 等）。建立前 MUST 先確認引用的場地／座位圖／活動存在，不存在時 MUST 拒絕並回報找不到對應資源。建立活動時，若指定的座位圖存在但不屬於指定的場地，MUST 視同找不到座位圖，拒絕建立（不得建立場地與座位圖不對應的活動）。建立活動成功時，系統 SHALL 記錄呼叫端當下的登入身份（建立者）、當下時間（建立時間），以及呼叫端 Access Token 中的 `OrganizerId`（該活動所屬的主辦方）；建立者、建立時間、`OrganizerId` 三者皆由後端依 JWT 解析取得，不接受前端在建立活動的請求內容中指定或覆寫。建立票種時，該票種歸屬的 Organizer MUST 與其所屬 Event 的 `OrganizerId` 一致（票種透過 Event 間接歸戶，不需另外指定）；系統 SHALL 在確認活動存在後，額外核對該活動的 `OrganizerId` 是否等於呼叫端 Access Token 中的 `OrganizerId`，不一致時 MUST 視同活動不存在（找不到），不得回傳 403、不得建立任何票種——避免已核准的 Organizer 成員透過猜測或枚舉活動 Id，對其他 Organizer 名下的既有活動新增票種。
+系統 SHALL 提供已切換至一個 Approved Organizer 的使用者建立 `Event`（指定場地與座位圖）與 `TicketType`（指定分區代碼與票價，並指定是否綁座位 `RequiresSeat`）的端點，建立規則遵循既有 `event-catalog` 能力的規範（包含活動建立時自動產生對應 `EventSeat` 等）。建立前 MUST 先確認引用的場地／座位圖／活動存在，不存在時 MUST 拒絕並回報找不到對應資源。建立活動時，若指定的座位圖存在但不屬於指定的場地，MUST 視同找不到座位圖，拒絕建立（不得建立場地與座位圖不對應的活動）。建立活動的過程中座位圖被平台管理員修改時（見 `seat-map-editing` 能力），MUST 回傳 `409 Conflict`，說明座位圖剛被修改、請重新確認後再建立，不建立活動與任何 `EventSeat`。建立活動成功時，系統 SHALL 記錄呼叫端當下的登入身份（建立者）、當下時間（建立時間），以及呼叫端 Access Token 中的 `OrganizerId`（該活動所屬的主辦方）；建立者、建立時間、`OrganizerId` 三者皆由後端依 JWT 解析取得，不接受前端在建立活動的請求內容中指定或覆寫。建立票種時，該票種歸屬的 Organizer MUST 與其所屬 Event 的 `OrganizerId` 一致（票種透過 Event 間接歸戶，不需另外指定）；系統 SHALL 在確認活動存在後，額外核對該活動的 `OrganizerId` 是否等於呼叫端 Access Token 中的 `OrganizerId`，不一致時 MUST 視同活動不存在（找不到），不得回傳 403、不得建立任何票種——避免已核准的 Organizer 成員透過猜測或枚舉活動 Id，對其他 Organizer 名下的既有活動新增票種。
 
 建立票種時，驗證規則依 `RequiresSeat` 分流：
 - `RequiresSeat = true`（綁座位）：`ZoneCode` MUST 存在於該活動座位圖的分區中，不接受 `AvailableQuantity`
@@ -208,6 +208,10 @@ TBD - created by archiving change ticketing-event-management. Update Purpose aft
 #### Scenario: EVT-CREATE-009 已儲存的一般 UTC 活動在守衛生效後仍可讀取
 - **WHEN** 資料庫中已儲存一筆 `StartAtUtc` 為一般 UTC 時間的活動（不論在本規則生效前或後寫入，讀取路徑相同：由資料庫讀回後經 `Event` 建構子具現化），匿名查詢活動列表、匿名查詢該活動座位（`GET /api/events/{id}/seats`，會讀取該活動），以及已切換至該活動所屬 Organizer 的使用者查詢後台活動列表
 - **THEN** 三者皆成功；兩個列表回傳的 `StartAtUtc` 與建立時一致且帶 `Z`
+
+#### Scenario: EVT-CREATE-010 建立活動時座位圖被同時修改
+- **WHEN** 建立活動已讀取座位圖、尚未寫入時，平台管理員對該座位圖的編輯先完成
+- **THEN** 系統回傳 409，不建立活動與任何 `EventSeat`；重新送出後成功，活動的座位與修改後的座位圖一致
 
 ### Requirement: 透過管理 API 查詢活動列表時取得建立者與售票狀況統計
 系統 SHALL 提供一個獨立於既有公開活動列表查詢端點（`event-catalog` 能力既有的公開端點，供買家瀏覽用）的後台專用活動列表查詢端點，沿用既有「後台管理 API 需要已切換至一個 Approved Organizer」的權限規則。這個端點 SHALL 只回傳呼叫端目前切換所在 Organizer 名下的活動，不回傳其他 Organizer 的活動，且 SHALL 採用 `list-pagination` 能力定義的分頁請求參數、驗證與回應結構（`{ items, page, pageSize, totalCount }`）；`totalCount` 只計入呼叫端目前 Organizer 名下的活動。活動 SHALL 依建立時間由新到舊排序、建立時間為 null 者排在最後、建立時間相同或同為 null 時依活動 Id 升冪。每筆活動 SHALL 附帶：建立者（Member 的 MemberId 與可辨識的顯示名稱，查無對應會員或活動未記錄建立者時顯示名稱為 null）、建立時間（未記錄時為 null）、座位依 Available／Held／Sold 分類的數量統計。統計與建立者資料 SHALL 只針對被回傳的該頁活動計算，其查詢次數 MUST NOT 隨活動總數或頁內活動數成長。統計 SHALL 反映查詢當下的即時狀態（依既有座位狀態計算邏輯，Held 若已過期 MUST 視為 Available，不得沿用過期前的分類）。查詢活動列表不需要另外呼叫其他端點才能取得這份統計。既有公開的活動列表查詢端點 MUST NOT 回傳建立者、建立時間、售票狀況統計或 `OrganizerId` 這幾項——這些是後台專用資訊，不對未登入的公開查詢揭露，且其回應結構與是否分頁不受本 Requirement 影響。

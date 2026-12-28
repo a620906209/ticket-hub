@@ -367,6 +367,14 @@ public class GetMyOrderDetailHandlerTests
 
     private sealed class CancellingSeatMapRepository : ISeatMapRepository
     {
+        public Task<SeatMapPage> GetPageAsync(int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int> GetOrdinalAsync(Guid venueId, Guid seatMapId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int?> GetVersionForUpdateAsync(Guid seatMapId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        public Task<int?> GetVersionForShareAsync(Guid seatMapId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<SeatMap?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public Task<IReadOnlyList<SeatMap>> GetByVenueIdAsync(Guid venueId, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -380,6 +388,18 @@ public class GetMyOrderDetailHandlerTests
     // 既有 Fake 依傳入 Id 過濾，做不出「筆數相同但 Id 不同」的回傳；以 decorator 把指定 Id 換成無關的座位。
     private sealed class SubstitutingSeatMapRepository(ISeatMapRepository inner, Guid removedSeatId, Seat extraSeat) : ISeatMapRepository
     {
+        public Task<SeatMapPage> GetPageAsync(int skip, int take, CancellationToken cancellationToken)
+            => inner.GetPageAsync(skip, take, cancellationToken);
+
+        public Task<int> GetOrdinalAsync(Guid venueId, Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetOrdinalAsync(venueId, seatMapId, cancellationToken);
+
+        public Task<int?> GetVersionForUpdateAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetVersionForUpdateAsync(seatMapId, cancellationToken);
+
+        public Task<int?> GetVersionForShareAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetVersionForShareAsync(seatMapId, cancellationToken);
+
         public Task<SeatMap?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => inner.GetByIdAsync(id, cancellationToken);
 
         public Task<IReadOnlyList<SeatMap>> GetByVenueIdAsync(Guid venueId, CancellationToken cancellationToken)

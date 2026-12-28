@@ -11,6 +11,8 @@ public class SeatConfiguration : IEntityTypeConfiguration<Seat>
         builder.ToTable("Seats");
 
         builder.HasKey(s => s.Id);
+        // Id 由 Domain 產生。預設的 ValueGeneratedOnAdd 會讓 EF 把加進已追蹤座位圖的新座位當成既有資料送出更新。
+        builder.Property(s => s.Id).ValueGeneratedNever();
 
         builder.Property(s => s.ZoneCode).IsRequired().HasMaxLength(50);
         builder.Property(s => s.SeatNumber).IsRequired().HasMaxLength(50);

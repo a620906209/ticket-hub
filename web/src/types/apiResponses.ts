@@ -262,3 +262,21 @@ export interface AdminPoster {
   takenDownByDisplayName: string | null
   takedownReason: string | null
 }
+
+// 平台管理的座位圖（seat-map-editing），與主辦方使用的 SeatMapSummary／SeatMapDetail 是不同端點
+export interface AdminSeatMapSummary {
+  id: string
+  venueId: string
+  venueName: string
+  // 同一場館內的序號，由後端決定
+  ordinal: number
+  seatCount: number
+  seatsWithoutRowCount: number
+  isUsedByEvents: boolean
+}
+
+export interface AdminSeatMapDetail extends AdminSeatMapSummary {
+  // 編輯請求須原樣帶回，用來偵測過期的編輯
+  version: number
+  seats: SeatDetail[]
+}

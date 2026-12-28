@@ -42,6 +42,10 @@ using ProjectC.Application.Venues.CreateVenue;
 using ProjectC.Application.Venues.GetSeatMapById;
 using ProjectC.Application.Venues.GetVenueById;
 using ProjectC.Application.Venues.GetVenues;
+using ProjectC.Application.Venues.FillSeatMapRows;
+using ProjectC.Application.Venues.GetAdminSeatMapDetail;
+using ProjectC.Application.Venues.GetAdminSeatMaps;
+using ProjectC.Application.Venues.ReplaceSeatMapSeats;
 
 namespace ProjectC.WebApi.Extensions;
 
@@ -90,6 +94,10 @@ public static class ApplicationHandlerServiceCollectionExtensions
         services.AddScoped<GetPostersHandler>();
         services.AddScoped<TakeDownPosterHandler>();
         services.AddScoped<RestorePosterHandler>();
+        services.AddScoped<GetAdminSeatMapsHandler>();
+        services.AddScoped<GetAdminSeatMapDetailHandler>();
+        services.AddScoped<ReplaceSeatMapSeatsHandler>();
+        services.AddScoped<FillSeatMapRowsHandler>();
 
         services.AddScoped<RegisterMemberHandler>();
         services.AddScoped<GetMyProfileHandler>();

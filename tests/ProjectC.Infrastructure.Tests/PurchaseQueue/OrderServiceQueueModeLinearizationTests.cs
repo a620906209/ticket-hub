@@ -28,6 +28,9 @@ public class OrderServiceQueueModeLinearizationTests
     /// 觸發一次由呼叫端指定的併發寫入，藉此在不修改 OrderService 本身的情況下精確控制交錯時機。</summary>
     private sealed class GetByIdInterceptingEventRepository : IEventRepository
     {
+        public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
+            => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
+
         private readonly IEventRepository _inner;
         private readonly Func<Task> _onFirstGetByIdAsync;
         private int _triggered;

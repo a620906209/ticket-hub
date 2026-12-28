@@ -14,5 +14,20 @@ public interface ISeatMapRepository
     /// MUST 直接回傳空清單，不得執行任何資料庫查詢。</summary>
     Task<IReadOnlyList<Seat>> GetSeatsByIdsAsync(IReadOnlyList<Guid> seatIds, CancellationToken cancellationToken);
 
+    /// <summary>唯讀分頁查詢全部場館的座位圖，依場館名稱、場館 Id、座位圖 Id 升冪；座位數在資料庫彙總、不載入座位，
+    /// 查詢次數不隨筆數成長。</summary>
+    Task<SeatMapPage> GetPageAsync(int skip, int take, CancellationToken cancellationToken);
+
+    /// <summary>座位圖在所屬場館內的序號（依 Id 升冪由 1 起）。</summary>
+    Task<int> GetOrdinalAsync(Guid venueId, Guid seatMapId, CancellationToken cancellationToken);
+
+    /// <summary>以 FOR UPDATE 鎖定座位圖並讀取版本，供編輯使用；座位圖不存在回 null。MUST 在進行中的交易內呼叫。
+    /// 只回傳版本數值：回傳實體會拿到同一個 DbContext 已追蹤的舊版本（seat-map-editing design.md 決策 4）。</summary>
+    Task<int?> GetVersionForUpdateAsync(Guid seatMapId, CancellationToken cancellationToken);
+
+    /// <summary>以 FOR SHARE 鎖定座位圖並讀取版本，供建立活動確認座位圖未被同時修改；共享鎖彼此相容。
+    /// 其餘約定同 <see cref="GetVersionForUpdateAsync"/>。</summary>
+    Task<int?> GetVersionForShareAsync(Guid seatMapId, CancellationToken cancellationToken);
+
     void Add(SeatMap seatMap);
 }

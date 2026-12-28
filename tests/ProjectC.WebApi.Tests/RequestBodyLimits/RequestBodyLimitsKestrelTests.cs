@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ProjectC.Application.Orders.PlaceOrder;
 using ProjectC.Application.Venues.CreateSeatMap;
 using ProjectC.Application.Venues.CreateVenue;
+using ProjectC.Domain.Venues;
 using ProjectC.Infrastructure.Persistence;
 using BodyLimits = ProjectC.WebApi.Common.RequestBodyLimits;
 using ProjectC.WebApi.ExceptionHandling;
@@ -231,6 +232,73 @@ public class RequestBodyLimitsKestrelTests : IClassFixture<KestrelWebApplication
         using var scope = _factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         (await dbContext.SeatMaps.CountAsync(s => s.VenueId == venueId)).Should().Be(0);
+    }
+
+    // seat-map-editing：RBL-016
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    public async Task EditSeatMap_WhenBodyBetweenGlobalAndEndpointLimit_Returns204(string method)
+    {
+        var adminClient = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(_factory);
+        var (seatMapId, seatId) = await SeedSeatMapAsync();
+        var (path, json) = CreateSeatMapEdit(method, seatMapId, seatId);
+        var body = CreatePaddedJson(json, BodyLimits.CreateSeatMapBytes - 1);
+        body.Length.Should().BeGreaterThan((int)BodyLimits.GlobalBytes);
+
+        using var request = new HttpRequestMessage(new HttpMethod(method), path) { Content = CreateJsonContent(body) };
+        using var response = await adminClient.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        (await ReadSeatMapVersionAsync(seatMapId)).Should().Be(1);
+    }
+
+    // seat-map-editing：RBL-017
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("PATCH")]
+    public async Task EditSeatMap_WhenBodyExceedsEndpointLimit_Returns413AndKeepsSeatMap(string method)
+    {
+        var adminClient = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(_factory);
+        var (seatMapId, seatId) = await SeedSeatMapAsync();
+        var (path, json) = CreateSeatMapEdit(method, seatMapId, seatId);
+        var body = CreatePaddedJson(json, BodyLimits.CreateSeatMapBytes + 1);
+
+        // 用 Expect: 100-continue 的理由同 CreateSeatMap_WhenBodyExceedsEndpointLimit_Returns413AndCreatesNoSeatMap。
+        using var handler = new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromSeconds(30) };
+        using var expectContinueClient = new HttpClient(handler) { BaseAddress = adminClient.BaseAddress };
+        expectContinueClient.DefaultRequestHeaders.Authorization = adminClient.DefaultRequestHeaders.Authorization;
+        using var request = new HttpRequestMessage(new HttpMethod(method), path) { Content = CreateJsonContent(body) };
+        request.Headers.ExpectContinue = true;
+        using var response = await expectContinueClient.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        (await ReadSeatMapVersionAsync(seatMapId)).Should().Be(0);
+    }
+
+    private static (string Path, string Json) CreateSeatMapEdit(string method, Guid seatMapId, Guid seatId)
+        => method == "PUT"
+            ? ($"/api/admin/seatmaps/{seatMapId}/seats", """{"version":0,"seats":[{"zoneCode":"A","seatNumber":"2"}]}""")
+            : ($"/api/admin/seatmaps/{seatMapId}/rows", $$"""{"version":0,"seats":[{"seatId":"{{seatId}}","rowLabel":"1"}]}""");
+
+    private async Task<(Guid SeatMapId, Guid SeatId)> SeedSeatMapAsync()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var venue = new Venue(Guid.NewGuid(), "Body Limit Venue");
+        var seatMap = new SeatMap(Guid.NewGuid(), venue.Id);
+        var seat = seatMap.AddSeat("A", "1");
+        dbContext.Venues.Add(venue);
+        dbContext.SeatMaps.Add(seatMap);
+        await dbContext.SaveChangesAsync();
+        return (seatMap.Id, seat.Id);
+    }
+
+    private async Task<int> ReadSeatMapVersionAsync(Guid seatMapId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return (await dbContext.SeatMaps.AsNoTracking().SingleAsync(m => m.Id == seatMapId)).Version;
     }
 
     [Fact]

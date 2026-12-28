@@ -479,7 +479,6 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("ProjectC.Domain.Venues.Seat", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
                     b.Property<string>("RowLabel")
@@ -515,6 +514,9 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("VenueId")
                         .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

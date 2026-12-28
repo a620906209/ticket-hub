@@ -40,6 +40,8 @@ public class QueryCacheTtlSafetyNetTests
 
     private sealed class AlwaysThrowingEventRepository : IEventRepository
     {
+        public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<Event?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
         public Task<IReadOnlyList<Event>> GetAllAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("MUST NOT query the database on a cache hit.");
         public Task<EventPage> GetPageByOrganizerIdAsync(Guid organizerId, int skip, int take, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -740,6 +742,9 @@ public class QueryCacheTtlSafetyNetTests
 
     private sealed class SlowEventRepository : IEventRepository
     {
+        public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
+            => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
+
         private readonly IEventRepository _inner;
         private readonly TaskCompletionSource _reachedSyncPoint;
         private readonly TaskCompletionSource _releaseSyncPoint;

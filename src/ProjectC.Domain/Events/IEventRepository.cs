@@ -18,6 +18,10 @@ public interface IEventRepository
     /// <summary>跨所有主辦方分頁查詢有海報的活動（<c>PosterUrl</c> 不為 null 且不為空字串，含已下架者）；排序與 <see cref="GetPageByOrganizerIdAsync"/> 相同。</summary>
     Task<EventPage> GetPageWithPosterAsync(int skip, int take, CancellationToken cancellationToken);
 
+    /// <summary>回傳 <paramref name="seatMapIds"/> 中已有活動使用者（任一主辦方、不論活動是否結束），單次查詢；
+    /// 空清單直接回傳空清單。</summary>
+    Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken);
+
     void Add(Event @event);
 
     /// <summary>將既有活動標記為已修改，供 <c>SetEventQueueModeHandler</c> 之類的一般欄位更新使用。</summary>

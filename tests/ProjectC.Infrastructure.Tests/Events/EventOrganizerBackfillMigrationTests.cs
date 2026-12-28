@@ -88,8 +88,10 @@ public class EventOrganizerBackfillMigrationTests
         var venue = new Venue(Guid.NewGuid(), "Legacy Venue");
         var seatMap = new SeatMap(Guid.NewGuid(), venue.Id);
         dbContext.Venues.Add(venue);
-        dbContext.SeatMaps.Add(seatMap);
         await dbContext.SaveChangesAsync();
+        // 舊版 schema 沒有 SeatMaps.Version，以目前的 EF model 寫入會失敗。
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""INSERT INTO "SeatMaps" ("Id", "VenueId") VALUES ({seatMap.Id}, {venue.Id})""");
         return (venue.Id, seatMap.Id);
     }
 

@@ -55,6 +55,11 @@ describe('addBatch', () => {
     expect(addBatch(draft, batches, rows)).toEqual({ batch: undefined, error: '與已加入的座位範圍重複' })
   })
 
+  // 批次只產生整數座號，1.5 號不會與任何產生的座位重複
+  it('[AWU-SEATMAP-BATCH-003] addBatch_WhenExistingSeatNumberIsDecimal_Accepts', () => {
+    expect(addBatch({ zoneCode: 'A', start: 1, end: 10 }, [], [row('A', '1.5')]).error).toBe('')
+  })
+
   it('[AWU-SEATMAP-BATCH-003] addBatch_WhenOtherZoneHasSameRange_Accepts', () => {
     expect(addBatch({ zoneCode: 'B', start: 100, end: 150 }, [batch('A', 1, 100)], []).error).toBe('')
   })

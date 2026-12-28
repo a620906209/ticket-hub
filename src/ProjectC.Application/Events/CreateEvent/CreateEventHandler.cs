@@ -79,6 +79,14 @@ public sealed class CreateEventHandler
         var eventSeats = @event.CreateEventSeats(seatMap);
 
         await using var transaction = await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        // 活動座位是依交易外讀到的座位圖建立的；以共享列鎖重讀版本，讓座位圖編輯等到本交易結束，
+        // 期間若已被修改就放棄，避免活動的座位與座位圖對不起來。
+        var currentVersion = await _seatMapRepository.GetVersionForShareAsync(seatMap.Id, cancellationToken);
+        if (currentVersion != seatMap.Version)
+        {
+            return Result<Guid>.Failure(Error.Conflict("座位圖已被修改，請重新載入後再建立活動。"));
+        }
+
         _eventRepository.Add(@event);
         _eventSeatRepository.AddRange(eventSeats);
         await transaction.CommitAsync(cancellationToken);

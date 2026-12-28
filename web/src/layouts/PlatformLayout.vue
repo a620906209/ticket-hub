@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AreaSwitcher from '../components/AreaSwitcher.vue'
@@ -10,7 +11,13 @@ const authStore = useAuthStore()
 const menuItems = [
   { index: '/platform/organizers', label: '主辦方審核' },
   { index: '/platform/posters', label: '海報管理' },
+  { index: '/platform/seat-maps', label: '座位圖管理' },
 ]
+
+// 子頁（如座位圖編輯頁）沒有自己的選單項目，歸到所屬項目
+const activeIndex = computed(
+  () => menuItems.find(({ index }) => route.path === index || route.path.startsWith(`${index}/`))?.index ?? route.path,
+)
 
 async function handleLogout(): Promise<void> {
   await authStore.logout()
@@ -18,16 +25,16 @@ async function handleLogout(): Promise<void> {
 }
 </script>
 
-<!-- 只有兩個選單項目，窄螢幕以換列處理，不比照 AdminLayout 做抽屜（event-poster-takedown） -->
+<!-- 只有三個選單項目，窄螢幕以換列處理，不比照 AdminLayout 做抽屜（event-poster-takedown） -->
 <template>
   <div class="platform-layout">
     <div class="platform-nav">
-      <el-menu mode="horizontal" router :ellipsis="false" class="platform-nav-menu" :default-active="route.path">
+      <el-menu mode="horizontal" router :ellipsis="false" class="platform-nav-menu" :default-active="activeIndex">
         <el-menu-item
           v-for="item in menuItems"
           :key="item.index"
           :index="item.index"
-          :aria-current="item.index === route.path ? 'page' : undefined"
+          :aria-current="item.index === activeIndex ? 'page' : undefined"
         >{{ item.label }}</el-menu-item>
       </el-menu>
       <el-button text class="platform-nav-logout" @click="handleLogout">登出</el-button>
@@ -84,6 +91,10 @@ async function handleLogout(): Promise<void> {
   }
   .platform-nav-menu {
     flex-basis: 100%;
+  }
+  /* 320px 寬要排得下三個項目 */
+  .platform-nav-menu .el-menu-item {
+    padding: 0 10px;
   }
   .platform-nav-logout {
     margin-left: auto;

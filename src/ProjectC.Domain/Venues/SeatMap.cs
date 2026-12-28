@@ -2,10 +2,13 @@ namespace ProjectC.Domain.Venues;
 
 public sealed class SeatMap
 {
+    private const int MaxRowLabelLength = 10;
+
     private readonly List<Seat> _seats = [];
 
     public Guid Id { get; }
     public Guid VenueId { get; }
+    public int Version { get; private set; }
     public IReadOnlyList<Seat> Seats => _seats;
 
     public SeatMap(Guid id, Guid venueId)
@@ -29,5 +32,68 @@ public sealed class SeatMap
         var seat = new Seat(Guid.NewGuid(), Id, zoneCode, seatNumber, rowLabel);
         _seats.Add(seat);
         return seat;
+    }
+
+    /// <summary>以完整座位清單取代內容；分區與座號相同的座位保留原 Id（已建立的活動座位以 Id 參照）。</summary>
+    public void ReplaceSeats(IReadOnlyCollection<SeatDefinition> seats)
+    {
+        // 全部檢查完才動座位，任何一項不合法時內容維持原狀。
+        var requestedRows = new Dictionary<(string ZoneCode, string SeatNumber), string?>(seats.Count);
+        foreach (var seat in seats)
+        {
+            if (string.IsNullOrWhiteSpace(seat.ZoneCode))
+                throw new ArgumentException("Zone code is required.", nameof(seats));
+            if (string.IsNullOrWhiteSpace(seat.SeatNumber))
+                throw new ArgumentException("Seat number is required.", nameof(seats));
+            if (seat.RowLabel is not null)
+                EnsureValidRowLabel(seat.RowLabel, nameof(seats));
+            if (!requestedRows.TryAdd((seat.ZoneCode, seat.SeatNumber), seat.RowLabel))
+                throw new InvalidOperationException($"Seat '{seat.ZoneCode}-{seat.SeatNumber}' is duplicated.");
+        }
+
+        // 座位數上限 50,000，逐筆掃描清單比對會是平方時間，因此以字典對應。
+        _seats.RemoveAll(s => !requestedRows.ContainsKey((s.ZoneCode, s.SeatNumber)));
+        foreach (var seat in _seats)
+        {
+            requestedRows.Remove((seat.ZoneCode, seat.SeatNumber), out var rowLabel);
+            seat.SetRowLabel(rowLabel);
+        }
+
+        foreach (var ((zoneCode, seatNumber), rowLabel) in requestedRows)
+        {
+            _seats.Add(new Seat(Guid.NewGuid(), Id, zoneCode, seatNumber, rowLabel));
+        }
+
+        Version++;
+    }
+
+    /// <summary>替沒有排的座位補上排。只改排，已有活動使用的座位圖也可呼叫。</summary>
+    public void FillRows(IReadOnlyCollection<SeatRowAssignment> assignments)
+    {
+        var seatsById = _seats.ToDictionary(s => s.Id);
+        var rowsBySeat = new Dictionary<Seat, string>(assignments.Count);
+        foreach (var assignment in assignments)
+        {
+            EnsureValidRowLabel(assignment.RowLabel, nameof(assignments));
+            if (!seatsById.TryGetValue(assignment.SeatId, out var seat))
+                throw new InvalidOperationException($"Seat '{assignment.SeatId}' does not belong to this seat map.");
+            if (seat.RowLabel is not null)
+                throw new InvalidOperationException($"Seat '{assignment.SeatId}' already has a row.");
+            if (!rowsBySeat.TryAdd(seat, assignment.RowLabel))
+                throw new InvalidOperationException($"Seat '{assignment.SeatId}' is duplicated.");
+        }
+
+        foreach (var (seat, rowLabel) in rowsBySeat)
+        {
+            seat.SetRowLabel(rowLabel);
+        }
+
+        Version++;
+    }
+
+    private static void EnsureValidRowLabel(string rowLabel, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(rowLabel) || rowLabel.Length > MaxRowLabelLength)
+            throw new ArgumentException($"Row label must be 1 to {MaxRowLabelLength} characters and non-blank.", parameterName);
     }
 }

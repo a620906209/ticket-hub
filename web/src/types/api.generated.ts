@@ -1673,6 +1673,159 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/admin/seatmaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    page?: number | string;
+                    pageSize?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/seatmaps/{seatMapId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    seatMapId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/seatmaps/{seatMapId}/seats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    seatMapId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReplaceSeatMapSeatsRequest"];
+                    "text/json": components["schemas"]["ReplaceSeatMapSeatsRequest"];
+                    "application/*+json": components["schemas"]["ReplaceSeatMapSeatsRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/seatmaps/{seatMapId}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    seatMapId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["FillSeatMapRowsRequest"];
+                    "text/json": components["schemas"]["FillSeatMapRowsRequest"];
+                    "application/*+json": components["schemas"]["FillSeatMapRowsRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/tickets/{id}/qr-code": {
         parameters: {
             query?: never;
@@ -1748,6 +1901,11 @@ export interface components {
         CreateVenueRequest: {
             name: string;
         };
+        FillSeatMapRowsRequest: {
+            /** Format: int32 */
+            version: null | number | string;
+            seats: null | components["schemas"]["SeatRowRequest"][];
+        };
         JoinPurchaseQueueRequest: {
             captchaToken: string;
             captchaAnswer: string;
@@ -1793,6 +1951,11 @@ export interface components {
             realName: string;
             nationalIdLast4: string;
         };
+        ReplaceSeatMapSeatsRequest: {
+            /** Format: int32 */
+            version: null | number | string;
+            seats: null | components["schemas"]["SeatRequest"][];
+        };
         RequestPasswordResetRequest: {
             email: string;
         };
@@ -1804,6 +1967,11 @@ export interface components {
             zoneCode: null | string;
             seatNumber: null | string;
             rowLabel?: null | string;
+        };
+        SeatRowRequest: {
+            /** Format: uuid */
+            seatId: null | string;
+            rowLabel: null | string;
         };
         SetEventQueueModeRequest: {
             enabled: null | boolean;
