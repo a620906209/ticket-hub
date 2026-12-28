@@ -49,6 +49,15 @@ public class EventRepository : IEventRepository
         return new EventPage(items, totalCount);
     }
 
+    public async Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
+        => seatMapIds.Count == 0
+            ? []
+            : await _dbContext.Events
+                .Where(e => seatMapIds.Contains(e.SeatMapId))
+                .Select(e => e.SeatMapId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
     public void Add(Event @event) => _dbContext.Events.Add(@event);
 
     // GetByIdAsync 是 no-tracking，這裡用 DbSet.Update() 明確附加並標記為 Modified，

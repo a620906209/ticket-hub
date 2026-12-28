@@ -17,6 +17,9 @@ Scoped | FluentValidation.IValidator`1[ProjectC.Application.Tickets.CreateTicket
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.CreateSeatMap.CreateSeatMapRequest] | ProjectC.Application.Venues.CreateSeatMap.CreateSeatMapRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.CreateSeatMap.SeatRequest] | ProjectC.Application.Venues.CreateSeatMap.SeatRequestValidator
 Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.CreateVenue.CreateVenueRequest] | ProjectC.Application.Venues.CreateVenue.CreateVenueRequestValidator
+Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsRequest] | ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsRequestValidator
+Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.FillSeatMapRows.SeatRowRequest] | ProjectC.Application.Venues.FillSeatMapRows.SeatRowRequestValidator
+Scoped | FluentValidation.IValidator`1[ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsRequest] | ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsRequestValidator
 Scoped | Microsoft.EntityFrameworkCore.DbContextOptions`1[ProjectC.Infrastructure.Persistence.ApplicationDbContext] | factory
 Scoped | Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptionsConfiguration`1[ProjectC.Infrastructure.Persistence.ApplicationDbContext] | factory
 Scoped | ProjectC.Application.Authentication.Login.LoginHandler | ProjectC.Application.Authentication.Login.LoginHandler
@@ -86,9 +89,16 @@ Scoped | ProjectC.Application.Venues.CreateSeatMap.CreateSeatMapRequestValidator
 Scoped | ProjectC.Application.Venues.CreateSeatMap.SeatRequestValidator | ProjectC.Application.Venues.CreateSeatMap.SeatRequestValidator
 Scoped | ProjectC.Application.Venues.CreateVenue.CreateVenueHandler | ProjectC.Application.Venues.CreateVenue.CreateVenueHandler
 Scoped | ProjectC.Application.Venues.CreateVenue.CreateVenueRequestValidator | ProjectC.Application.Venues.CreateVenue.CreateVenueRequestValidator
+Scoped | ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsHandler | ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsHandler
+Scoped | ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsRequestValidator | ProjectC.Application.Venues.FillSeatMapRows.FillSeatMapRowsRequestValidator
+Scoped | ProjectC.Application.Venues.FillSeatMapRows.SeatRowRequestValidator | ProjectC.Application.Venues.FillSeatMapRows.SeatRowRequestValidator
+Scoped | ProjectC.Application.Venues.GetAdminSeatMapDetail.GetAdminSeatMapDetailHandler | ProjectC.Application.Venues.GetAdminSeatMapDetail.GetAdminSeatMapDetailHandler
+Scoped | ProjectC.Application.Venues.GetAdminSeatMaps.GetAdminSeatMapsHandler | ProjectC.Application.Venues.GetAdminSeatMaps.GetAdminSeatMapsHandler
 Scoped | ProjectC.Application.Venues.GetSeatMapById.GetSeatMapByIdHandler | ProjectC.Application.Venues.GetSeatMapById.GetSeatMapByIdHandler
 Scoped | ProjectC.Application.Venues.GetVenueById.GetVenueByIdHandler | ProjectC.Application.Venues.GetVenueById.GetVenueByIdHandler
 Scoped | ProjectC.Application.Venues.GetVenues.GetVenuesHandler | ProjectC.Application.Venues.GetVenues.GetVenuesHandler
+Scoped | ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsHandler | ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsHandler
+Scoped | ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsRequestValidator | ProjectC.Application.Venues.ReplaceSeatMapSeats.ReplaceSeatMapSeatsRequestValidator
 Scoped | ProjectC.Domain.Events.IEventRepository | ProjectC.Infrastructure.Persistence.Repositories.EventRepository
 Scoped | ProjectC.Domain.Events.IEventSeatRepository | ProjectC.Infrastructure.Persistence.Repositories.EventSeatRepository
 Scoped | ProjectC.Domain.Members.IMemberDisplayNameReader | ProjectC.Infrastructure.Persistence.Repositories.MemberDisplayNameReader

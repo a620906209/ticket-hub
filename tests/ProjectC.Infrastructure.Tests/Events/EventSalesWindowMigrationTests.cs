@@ -50,7 +50,7 @@ public class EventSalesWindowMigrationTests
     private static Task MigrateToAsync(ApplicationDbContext dbContext, string? targetMigration = null)
         => dbContext.GetService<IMigrator>().MigrateAsync(targetMigration);
 
-    /// <summary>Members／Organizer／Venue／SeatMap 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入；Events 以 SQL 寫入。</summary>
+    /// <summary>Members／Organizer／Venue 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入；SeatMaps 與 Events 以 SQL 寫入。</summary>
     private static async Task<LegacyEventRow> SeedLegacyEventAsync(ApplicationDbContext dbContext)
     {
         var owner = Member.Register($"legacy-{Guid.NewGuid():N}@example.com", "Legacy Member", "hash");
@@ -61,8 +61,10 @@ public class EventSalesWindowMigrationTests
         var seatMap = new SeatMap(Guid.NewGuid(), venue.Id);
         dbContext.Organizers.Add(organizer);
         dbContext.Venues.Add(venue);
-        dbContext.SeatMaps.Add(seatMap);
         await dbContext.SaveChangesAsync();
+        // 舊版 schema 沒有 SeatMaps.Version，以目前的 EF model 寫入會失敗。
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""INSERT INTO "SeatMaps" ("Id", "VenueId") VALUES ({seatMap.Id}, {venue.Id})""");
 
         var row = new LegacyEventRow(Guid.NewGuid(), "Legacy Event", DateTime.UtcNow.Date.AddDays(30), venue.Id, seatMap.Id, organizer.Id, true, true);
         await dbContext.Database.ExecuteSqlInterpolatedAsync($"""

@@ -70,14 +70,16 @@ public class EventOrganizerBackfillEndToEndTests : IClassFixture<CustomWebApplic
     }
 
     /// <summary>遷移前的 schema 沒有 Events.OrganizerId，目前的 EF model 卻把它視為必填，因此既有 Event 只能以
-    /// 參數化原生 SQL 寫入；Venue／SeatMap 不受本次遷移影響，照常透過 EF Core 寫入。</summary>
+    /// 參數化原生 SQL 寫入；Venue 不受本次遷移影響，照常透過 EF Core 寫入。</summary>
     private static async Task<Guid> SeedLegacyEventAsync(ApplicationDbContext dbContext)
     {
         var venue = new Venue(Guid.NewGuid(), "Legacy Venue");
         var seatMap = new SeatMap(Guid.NewGuid(), venue.Id);
         dbContext.Venues.Add(venue);
-        dbContext.SeatMaps.Add(seatMap);
         await dbContext.SaveChangesAsync();
+        // 舊版 schema 沒有 SeatMaps.Version，以目前的 EF model 寫入會失敗。
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""INSERT INTO "SeatMaps" ("Id", "VenueId") VALUES ({seatMap.Id}, {venue.Id})""");
 
         var eventId = Guid.NewGuid();
         await dbContext.Database.ExecuteSqlInterpolatedAsync($"""

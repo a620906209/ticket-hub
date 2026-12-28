@@ -74,6 +74,9 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
 
     private sealed class MissingEventRepository(IEventRepository inner, ConcurrentDictionary<Guid, byte> missingEventIds) : IEventRepository
     {
+        public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
+            => inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
+
         public Task<Event?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
             => missingEventIds.ContainsKey(id) ? Task.FromResult<Event?>(null) : inner.GetByIdAsync(id, cancellationToken);
 
@@ -134,6 +137,18 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
 
     private sealed class MissingSeatRepository(ISeatMapRepository inner, ConcurrentDictionary<Guid, byte> missingSeatIds) : ISeatMapRepository
     {
+        public Task<SeatMapPage> GetPageAsync(int skip, int take, CancellationToken cancellationToken)
+            => inner.GetPageAsync(skip, take, cancellationToken);
+
+        public Task<int> GetOrdinalAsync(Guid venueId, Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetOrdinalAsync(venueId, seatMapId, cancellationToken);
+
+        public Task<int?> GetVersionForUpdateAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetVersionForUpdateAsync(seatMapId, cancellationToken);
+
+        public Task<int?> GetVersionForShareAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetVersionForShareAsync(seatMapId, cancellationToken);
+
         public Task<SeatMap?> GetByIdAsync(Guid id, CancellationToken cancellationToken) => inner.GetByIdAsync(id, cancellationToken);
 
         public Task<IReadOnlyList<SeatMap>> GetByVenueIdAsync(Guid venueId, CancellationToken cancellationToken)

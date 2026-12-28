@@ -57,7 +57,7 @@ public class RealNameVerificationMigrationTests
         return memberId;
     }
 
-    /// <summary>Organizer／Venue／SeatMap 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入。</summary>
+    /// <summary>Organizer／Venue 的 schema 在兩支 migration 間沒有變化，可直接以 EF 寫入。</summary>
     private static async Task<Guid> SeedLegacyEventAsync(ApplicationDbContext dbContext)
     {
         var ownerId = await SeedLegacyMemberAsync(dbContext);
@@ -67,8 +67,10 @@ public class RealNameVerificationMigrationTests
         var seatMap = new SeatMap(Guid.NewGuid(), venue.Id);
         dbContext.Organizers.Add(organizer);
         dbContext.Venues.Add(venue);
-        dbContext.SeatMaps.Add(seatMap);
         await dbContext.SaveChangesAsync();
+        // 舊版 schema 沒有 SeatMaps.Version，以目前的 EF model 寫入會失敗。
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""INSERT INTO "SeatMaps" ("Id", "VenueId") VALUES ({seatMap.Id}, {venue.Id})""");
 
         var eventId = Guid.NewGuid();
         await dbContext.Database.ExecuteSqlInterpolatedAsync($"""

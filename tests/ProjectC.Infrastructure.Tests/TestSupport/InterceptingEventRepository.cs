@@ -8,6 +8,9 @@ namespace ProjectC.Infrastructure.Tests.TestSupport;
 /// </summary>
 public sealed class InterceptingEventRepository : IEventRepository
 {
+    public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
+        => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
+
     private readonly IEventRepository _inner;
 
     public InterceptingEventRepository(IEventRepository inner)

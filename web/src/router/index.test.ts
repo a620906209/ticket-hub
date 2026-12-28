@@ -83,6 +83,10 @@ describe('router guard', { timeout: 30_000 }, () => {
     ['/platform/organizers', 'org-1'],
     ['/platform/posters', undefined],
     ['/platform/posters', 'org-1'],
+    ['/platform/seat-maps', undefined],
+    ['/platform/seat-maps', 'org-1'],
+    ['/platform/seat-maps/map-1', undefined],
+    ['/platform/seat-maps/map-1', 'org-1'],
     ['/admin/organizers', undefined],
     ['/admin/organizers', 'org-1'],
   ] as [string, string | undefined][])('[AWU-GUARD-004] 一般會員開啟 %s（OrganizerId=%s）導向買家端首頁', async (path, organizerId) => {
@@ -110,6 +114,24 @@ describe('router guard', { timeout: 30_000 }, () => {
     await router.push('/platform/posters')
 
     expect(router.currentRoute.value.name).toBe('platform-posters')
+  })
+
+  it.each([
+    ['/platform/seat-maps', 'platform-seat-maps'],
+    ['/platform/seat-maps/map-1', 'platform-seat-map-edit'],
+  ])('[AWU-GUARD-005] Admin 登入後不需切換 Organizer 即可進入 %s', async (path, name) => {
+    signIn('Admin')
+
+    await router.push(path)
+
+    expect(router.currentRoute.value.name).toBe(name)
+  })
+
+  it.each(['/platform/seat-maps', '/platform/seat-maps/map-1'])('[AWU-GUARD-001] 未登入直接開啟 %s 導向登入頁', async (path) => {
+    await router.push(path)
+
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.query.redirect).toBe(path)
   })
 
   // AWU-GUARD-008：舊網址與書籤仍要能到審核頁；/platform 根路徑沒有自己的內容。

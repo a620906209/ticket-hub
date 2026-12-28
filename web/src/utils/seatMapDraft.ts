@@ -27,7 +27,7 @@ export interface BatchDraft {
 }
 
 // 超出安全整數時席數計算失真，展開迴圈也不會結束
-function toBatch({ zoneCode, start, end }: BatchDraft): SeatBatch | undefined {
+export function toBatch({ zoneCode, start, end }: BatchDraft): SeatBatch | undefined {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return undefined
   return { zoneCode: zoneCode.trim(), start: start!, end: end! }
 }
@@ -41,10 +41,11 @@ const isBlankRow = (row: SeatRow): boolean => isBlank(row.zoneCode) && isBlank(r
 const isCompleteRow = (row: SeatRow): boolean => !isBlank(row.zoneCode) && !isBlank(row.seatNumber)
 
 // 後端以字串比對座號，「05」與「5」是不同座位，只有正規的整數字串才可能與批次重複
-function isSeatInBatch(row: SeatRow, batch: SeatBatch): boolean {
+export function isSeatInBatch(row: SeatRow, batch: SeatBatch): boolean {
   const seatNumber = Number(row.seatNumber)
   return (
     row.zoneCode === batch.zoneCode &&
+    Number.isInteger(seatNumber) &&
     String(seatNumber) === row.seatNumber &&
     seatNumber >= batch.start &&
     seatNumber <= batch.end
@@ -68,12 +69,16 @@ export function formatRowRange(batch: SeatBatch): string {
   return batch.firstRow === lastRow ? String(lastRow) : `${batch.firstRow}~${lastRow}`
 }
 
+export function formatNumberedPreview(batch: SeatBatch): string {
+  const { zoneCode, start, end } = batch
+  const rowRange = formatRowRange(batch)
+  return `將產生 ${zoneCode}${start}~${zoneCode}${end}，共 ${countBatch(batch).toLocaleString('en-US')} 席${rowRange && `，第 ${rowRange} 排`}`
+}
+
 export function formatBatchPreview(draft: BatchDraft, batches: SeatBatch[] = []): string {
   const batch = toBatch(draft)
   if (!batch || !batch.zoneCode || batch.start > batch.end) return ''
-  const { zoneCode, start, end } = batch
-  const rowRange = formatRowRange(assignRows(batch, draft.seatsPerRow, batches))
-  return `將產生 ${zoneCode}${start}~${zoneCode}${end}，共 ${countBatch(batch).toLocaleString('en-US')} 席${rowRange && `，第 ${rowRange} 排`}`
+  return formatNumberedPreview(assignRows(batch, draft.seatsPerRow, batches))
 }
 
 function getBatchError(batch: SeatBatch, batches: SeatBatch[], rows: SeatRow[]): string {
@@ -111,7 +116,7 @@ function findDuplicate(batches: SeatBatch[], rows: SeatRow[]): SeatRow | undefin
   })
 }
 
-function getDraftError(batchZoneCode: string, batches: SeatBatch[], rows: SeatRow[]): string {
+export function getDraftError(batchZoneCode: string, batches: SeatBatch[], rows: SeatRow[]): string {
   if (!isBlank(batchZoneCode)) return '批次產生的分區尚未加入，請先點「加入」或清除分區代碼'
   if (rows.some((row) => row.zoneCode.length > MAX_CODE_LENGTH || row.seatNumber.length > MAX_CODE_LENGTH)) {
     return '分區代碼與座位號碼長度不可超過 50 字'

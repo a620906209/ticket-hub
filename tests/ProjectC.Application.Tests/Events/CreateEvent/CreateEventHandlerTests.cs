@@ -506,4 +506,37 @@ public class CreateEventHandlerTests
         result.Error!.Type.Should().Be(ErrorType.Validation);
         result.Error.FieldErrors.Should().NotBeNullOrEmpty();
     }
+
+    // EVT-CREATE-010
+    [Fact]
+    public async Task HandleAsync_WhenSeatMapVersionChangedAfterLoad_ReturnsConflictWithoutWritingOrCommitting()
+    {
+        var (venueId, seatMapId) = SeedVenueAndSeatMap(seatCount: 2);
+        _seatMapRepository.VersionForShareOverride = 1;
+        var request = new CreateEventRequest("Concert", DateTime.UtcNow.AddDays(30), venueId, seatMapId);
+
+        var result = await _handler.HandleAsync(AdminMemberId, OrganizerId, request, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error!.Type.Should().Be(ErrorType.Conflict);
+        _eventRepository.Data.Should().BeEmpty();
+        _eventSeatRepository.Data.Should().BeEmpty();
+        _unitOfWork.LastTransaction!.Committed.Should().BeFalse();
+        _queryCache.RemoveCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenSeatMapVersionUnchanged_LocksSeatMapForShareWithRequestToken()
+    {
+        var (venueId, seatMapId) = SeedVenueAndSeatMap(seatCount: 1);
+        var request = new CreateEventRequest("Concert", DateTime.UtcNow.AddDays(30), venueId, seatMapId);
+        using var cancellation = new CancellationTokenSource();
+
+        var result = await _handler.HandleAsync(AdminMemberId, OrganizerId, request, cancellation.Token);
+
+        result.IsSuccess.Should().BeTrue();
+        _seatMapRepository.CallLog.Should().Equal("Load", "LockForShare");
+        _seatMapRepository.LastGetVersionToken.Should().Be(cancellation.Token);
+        _unitOfWork.BeginTransactionCallCount.Should().Be(1);
+    }
 }
