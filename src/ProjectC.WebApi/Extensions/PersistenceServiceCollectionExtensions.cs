@@ -33,6 +33,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<ISeatMapRepository, SeatMapRepository>();
         services.AddScoped<IEventRepository, EventRepository>();
         services.AddScoped<IEventSeatRepository, EventSeatRepository>();
+        services.AddScoped<IPosterTakedownRecordRepository, PosterTakedownRecordRepository>();
         services.AddScoped<ITicketTypeRepository, TicketTypeRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<ITicketRepository, TicketRepository>();

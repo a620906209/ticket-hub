@@ -1,18 +1,18 @@
 # event-poster-takedown Specification
 
 ## Purpose
-TBD - created by archiving change event-poster-takedown. Update Purpose after archive.
+讓平台管理員下架與恢復活動海報，買家端不再看到已下架的海報，並保留每次操作的歷史紀錄，供事後查詢與回滾前檢查。
 
 ## Requirements
 
 ### Requirement: 平台管理員可下架與恢復活動海報
 系統 SHALL 提供 `PATCH /api/admin/posters/{eventId}/take-down` 與 `PATCH /api/admin/posters/{eventId}/restore`，僅限角色為 `Admin` 的使用者呼叫，不要求已切換 Organizer，且可操作任何主辦方的活動。成功時 SHALL 回應 `204`。
 
-下架 SHALL 記錄下架時間、操作者與原因，並保留原海報網址；恢復 SHALL 清除這三項紀錄。兩者 MUST NOT 改變活動的其他資料、販售狀態、訂單或票券。
+下架 SHALL 記錄下架時間、操作者與原因，並保留原海報網址；恢復 SHALL 清除活動目前的這三項下架資訊，歷史紀錄依「每次下架與恢復留下歷史紀錄」保存。兩者 MUST NOT 改變活動的其他資料、販售狀態、訂單或票券。
 
 下架的 `reason` 為必填，去除前後空白後 SHALL 為 1 至 500 字且不含空字元，儲存去除空白後的內容；不符時回 `400 Validation`，`errors` 指出 `reason`。
 
-活動不存在時 SHALL 回 `404`。活動沒有海報（網址為 null 或空字串）、海報已下架卻再次下架、海報未下架卻要求恢復時，SHALL 回 `409 Conflict` 並以中文說明原因，MUST NOT 改變既有紀錄。同一活動的多個請求同時到達時，SHALL 只有第一個完成的請求成功，其餘依完成後的狀態判定。
+活動不存在時 SHALL 回 `404` 並以中文說明原因。活動沒有海報（網址為 null 或空字串）、海報已下架卻再次下架、海報未下架卻要求恢復時，SHALL 回 `409 Conflict` 並以中文說明原因，MUST NOT 改變既有紀錄。同一活動的多個請求同時到達時，SHALL 只有第一個完成的請求成功，其餘依完成後的狀態判定。
 
 下架與恢復成功時，系統 SHALL 記錄活動 Id 與操作者 Id，MUST NOT 記錄原因內容。
 
@@ -22,7 +22,7 @@ TBD - created by archiving change event-poster-takedown. Update Purpose after ar
 
 #### Scenario: EPT-TAKEDOWN-002 恢復海報
 - **WHEN** `Admin` 對已下架海報的活動呼叫恢復
-- **THEN** 回應 `204`；下架時間、操作者與原因皆清除，海報網址為下架前的值
+- **THEN** 回應 `204`；活動目前的下架時間、操作者與原因皆清除，海報網址為下架前的值
 
 #### Scenario: EPT-TAKEDOWN-003 重複下架保留原紀錄
 - **WHEN** 海報已由管理員甲以原因 A 下架，管理員乙再以原因 B 呼叫下架
@@ -38,7 +38,7 @@ TBD - created by archiving change event-poster-takedown. Update Purpose after ar
 
 #### Scenario: EPT-TAKEDOWN-006 活動不存在
 - **WHEN** `Admin` 以不存在的活動 Id 分別呼叫下架與恢復
-- **THEN** 兩者皆回 `404`
+- **THEN** 兩者皆回 `404`，`detail` 為「找不到這個活動。」
 
 #### Scenario: EPT-TAKEDOWN-007 原因不符規則
 - **WHEN** `Admin` 分別以缺少原因、只有空白、去除空白後 501 字、含空字元的原因呼叫下架
@@ -107,3 +107,53 @@ TBD - created by archiving change event-poster-takedown. Update Purpose after ar
 #### Scenario: EPT-LIST-005 查詢次數固定
 - **WHEN** 分別在有 1 筆與 3 筆海報（不同主辦方與操作者，皆已下架）時查詢列表
 - **THEN** 兩次的資料庫查詢次數相同
+
+### Requirement: 每次下架與恢復留下歷史紀錄
+由具備歷史紀錄的版本執行的下架與恢復，成功時系統 SHALL 各新增一筆歷史紀錄，內容為活動、操作種類（下架或恢復）、操作者、時間與下架原因；恢復的原因為 null。紀錄 SHALL 與活動狀態的變更一起成立，任一失敗時兩者皆 MUST NOT 生效。
+
+既有紀錄 MUST NOT 因之後的下架或恢復而修改或刪除。被拒絕的操作 MUST NOT 新增紀錄。下架紀錄 MUST 有原因，沒有原因的下架紀錄 SHALL 無法寫入。
+
+建立歷史紀錄的資料庫升級 SHALL 為當時仍下架中的海報各補一筆下架紀錄，內容取自當時的下架資訊，且 MUST NOT 改變活動資料；任一筆缺少操作者或原因時，升級 SHALL 失敗並維持升級前的資料。系統 SHALL 另提供可重複執行的補登腳本，為目前下架中、但沒有相同下架時間之下架紀錄的海報補上紀錄。歷史紀錄 MUST NOT 由任何 API 回傳。
+
+#### Scenario: EPT-HISTORY-001 恢復後仍保留下架原因
+- **WHEN** 管理員甲以原因 A 下架，管理員乙恢復，甲再以原因 B 下架同一活動的海報
+- **THEN** 該活動依序有三筆紀錄：甲下架與原因 A、乙恢復且原因為 null、甲下架與原因 B，時間各為操作當下
+
+#### Scenario: EPT-HISTORY-002 被拒絕的操作不留紀錄
+- **WHEN** 分別對已下架的海報再次下架、對未下架的海報恢復、對沒有海報的活動下架、對不存在的活動下架與恢復、以空白原因下架
+- **THEN** 皆不新增歷史紀錄
+
+#### Scenario: EPT-HISTORY-003 同時操作只留成功的一筆
+- **WHEN** 兩個下架請求同時對同一活動送出；另一次為兩個恢復請求同時送出
+- **THEN** 兩次各只新增一筆紀錄，操作者與內容為成功的那一個請求
+
+#### Scenario: EPT-HISTORY-004 紀錄無法寫入時不改變狀態
+- **WHEN** 下架時歷史紀錄寫入失敗；另一次為恢復時寫入失敗
+- **THEN** 請求失敗，活動的下架狀態與操作前相同，沒有新增紀錄
+
+#### Scenario: EPT-HISTORY-005 升級時補登仍下架中的海報
+- **WHEN** 升級前有一個已下架與一個未下架海報的活動，執行升級
+- **THEN** 已下架的活動有一筆下架紀錄，操作者、時間與原因與升級前相同；未下架的活動沒有紀錄；兩個活動的下架資訊與海報網址和升級前完全相同
+
+#### Scenario: EPT-HISTORY-006 下架資訊不完整時升級失敗
+- **WHEN** 升級前有一個已下架但原因為 null 的活動；另一次為操作者為 null，執行升級
+- **THEN** 升級皆失敗，歷史紀錄的資料表不存在，活動資料不變
+
+#### Scenario: EPT-HISTORY-007 補登舊版期間的下架
+- **WHEN** 活動甲有「下架、恢復」兩筆紀錄後由不寫紀錄的舊版再次下架，活動乙的目前下架已有紀錄，活動丙未下架，執行補登腳本兩次
+- **THEN** 只有甲新增一筆，內容為目前的下架資訊；第二次不新增；活動資料不變
+
+### Requirement: 回滾前可列出已下架的海報
+系統 SHALL 提供維運腳本，列出海報已下架且海報網址不為 null 也不為空字串的活動，內容為活動 Id、名稱、下架時間與海報網址，MUST NOT 輸出下架原因，MUST NOT 修改資料。每個活動 SHALL 恰占一列，名稱與網址中的控制字元 SHALL 以空白取代。沒有符合的活動時結束碼 SHALL 為 0；有符合的活動時 SHALL 為 2；無法確認查詢已完整執行時（含執行指令本身回報成功但沒有查詢結果） SHALL 為 1 並顯示失敗原因，MUST NOT 顯示為沒有已下架的海報。
+
+#### Scenario: EPT-ROLLBACK-001 只列出仍有網址的已下架海報
+- **WHEN** 資料庫有海報顯示中、已下架（名稱與網址含換行、歸位與 ANSI 控制字元）、已下架但網址為 null、已下架但網址為空字串的活動各一，執行腳本的查詢
+- **THEN** 只列出第二個活動的 Id、名稱、下架時間與網址，沒有原因，且只占一列、控制字元皆為空白
+
+#### Scenario: EPT-ROLLBACK-002 結束碼
+- **WHEN** 分別在有一筆與沒有任何符合的活動時執行腳本
+- **THEN** 前者印出該筆並以 2 結束，後者說明沒有已下架的海報並以 0 結束
+
+#### Scenario: EPT-ROLLBACK-003 查詢失敗
+- **WHEN** 腳本無法連到資料庫、查詢執行失敗、查詢內容沒有送達資料庫（執行指令仍回報成功），或輸出中途截斷
+- **THEN** 以 1 結束並顯示失敗原因，沒有顯示「沒有已下架的海報」

@@ -101,6 +101,7 @@ Scoped | ProjectC.Application.Venues.UpdateSeatMapRows.UpdateSeatMapRowsRequestV
 Scoped | ProjectC.Application.Venues.UpdateSeatMapRows.SeatRowRequestValidator | ProjectC.Application.Venues.UpdateSeatMapRows.SeatRowRequestValidator
 Scoped | ProjectC.Domain.Events.IEventRepository | ProjectC.Infrastructure.Persistence.Repositories.EventRepository
 Scoped | ProjectC.Domain.Events.IEventSeatRepository | ProjectC.Infrastructure.Persistence.Repositories.EventSeatRepository
+Scoped | ProjectC.Domain.Events.IPosterTakedownRecordRepository | ProjectC.Infrastructure.Persistence.Repositories.PosterTakedownRecordRepository
 Scoped | ProjectC.Domain.Members.IMemberDisplayNameReader | ProjectC.Infrastructure.Persistence.Repositories.MemberDisplayNameReader
 Scoped | ProjectC.Domain.Members.IMemberRealNameRepository | ProjectC.Infrastructure.Persistence.Repositories.MemberRealNameRepository
 Scoped | ProjectC.Domain.Orders.IOrderRepository | ProjectC.Infrastructure.Persistence.Repositories.OrderRepository

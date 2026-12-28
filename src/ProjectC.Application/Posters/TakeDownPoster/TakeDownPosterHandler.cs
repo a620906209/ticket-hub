@@ -16,6 +16,7 @@ public sealed class TakeDownPosterHandler
     private readonly IQueryCache _queryCache;
     private readonly IDateTimeProvider _dateTimeProvider;
     private readonly ILogger<TakeDownPosterHandler> _logger;
+    private readonly IPosterTakedownRecordRepository _posterTakedownRecordRepository;
 
     public TakeDownPosterHandler(
         IEventRepository eventRepository,
@@ -23,7 +24,8 @@ public sealed class TakeDownPosterHandler
         IValidator<TakeDownPosterRequest> validator,
         IQueryCache queryCache,
         IDateTimeProvider dateTimeProvider,
-        ILogger<TakeDownPosterHandler> logger)
+        ILogger<TakeDownPosterHandler> logger,
+        IPosterTakedownRecordRepository posterTakedownRecordRepository)
     {
         _eventRepository = eventRepository;
         _unitOfWork = unitOfWork;
@@ -31,6 +33,7 @@ public sealed class TakeDownPosterHandler
         _queryCache = queryCache;
         _dateTimeProvider = dateTimeProvider;
         _logger = logger;
+        _posterTakedownRecordRepository = posterTakedownRecordRepository;
     }
 
     public async Task<Result> HandleAsync(Guid eventId, Guid operatorMemberId, TakeDownPosterRequest request, CancellationToken cancellationToken)
@@ -47,7 +50,7 @@ public sealed class TakeDownPosterHandler
         var @event = await _eventRepository.GetForUpdateAsync(eventId, cancellationToken);
         if (@event is null)
         {
-            return Result.Failure(Error.NotFound($"Event '{eventId}' was not found."));
+            return Result.Failure(Error.NotFound("找不到這個活動。"));
         }
 
         if (string.IsNullOrEmpty(@event.PosterUrl))
@@ -60,8 +63,9 @@ public sealed class TakeDownPosterHandler
             return Result.Failure(Error.Conflict("這個活動的海報已經下架。"));
         }
 
-        @event.TakeDownPoster(operatorMemberId, _dateTimeProvider.UtcNow, request.Reason!.Trim());
+        var record = @event.TakeDownPoster(operatorMemberId, _dateTimeProvider.UtcNow, request.Reason!.Trim());
         _eventRepository.Update(@event);
+        _posterTakedownRecordRepository.Add(record);
         await transaction.CommitAsync(cancellationToken);
 
         // 資料已提交，請求取消不得讓快取停留在舊資料，因此不沿用請求的 Token。

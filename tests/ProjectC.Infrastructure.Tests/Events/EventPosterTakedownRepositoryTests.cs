@@ -84,7 +84,7 @@ public class EventPosterTakedownRepositoryTests : IAsyncLifetime
         takenDown.PosterUrl.Should().Be(PosterUrl);
         takenDown.PublicPosterUrl.Should().BeNull();
 
-        await UpdateLockedAsync(eventId, e => e.RestorePoster());
+        await UpdateLockedAsync(eventId, e => e.RestorePoster(adminMemberId, takenDownAtUtc.AddHours(1)));
 
         var restored = await ReloadAsync(eventId);
         restored.PosterTakenDownAtUtc.Should().BeNull();
@@ -109,6 +109,90 @@ public class EventPosterTakedownRepositoryTests : IAsyncLifetime
 
         (await act.Should().ThrowAsync<DbUpdateException>())
             .Which.InnerException!.Message.Should().Contain("FK_Events_Members_PosterTakenDownByMemberId");
+    }
+
+    private async Task ChangeAndRecordAsync(Guid eventId, Func<Event, PosterTakedownRecord> change)
+    {
+        await using var dbContext = _fixture.CreateDbContext();
+        await using var transaction = await dbContext.Database.BeginTransactionAsync();
+        var repository = new EventRepository(dbContext);
+        var @event = (await repository.GetForUpdateAsync(eventId, CancellationToken.None))!;
+        new PosterTakedownRecordRepository(dbContext).Add(change(@event));
+        repository.Update(@event);
+        await dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
+    }
+
+    private async Task AddRecordAsync(PosterTakedownRecord record)
+    {
+        await using var dbContext = _fixture.CreateDbContext();
+        new PosterTakedownRecordRepository(dbContext).Add(record);
+        await dbContext.SaveChangesAsync();
+    }
+
+    private async Task<(Guid EventId, Guid AdminMemberId)> SeedEventWithPosterAsync()
+    {
+        var eventId = Guid.NewGuid();
+        await using var dbContext = _fixture.CreateDbContext();
+        var seed = await SeedAsync(dbContext);
+        dbContext.Events.Add(NewEvent(seed, eventId, PosterUrl));
+        await dbContext.SaveChangesAsync();
+        return (eventId, seed.AdminMemberId);
+    }
+
+    // EPT-HISTORY-001
+    [Fact]
+    public async Task PosterTakedownRecords_WhenTakenDownRestoredAndTakenDownAgain_KeepsAllThreeRecords()
+    {
+        var (eventId, adminMemberId) = await SeedEventWithPosterAsync();
+
+        await ChangeAndRecordAsync(eventId, e => e.TakeDownPoster(adminMemberId, BaseTime, "原因 A"));
+        await ChangeAndRecordAsync(eventId, e => e.RestorePoster(adminMemberId, BaseTime.AddHours(1)));
+        await ChangeAndRecordAsync(eventId, e => e.TakeDownPoster(adminMemberId, BaseTime.AddHours(2), "原因 B"));
+
+        await using var readDbContext = _fixture.CreateDbContext();
+        var records = await readDbContext.PosterTakedownRecords.AsNoTracking()
+            .Where(r => r.EventId == eventId).OrderBy(r => r.OccurredAtUtc).ToListAsync();
+        records.Select(r => (r.Action, r.Reason, r.OperatorMemberId, r.OccurredAtUtc)).Should().Equal(
+            (PosterTakedownAction.TakenDown, "原因 A", adminMemberId, BaseTime),
+            (PosterTakedownAction.Restored, null, adminMemberId, BaseTime.AddHours(1)),
+            (PosterTakedownAction.TakenDown, "原因 B", adminMemberId, BaseTime.AddHours(2)));
+        var storedActions = await readDbContext.Database.SqlQuery<string>(
+            $"""SELECT "Action" AS "Value" FROM "PosterTakedownRecords" WHERE "EventId" = {eventId} ORDER BY "OccurredAtUtc" """).ToListAsync();
+        storedActions.Should().Equal("TakenDown", "Restored", "TakenDown");
+    }
+
+    [Theory]
+    [InlineData(true, "FK_PosterTakedownRecords_Members_OperatorMemberId")]
+    [InlineData(false, "FK_PosterTakedownRecords_Events_EventId")]
+    public async Task AddRecord_WhenOperatorOrEventDoesNotExist_ViolatesForeignKey(bool isOperatorMissing, string constraintName)
+    {
+        var (eventId, adminMemberId) = await SeedEventWithPosterAsync();
+        var record = new PosterTakedownRecord(
+            Guid.NewGuid(),
+            isOperatorMissing ? eventId : Guid.NewGuid(),
+            PosterTakedownAction.TakenDown,
+            "原因",
+            isOperatorMissing ? Guid.NewGuid() : adminMemberId,
+            BaseTime);
+
+        var act = () => AddRecordAsync(record);
+
+        (await act.Should().ThrowAsync<DbUpdateException>()).Which.InnerException!.Message.Should().Contain(constraintName);
+    }
+
+    // EPT-HISTORY-001：下架紀錄必有原因，恢復紀錄沒有原因。
+    [Theory]
+    [InlineData(PosterTakedownAction.TakenDown, null)]
+    [InlineData(PosterTakedownAction.Restored, "原因")]
+    public async Task AddRecord_WhenReasonDoesNotMatchAction_ViolatesCheckConstraint(PosterTakedownAction action, string? reason)
+    {
+        var (eventId, adminMemberId) = await SeedEventWithPosterAsync();
+
+        var act = () => AddRecordAsync(new PosterTakedownRecord(Guid.NewGuid(), eventId, action, reason, adminMemberId, BaseTime));
+
+        (await act.Should().ThrowAsync<DbUpdateException>())
+            .Which.InnerException!.Message.Should().Contain("CK_PosterTakedownRecords_Reason");
     }
 
     // EPT-LIST-001
