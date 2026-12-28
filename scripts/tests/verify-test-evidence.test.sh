@@ -106,6 +106,35 @@ echo fixed > src.txt
 run_script restore --path src.txt -- sh -c "$vitest_other_file_broken"
 assert_equal "restore vitest other file broken status" "$status" 2
 
+# Playwright 的摘要是單獨一行失敗數；以下取自 @playwright/test 1.66.1 的實際輸出。
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "  1 failed\n    [chromium] › a.spec.ts:1:1 › layout \n  39 passed (11.8s)\n"; exit 1'
+assert_equal "restore playwright caught status" "$status" 0
+
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "\033[31m  1 failed\033[39m\n\033[31m    [chromium] › a.spec.ts:1:1 › layout \033[39m\n"; exit 1'
+assert_equal "restore playwright with color status" "$status" 0
+
+# 站台建置失敗時沒有執行任何測試，不是 RED。
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "[WebServer] 1 failed to resolve import\nError: Process from config.webServer was not able to start. Exit code: 1\n"; exit 1'
+assert_equal "restore playwright web server status" "$status" 2
+
+# 瀏覽器未安裝時每個測試都算失敗，但沒有執行任何斷言，不是 RED。
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "    Error: browserType.launch: Executable doesn'"'"'t exist at /ms-playwright/chrome\n  40 failed\n"; exit 1'
+assert_equal "restore playwright browser missing status" "$status" 2
+
+# 缺系統函式庫等其他啟動失敗也一樣沒有執行斷言。
+create_repo
+echo fixed > src.txt
+run_script restore --path src.txt -- sh -c 'printf "    Error: browserType.launch: Target page, context or browser has been closed\n  40 failed\n"; exit 1'
+assert_equal "restore playwright browser launch failure status" "$status" 2
+
 # 指定路徑沒有修改時不會產生 stash，不得誤把別人的 stash 彈出。
 create_repo
 echo earlier > other.txt

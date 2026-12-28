@@ -9,8 +9,8 @@
 # 退出碼：0 測試如預期失敗；1 測試仍通過，證據不成立；
 #         2 無法判定（參數錯誤、環境或編譯錯誤）；3 stash pop 或檔案還原失敗，須人工處理。
 #
-# 測試失敗以摘要行判定：dotnet test 的 `Failed!`，或 Vitest `Tests` 行的失敗數（例如 `Tests  1 failed | 34 passed (35)`）。
-# 兩者都沒有的非零結束一律視為環境或編譯錯誤；Vitest 的 `Test Files` 行不採計，因為測試檔載入失敗也會算進去。
+# 測試失敗以摘要行判定：dotnet test 的 `Failed!`、Vitest `Tests` 行的失敗數（例如 `Tests  1 failed | 34 passed (35)`），或 Playwright 單獨一行的失敗數（例如 `  1 failed`）。
+# 三者都沒有的非零結束一律視為環境或編譯錯誤；Vitest 的 `Test Files` 行不採計，因為測試檔載入失敗也會算進去。
 # 測試執行中才動態載入的模組若編譯失敗，會被算成測試失敗而回報 0，因此仍須讀失敗訊息，確認原因是目標行為不符。
 set -u
 
@@ -25,9 +25,12 @@ print_usage_and_exit() {
 }
 
 has_test_failure_summary() {
+  # 瀏覽器無法啟動（未安裝、缺系統函式庫等）時 Playwright 把每個測試都記為失敗，實際沒有執行任何斷言。
+  grep -q 'browserType.launch:' "$1" && return 1
   grep -q 'Failed!' "$1" && return 0
   # Vitest 在容器內預設輸出顏色控制碼，會夾在 Tests 與失敗數之間。
-  sed $'s/\033\\[[0-9;]*m//g' "$1" | grep -Eq '^ *Tests +[0-9]+ failed'
+  # Playwright 的失敗數自成一行，後面沒有其他文字。
+  sed $'s/\033\\[[0-9;]*m//g' "$1" | grep -Eq '^ *Tests +[0-9]+ failed|^ +[0-9]+ failed[[:space:]]*$'
 }
 
 run_test_command() {

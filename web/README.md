@@ -37,7 +37,17 @@ docker compose exec web npm run generate:api-types
 docker compose exec web npm run test
 ```
 
-主要是 Vitest 單元測試（`src/api/`、`src/stores/`、`src/router/`），涵蓋 API client、auth store、路由守衛的邏輯正確性；另外 `src/pages/admin/EventListPage.test.ts` 是目前唯一一個元件測試（`@vue/test-utils` 掛載，`ElSelect`／`ElDatePicker` 用 stub 取代，因為 popper + teleport 在 jsdom 下不好模擬），涵蓋建立活動表單場館/座位圖下拉選單的連動與過期回應防護邏輯。沒有 E2E，其餘畫面呈現與導頁行為仍要手動在瀏覽器驗證。
+主要是 Vitest 單元測試（`src/api/`、`src/stores/`、`src/router/`），涵蓋 API client、auth store、路由守衛的邏輯正確性；另外 `src/pages/admin/EventListPage.test.ts` 是目前唯一一個元件測試（`@vue/test-utils` 掛載，`ElSelect`／`ElDatePicker` 用 stub 取代，因為 popper + teleport 在 jsdom 下不好模擬），涵蓋建立活動表單場館/座位圖下拉選單的連動與過期回應防護邏輯。jsdom 沒有版面計算，窄螢幕溢出、換行、實際套用的顏色由下方的版面測試驗證；其餘畫面呈現與導頁行為仍要手動在瀏覽器驗證。
+
+### 版面測試（Playwright）
+
+`browser-tests/` 以真實 Chromium 量測版面，後端 API 全部以假資料代替，不需要啟動 compose 服務。web 容器是 alpine，Playwright 的瀏覽器無法在其中執行，所以在本機的 `web` 目錄執行（需要 Node.js 22 以上）：
+
+```bash
+npm ci
+npx playwright install chromium   # 第一次執行，或 @playwright/test 升版後
+npm run test:browser
+```
 
 ## 其他指令
 
@@ -48,5 +58,5 @@ docker compose exec web npm run build   # production build 健檢（vue-tsc + vi
 
 ## 已知限制
 
-- 沒有 E2E 測試（Playwright／Cypress），購票全流程只能靠瀏覽器手動驗證（見上方「測試」）。
+- 沒有串接後端的 E2E 測試（版面測試使用假 API），購票全流程只能靠瀏覽器手動驗證（見上方「測試」）。
 - 首輪 `ticketing-web-ui` 時的兩個限制都已補齊：買家「我的訂單」列表／明細已串接 `GET /api/orders`、`GET /api/orders/{id}`（`src/api/orders.ts`）；Admin 場館／座位圖列表已串接真實查詢，建立活動表單改用下拉選單（`admin-venue-seatmap-query`）。歷史脈絡見 `openspec/changes/archive/2026-08-18-ticketing-web-ui/design.md`。
