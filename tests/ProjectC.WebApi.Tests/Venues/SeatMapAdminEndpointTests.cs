@@ -92,11 +92,12 @@ public class SeatMapAdminEndpointTests
         => await ReadCreatedIdAsync(await organizerClient.PostAsJsonAsync(
             "/api/admin/events", new CreateEventRequest("Seat Map Edit Concert", DateTime.UtcNow.AddDays(30), venueId, seatMapId)));
 
-    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string title)
+    private static async Task<string?> AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string title)
     {
         response.StatusCode.Should().Be(status, await response.Content.ReadAsStringAsync());
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         problem.GetProperty("title").GetString().Should().Be(title);
+        return problem.TryGetProperty("detail", out var detail) ? detail.GetString() : null;
     }
 
     private static Task<HttpResponseMessage> ReplaceAsync(HttpClient client, Guid seatMapId, object body)
@@ -182,6 +183,36 @@ public class SeatMapAdminEndpointTests
             problem.GetProperty("title").GetString().Should().Be("Validation");
             problem.GetProperty("errors").EnumerateObject().Select(p => p.Name).Should().Equal(field);
         }
+    });
+
+    // SME-QUERY-006
+    [Fact]
+    public Task GetDetail_WhenRowHasOrder_MarksOnlySeatsOfThatRowAsLocked() => WithFactoryAsync(async factory =>
+    {
+        var venueId = await SeedVenueAsync(factory, "Locked Flag Venue");
+        var seatMapId = await SeedSeatMapAsync(
+            factory, venueId, ("A", "1", "1"), ("A", "2", "1"), ("A", "3", "2"), ("A", "4", null), ("A", "5", null), ("B", "1", "1"));
+        var (organizer, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var eventId = await CreateEventAsync(organizer, venueId, seatMapId);
+        var ticketTypeId = await ReadCreatedIdAsync(await organizer.PostAsJsonAsync(
+            $"/api/admin/events/{eventId}/ticket-types", new CreateTicketTypeRequest("A", 500m)));
+        var anonymous = factory.CreateClient();
+        var eventSeats = (await anonymous.GetFromJsonAsync<List<EventSeatDto>>($"/api/events/{eventId}/seats"))!;
+        var (buyer, _) = await OrderDisplayTestData.CreateBuyerClientAsync(factory);
+        await ReadCreatedIdAsync(await buyer.PostAsJsonAsync("/api/orders", new PlaceOrderRequest(eventSeats
+            .Where(s => s.ZoneCode == "A" && s.SeatNumber is "1" or "4")
+            .Select(s => new PlaceOrderSelectionRequest(s.EventSeatId, ticketTypeId))
+            .ToList())));
+        var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+
+        var response = await admin.GetAsync($"{SeatMapsPath}/{seatMapId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var detail = await response.Content.ReadFromJsonAsync<JsonElement>();
+        detail.GetProperty("seats").EnumerateArray()
+            .Where(s => s.GetProperty("isRowLocked").GetBoolean())
+            .Select(s => $"{s.GetProperty("zoneCode").GetString()}-{s.GetProperty("seatNumber").GetString()}")
+            .Should().BeEquivalentTo("A-1", "A-2");
     });
 
     // SME-QUERY-002
@@ -294,9 +325,8 @@ public class SeatMapAdminEndpointTests
         await AssertProblemAsync(
             await ReplaceAsync(admin, seatMapId, new { version = 0, seats = new[] { Seat("A", "1"), Seat("A", "1") } }),
             HttpStatusCode.Conflict, "Conflict");
-        await AssertProblemAsync(
-            await ReplaceAsync(admin, usedId, new { version = 0, seats = new[] { Seat("B", "1") } }),
-            HttpStatusCode.Conflict, "Conflict");
+        var replaceUsed = await ReplaceAsync(admin, usedId, new { version = 0, seats = new[] { Seat("B", "1") } });
+        (await AssertProblemAsync(replaceUsed, HttpStatusCode.Conflict, "Conflict")).Should().Be("座位圖已有活動使用，只能設定排，或另建新座位圖。");
         await AssertProblemAsync(
             await ReplaceAsync(admin, Guid.NewGuid(), new { version = 0, seats = new[] { Seat("B", "1") } }),
             HttpStatusCode.NotFound, "NotFound");
@@ -357,9 +387,6 @@ public class SeatMapAdminEndpointTests
         var filledSeatId = before.Seats[1].Id;
 
         await AssertProblemAsync(
-            await FillRowsAsync(admin, seatMapId, new { version = 0, seats = new[] { Row(emptyRowSeatId, "1"), Row(filledSeatId, "3") } }),
-            HttpStatusCode.Conflict, "Conflict");
-        await AssertProblemAsync(
             await FillRowsAsync(admin, seatMapId, new { version = 0, seats = new[] { Row(emptyRowSeatId, "1"), Row(otherBefore.Seats[0].Id, "1") } }),
             HttpStatusCode.NotFound, "NotFound");
         var invalidBodies = new object[]
@@ -390,5 +417,50 @@ public class SeatMapAdminEndpointTests
         var after = await ReadSeatMapAsync(factory, seatMapId);
         after.Version.Should().Be(1);
         after.Seats.Select(s => s.Row).Should().Equal("1", "2");
+
+        // 沒有訂單的排可以改；版本過期時回 409（SME-CONCURRENCY-001）。
+        await AssertProblemAsync(
+            await FillRowsAsync(admin, seatMapId, new { version = 0, seats = new[] { Row(filledSeatId, "3") } }),
+            HttpStatusCode.Conflict, "Conflict");
+        await AssertProblemAsync(
+            await ReplaceAsync(admin, seatMapId, new { version = 0, seats = new[] { Seat("B", "1") } }),
+            HttpStatusCode.Conflict, "Conflict");
+        (await FillRowsAsync(admin, seatMapId, new { version = 1, seats = new[] { Row(filledSeatId, "3") } }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await ReadSeatMapAsync(factory, seatMapId)).Seats.Select(s => s.Row).Should().Equal("1", "3");
+    });
+
+    // SME-ROW-002、006；SME-AUDIT-002
+    [Fact]
+    public Task FillRows_WhenRowHasOrder_Returns409NamingRowAndKeepsOtherRowsEditable() => WithFactoryAsync(async factory =>
+    {
+        var venueId = await SeedVenueAsync(factory, "Locked Row Venue");
+        var seatMapId = await SeedSeatMapAsync(factory, venueId, ("A", "1", "1"), ("A", "2", "2"), ("A", "3", null));
+        var (organizer, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var eventId = await CreateEventAsync(organizer, venueId, seatMapId);
+        var ticketTypeId = await ReadCreatedIdAsync(await organizer.PostAsJsonAsync(
+            $"/api/admin/events/{eventId}/ticket-types", new CreateTicketTypeRequest("A", 500m)));
+        var anonymous = factory.CreateClient();
+        var soldSeat = (await anonymous.GetFromJsonAsync<List<EventSeatDto>>($"/api/events/{eventId}/seats"))!
+            .Single(s => s.SeatNumber == "1");
+        var (buyer, _) = await OrderDisplayTestData.CreateBuyerClientAsync(factory);
+        await ReadCreatedIdAsync(await buyer.PostAsJsonAsync(
+            "/api/orders", new PlaceOrderRequest([new PlaceOrderSelectionRequest(soldSeat.EventSeatId, ticketTypeId)])));
+        var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+        var before = await ReadSeatMapAsync(factory, seatMapId);
+
+        var rejected = await FillRowsAsync(
+            admin, seatMapId, new { version = 0, seats = new[] { Row(before.Seats[0].Id, "5"), Row(before.Seats[2].Id, "5") } });
+
+        (await AssertProblemAsync(rejected, HttpStatusCode.Conflict, "Conflict")).Should().Be("A 區第 1 排已有訂單，不能修改。");
+        (await ReadSeatMapAsync(factory, seatMapId)).Should().BeEquivalentTo(before);
+        (await QueryDatabaseAsync(factory, db => db.SeatMapRowChanges.CountAsync())).Should().Be(0);
+
+        var accepted = await FillRowsAsync(admin, seatMapId, new { version = 0, seats = new[] { Row(before.Seats[1].Id, "3") } });
+
+        accepted.StatusCode.Should().Be(HttpStatusCode.NoContent, await accepted.Content.ReadAsStringAsync());
+        (await anonymous.GetFromJsonAsync<List<EventSeatDto>>($"/api/events/{eventId}/seats"))!
+            .OrderBy(s => s.SeatNumber).Select(s => s.RowLabel).Should().Equal("1", "3", null);
+        (await QueryDatabaseAsync(factory, db => db.SeatMapRowChanges.CountAsync())).Should().Be(1);
     });
 }

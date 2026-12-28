@@ -525,6 +525,50 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.ToTable("SeatMaps", (string)null);
                 });
 
+            modelBuilder.Entity("ProjectC.Domain.Venues.SeatMapRowChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ChangedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ChangedByMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("NewRowLabel")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("PreviousRowLabel")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<Guid>("SeatMapId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SeatMapVersion")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<string[]>("SeatNumbers")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<string>("ZoneCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangedByMemberId");
+
+                    b.HasIndex("SeatMapId");
+
+                    b.ToTable("SeatMapRowChanges", (string)null);
+                });
+
             modelBuilder.Entity("ProjectC.Domain.Venues.Venue", b =>
                 {
                     b.Property<Guid>("Id")
@@ -705,6 +749,21 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.HasOne("ProjectC.Domain.Venues.Venue", null)
                         .WithMany()
                         .HasForeignKey("VenueId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectC.Domain.Venues.SeatMapRowChange", b =>
+                {
+                    b.HasOne("ProjectC.Domain.Members.Member", null)
+                        .WithMany()
+                        .HasForeignKey("ChangedByMemberId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectC.Domain.Venues.SeatMap", null)
+                        .WithMany()
+                        .HasForeignKey("SeatMapId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

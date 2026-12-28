@@ -12,4 +12,5 @@ public sealed record AdminSeatMapDetailDto(
     int Version,
     IReadOnlyList<AdminSeatDto> Seats);
 
-public sealed record AdminSeatDto(Guid Id, string ZoneCode, string SeatNumber, string? RowLabel);
+/// <summary><paramref name="IsRowLocked"/> 只供顯示，儲存時後端重新判斷。</summary>
+public sealed record AdminSeatDto(Guid Id, string ZoneCode, string SeatNumber, string? RowLabel, bool IsRowLocked);

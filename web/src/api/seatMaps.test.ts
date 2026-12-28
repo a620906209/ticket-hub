@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fillSeatMapRows, getAdminSeatMap, getAdminSeatMaps, replaceSeatMapSeats } from './seatMaps'
+import { updateSeatMapRows, getAdminSeatMap, getAdminSeatMaps, replaceSeatMapSeats } from './seatMaps'
 
 // 頁面測試只 mock 到 api 函式這一層，看不到實際送出的方法、路徑與 body
 describe('seatMaps api（seat-map-editing）', () => {
@@ -46,8 +46,8 @@ describe('seatMaps api（seat-map-editing）', () => {
     ])
   })
 
-  it('補排以 PATCH 送出版本與座位 Id', async () => {
-    await fillSeatMapRows('map-1', 0, [{ seatId: 'seat-1', rowLabel: '3' }])
+  it('設定排以 PATCH 送出版本與座位 Id', async () => {
+    await updateSeatMapRows('map-1', 0, [{ seatId: 'seat-1', rowLabel: '3' }])
 
     expect(sentRequests()).toEqual([
       { url: '/api/admin/seatmaps/map-1/rows', method: 'PATCH', body: { version: 0, seats: [{ seatId: 'seat-1', rowLabel: '3' }] } },

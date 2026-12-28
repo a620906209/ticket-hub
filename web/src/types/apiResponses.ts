@@ -275,8 +275,13 @@ export interface AdminSeatMapSummary {
   isUsedByEvents: boolean
 }
 
+export interface AdminSeat extends SeatDetail {
+  // 只供顯示，儲存時由後端重新判斷
+  isRowLocked: boolean
+}
+
 export interface AdminSeatMapDetail extends AdminSeatMapSummary {
   // 編輯請求須原樣帶回，用來偵測過期的編輯
   version: number
-  seats: SeatDetail[]
+  seats: AdminSeat[]
 }

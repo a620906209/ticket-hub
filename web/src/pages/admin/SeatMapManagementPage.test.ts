@@ -50,7 +50,7 @@ describe('SeatMapManagementPage 座位圖管理', () => {
     const cells = findRows(wrapper).map((row) => row.findAll('td').map((cell) => cell.text()))
     expect(cells).toEqual([
       ['大巨蛋', '座位圖 1（120 個座位）', '7', '未使用，可編輯', '編輯'],
-      ['小劇場', '座位圖 2（30 個座位）', '30', '活動使用中，只能補排', '編輯'],
+      ['小劇場', '座位圖 2（30 個座位）', '30', '活動使用中，只能設定排', '編輯'],
     ])
 
     await findRows(wrapper)[1].find('a').trigger('click')

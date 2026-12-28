@@ -13,6 +13,19 @@ public sealed class InterceptingEventRepository : IEventRepository
 
     private readonly IEventRepository _inner;
 
+    /// <summary>取座位圖的活動鎖之前執行，用來讓另一個交易恰好在此時提交（seat-map-row-correction SME-CONCURRENCY-006）。</summary>
+    public Func<Task>? BeforeTryLockAsync { get; init; }
+
+    public async Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+    {
+        if (BeforeTryLockAsync is not null)
+        {
+            await BeforeTryLockAsync();
+        }
+
+        return await _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+    }
+
     public InterceptingEventRepository(IEventRepository inner)
     {
         _inner = inner;

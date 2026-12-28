@@ -33,6 +33,9 @@ public interface IOrderRepository
 
     void Add(Order order);
 
+    /// <summary>以單一查詢取回指定座位圖中，曾出現在任一活動、任一狀態訂單明細的座位 Id（不重複）。</summary>
+    Task<IReadOnlyList<Guid>> GetSeatIdsWithOrdersAsync(Guid seatMapId, CancellationToken cancellationToken);
+
     /// <summary>
     /// 供銷售報表（sales-report）使用，回傳指定活動下已付款訂單的項目，依 <c>TicketTypeId</c> 分組彙總。
     /// <list type="bullet">

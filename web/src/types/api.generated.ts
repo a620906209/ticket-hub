@@ -1809,9 +1809,9 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["FillSeatMapRowsRequest"];
-                    "text/json": components["schemas"]["FillSeatMapRowsRequest"];
-                    "application/*+json": components["schemas"]["FillSeatMapRowsRequest"];
+                    "application/json": components["schemas"]["UpdateSeatMapRowsRequest"];
+                    "text/json": components["schemas"]["UpdateSeatMapRowsRequest"];
+                    "application/*+json": components["schemas"]["UpdateSeatMapRowsRequest"];
                 };
             };
             responses: {
@@ -1901,11 +1901,6 @@ export interface components {
         CreateVenueRequest: {
             name: string;
         };
-        FillSeatMapRowsRequest: {
-            /** Format: int32 */
-            version: null | number | string;
-            seats: null | components["schemas"]["SeatRowRequest"][];
-        };
         JoinPurchaseQueueRequest: {
             captchaToken: string;
             captchaAnswer: string;
@@ -1984,6 +1979,11 @@ export interface components {
         };
         UpdateMyProfileRequest: {
             displayName: string;
+        };
+        UpdateSeatMapRowsRequest: {
+            /** Format: int32 */
+            version: null | number | string;
+            seats: null | components["schemas"]["SeatRowRequest"][];
         };
     };
     responses: never;

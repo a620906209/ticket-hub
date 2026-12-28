@@ -55,7 +55,7 @@ public sealed class ReplaceSeatMapSeatsHandler
         var seatMapIdsInUse = await _eventRepository.GetSeatMapIdsInUseAsync([seatMapId], cancellationToken);
         if (seatMapIdsInUse.Count > 0)
         {
-            return Result.Failure(Error.Conflict("座位圖已有活動使用，只能補上空白的排，或另建新座位圖。"));
+            return Result.Failure(Error.Conflict("座位圖已有活動使用，只能設定排，或另建新座位圖。"));
         }
 
         // Validator 已拒絕 null 元素與 null 欄位。

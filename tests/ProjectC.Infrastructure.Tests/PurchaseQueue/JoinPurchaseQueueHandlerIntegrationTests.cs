@@ -45,6 +45,9 @@ public class JoinPurchaseQueueHandlerIntegrationTests
     /// 「交易前檢查」與「交易內鎖定」之間的交錯時機——比照 OrderServiceQueueModeLinearizationTests 的手法。</summary>
     private sealed class GetByIdInterceptingEventRepository : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 

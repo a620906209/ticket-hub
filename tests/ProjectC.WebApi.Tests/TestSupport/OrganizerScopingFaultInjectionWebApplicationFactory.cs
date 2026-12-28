@@ -74,6 +74,9 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
 
     private sealed class MissingEventRepository(IEventRepository inner, ConcurrentDictionary<Guid, byte> missingEventIds) : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 
@@ -158,6 +161,8 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
             => (await inner.GetSeatsByIdsAsync(seatIds, cancellationToken)).Where(s => !missingSeatIds.ContainsKey(s.Id)).ToList();
 
         public void Add(SeatMap seatMap) => inner.Add(seatMap);
+
+        public void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes) => inner.AddRowChanges(changes);
     }
 
     private sealed class MissingBuyerDisplayNameReader(IMemberDisplayNameReader inner, ConcurrentDictionary<Guid, byte> missingBuyerIds) : IMemberDisplayNameReader
@@ -191,6 +196,9 @@ public sealed class OrganizerScopingFaultInjectionWebApplicationFactory : Custom
         public Task ReloadAsync(Order order, CancellationToken cancellationToken) => inner.ReloadAsync(order, cancellationToken);
 
         public void Add(Order order) => inner.Add(order);
+
+        public Task<IReadOnlyList<Guid>> GetSeatIdsWithOrdersAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.GetSeatIdsWithOrdersAsync(seatMapId, cancellationToken);
 
         public Task<IReadOnlyList<OrderItemSalesGroup>> GetPaidItemSalesByEventIdAsync(Guid eventId, CancellationToken cancellationToken)
             => inner.GetPaidItemSalesByEventIdAsync(eventId, cancellationToken);

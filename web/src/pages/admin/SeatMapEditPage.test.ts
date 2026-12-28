@@ -9,26 +9,27 @@ import * as seatMapsApi from '../../api/seatMaps'
 import * as authApi from '../../api/auth'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
-import type { AdminSeatMapDetail, SeatDetail } from '../../types/apiResponses'
+import type { AdminSeat, AdminSeatMapDetail } from '../../types/apiResponses'
 
 vi.mock('../../api/seatMaps')
 vi.mock('../../api/auth')
 
 const UNUSED_TEXT = '目前沒有活動使用這張座位圖，可以修改分區、座號、排，也可以增刪座位。'
-const USED_TEXT = '已有活動使用這張座位圖，只能替沒有排的座位補上排，儲存後無法再修改。需要改分區、座號或座位時，請另建新座位圖。'
+const USED_TEXT = '已有活動使用這張座位圖，只能設定排；已有訂單的排不能修改。需要改分區、座號或座位時，請另建新座位圖。'
 const UNKNOWN_TEXT = '未收到儲存結果，變更可能已儲存。請重新載入確認；直接再存一次也不會重複套用。'
 
-const seat = (zoneCode: string, seatNumber: string, rowLabel: string | null = null): SeatDetail => ({
+const seat = (zoneCode: string, seatNumber: string, rowLabel: string | null = null, isRowLocked = false): AdminSeat => ({
   id: `${zoneCode}-${seatNumber}`,
   zoneCode,
   seatNumber,
   rowLabel,
+  isRowLocked,
 })
 
-const range = (zoneCode: string, from: number, to: number, rowLabel: string | null = null): SeatDetail[] =>
-  Array.from({ length: to - from + 1 }, (_, index) => seat(zoneCode, String(from + index), rowLabel))
+const range = (zoneCode: string, from: number, to: number, rowLabel: string | null = null, isRowLocked = false): AdminSeat[] =>
+  Array.from({ length: to - from + 1 }, (_, index) => seat(zoneCode, String(from + index), rowLabel, isRowLocked))
 
-function detail(seats: SeatDetail[], overrides: Partial<AdminSeatMapDetail> = {}): AdminSeatMapDetail {
+function detail(seats: AdminSeat[], overrides: Partial<AdminSeatMapDetail> = {}): AdminSeatMapDetail {
   return {
     id: 'map-1',
     venueId: 'venue-1',
@@ -43,7 +44,7 @@ function detail(seats: SeatDetail[], overrides: Partial<AdminSeatMapDetail> = {}
   }
 }
 
-const loadWith = (seats: SeatDetail[], overrides: Partial<AdminSeatMapDetail> = {}) =>
+const loadWith = (seats: AdminSeat[], overrides: Partial<AdminSeatMapDetail> = {}) =>
   vi.mocked(seatMapsApi.getAdminSeatMap).mockResolvedValue(detail(seats, overrides))
 
 const stub = defineComponent({ render: () => h('div') })
@@ -137,7 +138,7 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
       hasRegisteredRealName: false, realName: null, nationalIdLast4Masked: null }
     vi.mocked(seatMapsApi.getAdminSeatMap).mockReset()
     vi.mocked(seatMapsApi.replaceSeatMapSeats).mockReset().mockResolvedValue(undefined as never)
-    vi.mocked(seatMapsApi.fillSeatMapRows).mockReset().mockResolvedValue(undefined as never)
+    vi.mocked(seatMapsApi.updateSeatMapRows).mockReset().mockResolvedValue(undefined as never)
     vi.mocked(authApi.logout).mockReset().mockResolvedValue()
     confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
     accept()
@@ -161,8 +162,8 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     expect(deleteButton(wrapper, 'A-1').exists()).toBe(true)
   })
 
-  it('[AWU-SEATMAP-EDIT-002] 使用中的座位圖只能設定排與填沒有排的座位', async () => {
-    loadWith([seat('A', '1', '1'), seat('A', '2')], { isUsedByEvents: true })
+  it('[AWU-SEATMAP-EDIT-002] 使用中的座位圖只能設定沒有鎖住的座位的排', async () => {
+    loadWith([seat('A', '1', '1', true), seat('A', '2'), seat('A', '3', '5')], { isUsedByEvents: true })
 
     const wrapper = await openPage()
 
@@ -171,8 +172,12 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     for (const selector of ['.rename-section', '.delete-section', '.batch-section', 'button[data-seat]']) {
       expect(wrapper.find(selector).exists(), selector).toBe(false)
     }
-    expect(wrapper.findAll('.seat-table input').map((input) => [input.attributes('data-seat'), input.attributes('aria-label')])).toEqual([['A-2', '排']])
-    expect(findRows(wrapper)[0].text()).toContain('1')
+    expect(wrapper.findAll('.seat-table input').map((input) => [input.attributes('data-seat'), input.attributes('aria-label')])).toEqual([
+      ['A-2', '排'],
+      ['A-3', '排'],
+    ])
+    expect(findRows(wrapper)[0].findAll('td')[2].text()).toBe('1')
+    expect(findRows(wrapper).map((row) => row.text().includes('已有訂單'))).toEqual([true, false, false])
   })
 
   it('[AWU-SEATMAP-EDIT-003] 依每排座位數設定排，變更數為 45', async () => {
@@ -186,17 +191,29 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     expect(changeCount(wrapper)).toContain('45')
   })
 
-  it('[AWU-SEATMAP-EDIT-004] 使用中時套用前顯示設定與略過席數，已有排的不變', async () => {
-    loadWith([...range('A', 1, 2, '1'), ...range('A', 3, 10)], { isUsedByEvents: true })
+  it('[AWU-SEATMAP-EDIT-004] 使用中時套用前顯示設定、略過與改掉既有排的席數，鎖住的不變', async () => {
+    loadWith([...range('A', 1, 2, '1', true), ...range('A', 3, 4, '5'), seat('A', '5', '2'), ...range('A', 6, 10)], {
+      isUsedByEvents: true,
+    })
     const wrapper = await openPage()
 
     await fillRows(wrapper, { zone: 'A', start: 1, end: 10, rowLabel: '2' })
 
-    expect(wrapper.find('.rows-section').text()).toContain('將設定 8 席，略過 2 席')
+    expect(wrapper.find('.rows-section').text()).toContain('將設定 8 席，略過 2 席，其中 2 席會改掉既有的排')
     await click(wrapper, 'button.rows-apply')
-    expect(findRows(wrapper)[0].findAll('td')[2].text()).toBe('1')
-    expect(rowValues(wrapper, ['A-3', 'A-10'])).toEqual(['2', '2'])
-    expect(changeCount(wrapper)).toContain('8')
+    expect(findRows(wrapper).slice(0, 2).map((row) => row.findAll('td')[2].text())).toEqual(['1', '1'])
+    expect(rowValues(wrapper, ['A-3', 'A-5', 'A-10'])).toEqual(['2', '2', '2'])
+    expect(changeCount(wrapper)).toContain('7')
+  })
+
+  it('沒有座位會改掉既有排時，不顯示改掉的席數', async () => {
+    loadWith(range('A', 1, 3), { isUsedByEvents: true })
+    const wrapper = await openPage()
+
+    await fillRows(wrapper, { zone: 'A', start: 1, end: 3, rowLabel: '2' })
+
+    expect(wrapper.find('.rows-section').text()).toContain('將設定 3 席，略過 0 席')
+    expect(wrapper.find('.rows-section').text()).not.toContain('會改掉既有的排')
   })
 
   it('[AWU-SEATMAP-EDIT-005] 非整數座號不被批次設定，但可單獨設定', async () => {
@@ -254,31 +271,94 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     expect(seatMapsApi.replaceSeatMapSeats).not.toHaveBeenCalled()
   })
 
-  it('[AWU-SEATMAP-EDIT-008] 使用中時確認後只送出補上的排，取消時不送出', async () => {
-    loadWith(range('A', 1, 100), { isUsedByEvents: true })
+  it('[AWU-SEATMAP-EDIT-008] 使用中時確認後只送出排有變更的座位，取消時不送出', async () => {
+    const locked = range('A', 1, 2, '2', true)
+    loadWith([...locked, ...range('A', 3, 5, '5'), ...range('A', 6, 100)], { isUsedByEvents: true })
     const wrapper = await openPage()
-    await fillRows(wrapper, { zone: 'A', start: 1, end: 20, rowLabel: '1' })
+    await fillRows(wrapper, { zone: 'A', start: 6, end: 24, rowLabel: '1' })
     await click(wrapper, 'button.rows-apply')
+    await editSeat(wrapper, 'A-25', '排', ' 2 ')
+    await editSeat(wrapper, 'A-3', '排', '6')
+    await editSeat(wrapper, 'A-4', '排', '6')
+    await editSeat(wrapper, 'A-5', '排', '2')
 
     dismiss()
     await save(wrapper)
-    expect(confirmMessage()).toContain('20 席')
-    expect(confirmMessage()).toContain('儲存後無法再修改')
-    expect(seatMapsApi.fillSeatMapRows).not.toHaveBeenCalled()
-    expect(changeCount(wrapper)).toContain('20')
+    for (const text of ['補上 20 席', '改掉 3 席', '有訂單後就不能再改', '2 席改到已有訂單的排', '儲存後就不能再改']) {
+      expect(confirmMessage()).toContain(text)
+    }
+    expect(seatMapsApi.updateSeatMapRows).not.toHaveBeenCalled()
+    expect(changeCount(wrapper)).toContain('23')
 
     accept()
-    loadWith([...range('A', 1, 20, '1'), ...range('A', 21, 100)], { isUsedByEvents: true, version: 5 })
+    loadWith([...locked, ...range('A', 3, 100, '1')], { isUsedByEvents: true, version: 5 })
     await save(wrapper)
 
-    expect(seatMapsApi.fillSeatMapRows).toHaveBeenCalledTimes(1)
-    const [id, version, rows] = vi.mocked(seatMapsApi.fillSeatMapRows).mock.calls[0]
+    expect(seatMapsApi.updateSeatMapRows).toHaveBeenCalledTimes(1)
+    const [id, version, rows] = vi.mocked(seatMapsApi.updateSeatMapRows).mock.calls[0]
     expect([id, version]).toEqual(['map-1', 4])
-    expect(rows).toEqual(Array.from({ length: 20 }, (_, index) => ({ seatId: `A-${index + 1}`, rowLabel: '1' })))
+    expect(rows).toEqual([
+      { seatId: 'A-3', rowLabel: '6' },
+      { seatId: 'A-4', rowLabel: '6' },
+      { seatId: 'A-5', rowLabel: '2' },
+      ...Array.from({ length: 19 }, (_, index) => ({ seatId: `A-${index + 6}`, rowLabel: '1' })),
+      { seatId: 'A-25', rowLabel: '2' },
+    ])
     expect(seatMapsApi.replaceSeatMapSeats).not.toHaveBeenCalled()
     expect(seatMapsApi.getAdminSeatMap).toHaveBeenCalledTimes(2)
     expect(changeCount(wrapper)).toContain('0')
     expect(saveButton(wrapper).element.disabled).toBe(true)
+  })
+
+  it('[AWU-SEATMAP-EDIT-008] 排名稱只有大小寫或分區不同時，不算改到已有訂單的排', async () => {
+    loadWith([seat('A', '1', 'a', true), seat('A', '2'), seat('B', '1')], { isUsedByEvents: true })
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-2', '排', 'A')
+    await editSeat(wrapper, 'B-1', '排', 'a')
+
+    dismiss()
+    await save(wrapper)
+
+    expect(confirmMessage()).toContain('補上 2 席')
+    expect(confirmMessage()).not.toContain('改到已有訂單的排')
+  })
+
+  it('[AWU-SEATMAP-EDIT-023] 使用中時不能清除排，改填後可以儲存', async () => {
+    loadWith([seat('A', '1', '1')], { isUsedByEvents: true })
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '')
+
+    await save(wrapper)
+
+    expect(wrapper.find('.save-bar').text()).toContain('使用中的座位圖不能清除排')
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(seatMapsApi.updateSeatMapRows).not.toHaveBeenCalled()
+    expect(changeCount(wrapper)).toContain('1')
+
+    await editSeat(wrapper, 'A-1', '排', '3')
+    await save(wrapper)
+
+    expect(vi.mocked(seatMapsApi.updateSeatMapRows).mock.calls[0][2]).toEqual([{ seatId: 'A-1', rowLabel: '3' }])
+  })
+
+  it('[AWU-SEATMAP-EDIT-024] 儲存時該排已有訂單，重新載入後該排唯讀', async () => {
+    loadWith([seat('A', '1', '2')], { isUsedByEvents: true })
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '3')
+    vi.mocked(seatMapsApi.updateSeatMapRows).mockRejectedValue(new ApiError(409, { status: 409, detail: 'A 區第 2 排已有訂單，不能修改。' }))
+
+    await save(wrapper)
+
+    expect(wrapper.text()).toContain('A 區第 2 排已有訂單，不能修改。')
+    expect(rowValues(wrapper, ['A-1'])).toEqual(['3'])
+
+    loadWith([seat('A', '1', '2', true)], { isUsedByEvents: true })
+    await click(wrapper, 'button.seatmap-reload')
+
+    expect(rowInput(wrapper, 'A-1', '排').exists()).toBe(false)
+    expect(findRows(wrapper)[0].findAll('td')[2].text()).toBe('2')
+    expect(findRows(wrapper)[0].text()).toContain('已有訂單')
+    expect(changeCount(wrapper)).toContain('0')
   })
 
   it('[AWU-SEATMAP-EDIT-009] 409 顯示原因並保留變更，確認重新載入後顯示最新內容', async () => {
@@ -479,7 +559,7 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     expect(saveButton(wrapper).element.disabled).toBe(true)
     await save(wrapper)
     expect(seatMapsApi.replaceSeatMapSeats).not.toHaveBeenCalled()
-    expect(seatMapsApi.fillSeatMapRows).not.toHaveBeenCalled()
+    expect(seatMapsApi.updateSeatMapRows).not.toHaveBeenCalled()
   })
 
   it('[AWU-SEATMAP-EDIT-018] 修改後可儲存，改回原值後再次停用', async () => {
@@ -630,8 +710,8 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     ])
   })
 
-  it('[AWU-SEATMAP-EDIT-022] 使用中時分組計入已有排的座位', async () => {
-    loadWith([...range('A', 1, 2, '1'), ...range('A', 3, 10)], { isUsedByEvents: true })
+  it('[AWU-SEATMAP-EDIT-022] 使用中時分組計入鎖住的座位', async () => {
+    loadWith([...range('A', 1, 2, '1', true), ...range('A', 3, 10)], { isUsedByEvents: true })
     const wrapper = await openPage()
 
     await fillRows(wrapper, { zone: 'A', start: 1, end: 10, mode: 'perRow', seatsPerRow: 5, firstRow: 1 })

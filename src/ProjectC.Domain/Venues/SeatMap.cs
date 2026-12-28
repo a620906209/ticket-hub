@@ -67,8 +67,12 @@ public sealed class SeatMap
         Version++;
     }
 
-    /// <summary>替沒有排的座位補上排。只改排，已有活動使用的座位圖也可呼叫。</summary>
-    public void FillRows(IReadOnlyCollection<SeatRowAssignment> assignments)
+    /// <summary>
+    /// 設定座位的排（補上或改掉），回傳修改紀錄。只改排，已有活動使用的座位圖也可呼叫；
+    /// 該排是否已有訂單需跨 Entity 查詢，由呼叫端判斷。
+    /// </summary>
+    public IReadOnlyList<SeatMapRowChange> UpdateRows(
+        IReadOnlyCollection<SeatRowAssignment> assignments, Guid changedByMemberId, DateTime changedAtUtc)
     {
         var seatsById = _seats.ToDictionary(s => s.Id);
         var rowsBySeat = new Dictionary<Seat, string>(assignments.Count);
@@ -77,18 +81,33 @@ public sealed class SeatMap
             EnsureValidRowLabel(assignment.RowLabel, nameof(assignments));
             if (!seatsById.TryGetValue(assignment.SeatId, out var seat))
                 throw new InvalidOperationException($"Seat '{assignment.SeatId}' does not belong to this seat map.");
-            if (seat.RowLabel is not null)
-                throw new InvalidOperationException($"Seat '{assignment.SeatId}' already has a row.");
             if (!rowsBySeat.TryAdd(seat, assignment.RowLabel))
                 throw new InvalidOperationException($"Seat '{assignment.SeatId}' is duplicated.");
         }
+
+        var version = Version + 1;
+        // 分組須在改排之前：修改前的排取自座位目前的值。
+        var changes = rowsBySeat
+            .GroupBy(pair => (pair.Key.ZoneCode, PreviousRowLabel: pair.Key.RowLabel, NewRowLabel: pair.Value))
+            .Select(group => new SeatMapRowChange(
+                Guid.NewGuid(),
+                Id,
+                version,
+                group.Key.ZoneCode,
+                group.Key.PreviousRowLabel,
+                group.Key.NewRowLabel,
+                group.Select(pair => pair.Key.SeatNumber).Order(StringComparer.Ordinal).ToArray(),
+                changedByMemberId,
+                changedAtUtc))
+            .ToList();
 
         foreach (var (seat, rowLabel) in rowsBySeat)
         {
             seat.SetRowLabel(rowLabel);
         }
 
-        Version++;
+        Version = version;
+        return changes;
     }
 
     private static void EnsureValidRowLabel(string rowLabel, string parameterName)

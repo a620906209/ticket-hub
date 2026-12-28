@@ -30,4 +30,7 @@ public interface ISeatMapRepository
     Task<int?> GetVersionForShareAsync(Guid seatMapId, CancellationToken cancellationToken);
 
     void Add(SeatMap seatMap);
+
+    /// <summary>加入排的修改紀錄，與座位圖的修改在同一交易提交；不提供修改或刪除。</summary>
+    void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes);
 }

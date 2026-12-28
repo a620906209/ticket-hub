@@ -15,6 +15,7 @@ const ORGANIZER_ID = '00000000-0000-0000-0000-000000000001'
 const EVENT_ID = '00000000-0000-0000-0000-000000000002'
 export const SEAT_MAP_ID = '00000000-0000-0000-0000-000000000003'
 export const LARGE_SEAT_COUNT = 50_000
+export const USED_SEAT_MAP_ID = '00000000-0000-0000-0000-000000000004'
 
 export const LONG_DISPLAY_NAME = '會'.repeat(15) + 'ABCDEFGHIJKLMNO'
 const POSTER_ORIGIN = 'https://posters.example.test/'
@@ -86,8 +87,21 @@ function buildSeatMapDetail(): AdminSeatMapDetail {
     zoneCode: 'A',
     seatNumber: String(index + 1),
     rowLabel: null,
+    isRowLocked: false,
   }))
   return { ...seatMap, version: 1, seats }
+}
+
+// 超過一頁座位表才會出現分頁；前 20 席是已有訂單的第 1 排，其餘還沒有排
+function buildUsedSeatMapDetail(): AdminSeatMapDetail {
+  const seats = Array.from({ length: 150 }, (_, index) => ({
+    id: `00000000-0000-0000-0002-${String(index).padStart(12, '0')}`,
+    zoneCode: 'A',
+    seatNumber: String(index + 1),
+    rowLabel: index < 20 ? '1' : null,
+    isRowLocked: index < 20,
+  }))
+  return { ...seatMap, id: USED_SEAT_MAP_ID, seatCount: 150, seatsWithoutRowCount: 130, isUsedByEvents: true, version: 1, seats }
 }
 
 // totalCount 大於一頁，分頁元件才會出現在量測範圍內
@@ -155,6 +169,7 @@ export const test = base.extend<Fixtures>({
         'GET /api/admin/posters': () => toFirstPage(poster),
         'GET /api/admin/seatmaps': () => toFirstPage(seatMap),
         [`GET /api/admin/seatmaps/${SEAT_MAP_ID}`]: buildSeatMapDetail,
+        [`GET /api/admin/seatmaps/${USED_SEAT_MAP_ID}`]: buildUsedSeatMapDetail,
         [`PATCH /api/admin/posters/${EVENT_ID}/take-down`]: () => null,
       }
       await page.addInitScript((token) => localStorage.setItem('ticketing.refreshToken', token), tokens.refreshToken)

@@ -78,6 +78,20 @@ public sealed class FakeOrderRepository : IOrderRepository
 
     public void Add(Order order) => Data.Add(order);
 
+    // Order 只以 EventSeatId 參照座位，假物件無法 join；由測試直接指定有訂單的座位 Id。
+    public HashSet<Guid> SeatIdsWithOrders { get; } = new();
+    public int GetSeatIdsWithOrdersCallCount { get; private set; }
+    public Guid? LastGetSeatIdsWithOrdersSeatMapId { get; private set; }
+    public CancellationToken? LastGetSeatIdsWithOrdersToken { get; private set; }
+
+    public Task<IReadOnlyList<Guid>> GetSeatIdsWithOrdersAsync(Guid seatMapId, CancellationToken cancellationToken)
+    {
+        GetSeatIdsWithOrdersCallCount++;
+        LastGetSeatIdsWithOrdersSeatMapId = seatMapId;
+        LastGetSeatIdsWithOrdersToken = cancellationToken;
+        return Task.FromResult<IReadOnlyList<Guid>>(SeatIdsWithOrders.ToList());
+    }
+
     // OrderItem 的公開建構子要求 TicketTypeId 為非 null Guid，無法透過正常 Domain API 從 Data 反推出
     // TicketTypeId = null 或指向其他活動票種的分組；這個方法不嘗試從 Data 推導，改由測試直接設定要回傳的
     // 投影結果（design.md 決策 8），資料庫端真正的分組行為交給 Infrastructure Testcontainers 整合測試驗證。

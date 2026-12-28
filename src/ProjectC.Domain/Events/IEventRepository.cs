@@ -22,6 +22,10 @@ public interface IEventRepository
     /// 空清單直接回傳空清單。</summary>
     Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken);
 
+    /// <summary>以 FOR NO KEY UPDATE NOWAIT 鎖住使用該座位圖的全部活動，MUST 在進行中的交易內呼叫。
+    /// 任一列已被其他交易鎖定時不等待、回傳 false，此時交易已失敗，呼叫端只能回滾。</summary>
+    Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken);
+
     void Add(Event @event);
 
     /// <summary>將既有活動標記為已修改，供 <c>SetEventQueueModeHandler</c> 之類的一般欄位更新使用。</summary>

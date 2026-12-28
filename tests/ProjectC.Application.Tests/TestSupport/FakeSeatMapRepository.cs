@@ -72,4 +72,8 @@ public sealed class FakeSeatMapRepository : ISeatMapRepository
     }
 
     public void Add(SeatMap seatMap) => Data.Add(seatMap);
+
+    public List<SeatMapRowChange> AddedRowChanges { get; } = new();
+
+    public void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes) => AddedRowChanges.AddRange(changes);
 }

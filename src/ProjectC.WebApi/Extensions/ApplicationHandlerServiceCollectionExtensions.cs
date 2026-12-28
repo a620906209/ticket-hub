@@ -42,7 +42,7 @@ using ProjectC.Application.Venues.CreateVenue;
 using ProjectC.Application.Venues.GetSeatMapById;
 using ProjectC.Application.Venues.GetVenueById;
 using ProjectC.Application.Venues.GetVenues;
-using ProjectC.Application.Venues.FillSeatMapRows;
+using ProjectC.Application.Venues.UpdateSeatMapRows;
 using ProjectC.Application.Venues.GetAdminSeatMapDetail;
 using ProjectC.Application.Venues.GetAdminSeatMaps;
 using ProjectC.Application.Venues.ReplaceSeatMapSeats;
@@ -97,7 +97,7 @@ public static class ApplicationHandlerServiceCollectionExtensions
         services.AddScoped<GetAdminSeatMapsHandler>();
         services.AddScoped<GetAdminSeatMapDetailHandler>();
         services.AddScoped<ReplaceSeatMapSeatsHandler>();
-        services.AddScoped<FillSeatMapRowsHandler>();
+        services.AddScoped<UpdateSeatMapRowsHandler>();
 
         services.AddScoped<RegisterMemberHandler>();
         services.AddScoped<GetMyProfileHandler>();

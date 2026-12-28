@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ProjectC.Application.Common.Paging;
-using ProjectC.Application.Venues.FillSeatMapRows;
+using ProjectC.Application.Venues.UpdateSeatMapRows;
 using ProjectC.Application.Venues.GetAdminSeatMapDetail;
 using ProjectC.Application.Venues.GetAdminSeatMaps;
 using ProjectC.Application.Venues.ReplaceSeatMapSeats;
@@ -18,18 +18,18 @@ public class SeatMapsController : ControllerBase
     private readonly GetAdminSeatMapsHandler _getAdminSeatMapsHandler;
     private readonly GetAdminSeatMapDetailHandler _getAdminSeatMapDetailHandler;
     private readonly ReplaceSeatMapSeatsHandler _replaceSeatMapSeatsHandler;
-    private readonly FillSeatMapRowsHandler _fillSeatMapRowsHandler;
+    private readonly UpdateSeatMapRowsHandler _updateSeatMapRowsHandler;
 
     public SeatMapsController(
         GetAdminSeatMapsHandler getAdminSeatMapsHandler,
         GetAdminSeatMapDetailHandler getAdminSeatMapDetailHandler,
         ReplaceSeatMapSeatsHandler replaceSeatMapSeatsHandler,
-        FillSeatMapRowsHandler fillSeatMapRowsHandler)
+        UpdateSeatMapRowsHandler updateSeatMapRowsHandler)
     {
         _getAdminSeatMapsHandler = getAdminSeatMapsHandler;
         _getAdminSeatMapDetailHandler = getAdminSeatMapDetailHandler;
         _replaceSeatMapSeatsHandler = replaceSeatMapSeatsHandler;
-        _fillSeatMapRowsHandler = fillSeatMapRowsHandler;
+        _updateSeatMapRowsHandler = updateSeatMapRowsHandler;
     }
 
     [HttpGet]
@@ -60,9 +60,9 @@ public class SeatMapsController : ControllerBase
 
     [HttpPatch("{seatMapId:guid}/rows")]
     [RequestSizeLimit(RequestBodyLimits.CreateSeatMapBytes)]
-    public async Task<IActionResult> FillRows(Guid seatMapId, FillSeatMapRowsRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> UpdateRows(Guid seatMapId, UpdateSeatMapRowsRequest request, CancellationToken cancellationToken)
     {
-        var result = await _fillSeatMapRowsHandler.HandleAsync(seatMapId, User.GetMemberId(), request, cancellationToken);
+        var result = await _updateSeatMapRowsHandler.HandleAsync(seatMapId, User.GetMemberId(), request, cancellationToken);
         return result.ToActionResult();
     }
 }

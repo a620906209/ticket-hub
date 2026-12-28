@@ -60,12 +60,12 @@ public class SeatMapEditingPersistenceTests
 
     // 對應 AC: SME-ROW-001
     [Fact]
-    public async Task FillRows_WhenSaved_ReloadsWithRowsAndUnchangedSeats()
+    public async Task UpdateRows_WhenSaved_ReloadsWithRowsAndUnchangedSeats()
     {
         var seatMapId = await SeedSeatMapAsync(("A", "1", null), ("A", "2", null));
         var before = (await ReadSeatMapAsync(seatMapId)).Seats.OrderBy(s => s.SeatNumber).ToList();
 
-        await EditAsync(seatMapId, m => m.FillRows([new(before[0].Id, "1")]));
+        await EditAsync(seatMapId, m => m.UpdateRows([new(before[0].Id, "1")], Guid.NewGuid(), DateTime.UtcNow));
 
         var reloaded = await ReadSeatMapAsync(seatMapId);
         var after = reloaded.Seats.OrderBy(s => s.SeatNumber).ToList();
