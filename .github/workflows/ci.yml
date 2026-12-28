@@ -58,7 +58,7 @@ jobs:
       - run: npx --yes @fission-ai/openspec@1.14.1 validate --all --no-interactive
 
   frontend:
-    name: Frontend (lint + Vitest + build)
+    name: Frontend (lint + Vitest + build + browser layout)
     # 理由同 backend。
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -80,6 +80,9 @@ jobs:
       - run: npm run test
       # build 包含 vue-tsc 型別檢查。
       - run: npm run build
+      # --with-deps 一併安裝系統函式庫與中文字型；沒有中文字型時量到的文字寬度不準。
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:browser
 
   docs:
     name: Docs path references

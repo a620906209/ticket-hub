@@ -193,7 +193,9 @@ docker compose exec api dotnet test
 docker compose exec web npm run test
 ```
 
-GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push 到 master 與 PR 時自動執行同一組後端測試，以及前端 lint、Vitest、build。
+版面測試（Playwright，真實 Chromium、後端 API 以假資料代替）在本機執行，方式見 [`web/README.md`](web/README.md) 的「測試」。
+
+GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push 到 master 與 PR 時自動執行同一組後端測試，以及前端 lint、Vitest、build、版面測試。
 
 ## 6. 開發流程：Spec-First + AI 協作
 
