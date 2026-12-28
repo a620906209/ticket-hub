@@ -703,6 +703,9 @@ public class PurchaseQueueMirrorReconciliationTests : IClassFixture<CustomWebApp
 
     private sealed class ThrowingForEventEventRepository : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 
@@ -889,6 +892,9 @@ public class PurchaseQueueMirrorReconciliationTests : IClassFixture<CustomWebApp
     /// IsQueueModeEnabled 的活動數量影響，Postgres 掃描順序不保證、也不需要保證）。</summary>
     private sealed class CancelOnTargetEventGetForUpdateEventRepository : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 

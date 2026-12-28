@@ -383,6 +383,8 @@ public class GetMyOrderDetailHandlerTests
             => throw new OperationCanceledException();
 
         public void Add(SeatMap seatMap) => throw new NotSupportedException();
+
+        public void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes) => throw new NotSupportedException();
     }
 
     // 既有 Fake 依傳入 Id 過濾，做不出「筆數相同但 Id 不同」的回傳；以 decorator 把指定 Id 換成無關的座位。
@@ -409,6 +411,8 @@ public class GetMyOrderDetailHandlerTests
             => (await inner.GetSeatsByIdsAsync(seatIds, cancellationToken)).Where(s => s.Id != removedSeatId).Append(extraSeat).ToList();
 
         public void Add(SeatMap seatMap) => inner.Add(seatMap);
+
+        public void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes) => inner.AddRowChanges(changes);
     }
 
     private sealed class SubstitutingEventSeatRepository(IEventSeatRepository inner, Guid removedEventSeatId, EventSeat extraEventSeat) : IEventSeatRepository

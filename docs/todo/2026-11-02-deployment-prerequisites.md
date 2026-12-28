@@ -109,3 +109,29 @@
 **舊版實例全部停止後才可使用「座位圖管理」的編輯功能。** 舊版建立活動時不檢查座位圖版本，若同時有人編輯同一張座位圖，可能建出缺少座位的活動，且沒有自動補救方式。
 
 回滾：部署上一版即可，不需要退回 migration；已補上的排仍會顯示。回滾期間同樣不可編輯（舊版沒有編輯端點）。
+
+## 使用中座位圖改排的升版、回滾與維運（2026-12-28，seat-map-row-correction）
+
+升版順序：先套用 migration `AddSeatMapRowChanges`（只新增資料表 `SeatMapRowChanges`，舊版可繼續運作），再部署新版。順序相反時，新版的排端點（`PATCH /api/admin/seatmaps/{seatMapId}/rows`）會因資料表不存在而回 `500`，不會部分寫入。
+
+回滾：部署前一版即可，不需要退回 migration；已修改的排與紀錄保留。舊版（含滾動升級期間的舊版實例）的排端點只能補空白的排，且不寫入紀錄表，只留日誌。
+
+### 查詢修改紀錄
+
+沒有查詢端點或畫面，由維運直接查資料庫（psql 變數須以 stdin 或互動模式執行，`-c` 不會代換變數）：
+
+```sql
+SELECT "ChangedAtUtc", "SeatMapVersion", "ChangedByMemberId", "ZoneCode",
+       "PreviousRowLabel", "NewRowLabel", "SeatNumbers"
+FROM "SeatMapRowChanges"
+WHERE "SeatMapId" = :'seat_map_id'
+ORDER BY "SeatMapVersion", "ZoneCode", "NewRowLabel";
+```
+
+`PreviousRowLabel` 為 null 表示原本沒有排。整張修改（`PUT …/seats`，只限沒有活動使用的座位圖）不寫入此表。
+
+### 使用限制
+
+- 開賣期間不要修改既有的排（補空白的排不受限）：改掉既有的排會鎖住使用該座位圖的全部活動，修改提交前這些活動的下單、加入排隊、排隊入場等都會等待；大量修改時等待中的下單可能占滿連線池而影響整個網站，超過資料庫指令逾時的下單回 `503`。
+- 取不到活動鎖時排端點立即回 `409`，請管理員稍後再試；此時 EF Core 可能同時以 Error 層級記錄指令失敗（`55P03`），屬預期行為，不是故障。
+- `SeatMapRowChanges` 沒有清理機制，排端點也沒有限流（僅限 `Admin`），資料表會持續成長。

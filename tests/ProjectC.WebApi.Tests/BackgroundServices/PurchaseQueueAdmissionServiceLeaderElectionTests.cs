@@ -654,6 +654,9 @@ public class PurchaseQueueAdmissionServiceLeaderElectionTests : IClassFixture<Cu
 
     private sealed class BlockingEventRepository : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 

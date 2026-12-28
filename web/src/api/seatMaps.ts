@@ -19,6 +19,6 @@ export function replaceSeatMapSeats(seatMapId: string, version: number, seats: S
   return authorizedRequest(`/admin/seatmaps/${seatMapId}/seats`, { method: 'PUT', body: { version, seats } })
 }
 
-export function fillSeatMapRows(seatMapId: string, version: number, seats: SeatRowInput[]): Promise<void> {
+export function updateSeatMapRows(seatMapId: string, version: number, seats: SeatRowInput[]): Promise<void> {
   return authorizedRequest(`/admin/seatmaps/${seatMapId}/rows`, { method: 'PATCH', body: { version, seats } })
 }

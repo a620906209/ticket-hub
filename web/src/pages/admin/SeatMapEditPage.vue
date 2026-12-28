@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import SeatMapBulkEditPanel from './SeatMapBulkEditPanel.vue'
 import SeatMapSeatTable from './SeatMapSeatTable.vue'
-import { fillSeatMapRows, getAdminSeatMap, replaceSeatMapSeats } from '../../api/seatMaps'
+import { updateSeatMapRows, getAdminSeatMap, replaceSeatMapSeats } from '../../api/seatMaps'
 import { ApiError } from '../../api/httpClient'
 import { useAuthStore } from '../../stores/auth'
 import { useRetryFocus } from '../../composables/useRetryFocus'
@@ -15,13 +15,14 @@ import {
   createDraft,
   getSaveError,
   summarizeChanges,
-  toFilledRows,
+  summarizeRowChanges,
+  toChangedRows,
   toReplaceSeats,
   type SeatMapDraft,
 } from '../../utils/seatMapEdit'
 
 const UNUSED_RULE = '目前沒有活動使用這張座位圖，可以修改分區、座號、排，也可以增刪座位。'
-const USED_RULE = '已有活動使用這張座位圖，只能替沒有排的座位補上排，儲存後無法再修改。需要改分區、座號或座位時，請另建新座位圖。'
+const USED_RULE = '已有活動使用這張座位圖，只能設定排；已有訂單的排不能修改。需要改分區、座號或座位時，請另建新座位圖。'
 const UNKNOWN_RESULT = '未收到儲存結果，變更可能已儲存。請重新載入確認；直接再存一次也不會重複套用。'
 
 const route = useRoute()
@@ -98,7 +99,10 @@ async function isAccepted(message: string, title: string, confirmButtonText: str
 
 function describeChanges(isUsedByEvents: boolean, current: SeatMapDraft): string {
   if (isUsedByEvents) {
-    return `將為 ${toFilledRows(current).length.toLocaleString('en-US')} 席補上排。儲存後無法再修改，確定要儲存嗎？`
+    const { filled, changed, movedIntoLocked } = summarizeRowChanges(current)
+    const [f, c, l] = [filled, changed, movedIntoLocked].map((count) => count.toLocaleString('en-US'))
+    const lockedNote = movedIntoLocked > 0 ? `其中 ${l} 席改到已有訂單的排，儲存後就不能再改。` : ''
+    return `將補上 ${f} 席的排、改掉 ${c} 席既有的排。某一排有訂單後就不能再改。${lockedNote}確定要儲存嗎？`
   }
   const { added, modified, removed } = summary.value
   const [a, m, r] = [added, modified, removed].map((count) => count.toLocaleString('en-US'))
@@ -135,7 +139,7 @@ async function save(): Promise<void> {
   isSaving.value = true
   try {
     if (loaded.isUsedByEvents) {
-      await fillSeatMapRows(loaded.id, loaded.version, toFilledRows(current))
+      await updateSeatMapRows(loaded.id, loaded.version, toChangedRows(current))
     } else {
       await replaceSeatMapSeats(loaded.id, loaded.version, toReplaceSeats(current))
     }

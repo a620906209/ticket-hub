@@ -12,7 +12,7 @@ namespace ProjectC.Application.Tests.Venues;
 public class ReplaceSeatMapSeatsHandlerTests
 {
     private const string VersionMessage = "座位圖已被修改，請重新載入。";
-    private const string InUseMessage = "座位圖已有活動使用，只能補上空白的排，或另建新座位圖。";
+    private const string InUseMessage = "座位圖已有活動使用，只能設定排，或另建新座位圖。";
     private const string DuplicateMessage = "座位清單中有重複的分區代碼與座位編號。";
 
     private readonly FakeSeatMapRepository _seatMapRepository = new();

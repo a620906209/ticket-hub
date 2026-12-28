@@ -129,13 +129,17 @@ public class SeatMapTests
         AssertUnchanged(seatMap, ("C", "9", null));
     }
 
+    private static readonly Guid RowOperatorId = Guid.NewGuid();
+    private static readonly DateTime RowChangedAtUtc = new(2026, 12, 28, 3, 0, 0, DateTimeKind.Utc);
+
+    // SME-ROW-001、005
     [Fact]
-    public void FillRows_WhenSeatsHaveNoRow_SetsOnlyThoseRowsAndBumpsVersion()
+    public void UpdateRows_WhenSeatsHaveNoRow_SetsOnlyThoseRowsAndBumpsVersion()
     {
         var seatMap = CreateSeatMap(("A", "1", null), ("A", "2", null), ("A", "3", null));
         var ids = seatMap.Seats.Select(s => s.Id).ToList();
 
-        seatMap.FillRows([new(FindSeat(seatMap, "A", "1").Id, "1"), new(FindSeat(seatMap, "A", "2").Id, "1234567890")]);
+        UpdateRows(seatMap, (("A", "1"), "1"), (("A", "2"), "1234567890"));
 
         seatMap.Seats.Select(s => (s.ZoneCode, s.SeatNumber, s.RowLabel)).Should()
             .BeEquivalentTo([("A", "1", (string?)"1"), ("A", "2", "1234567890"), ("A", "3", null)]);
@@ -143,38 +147,84 @@ public class SeatMapTests
         seatMap.Version.Should().Be(1);
     }
 
+    // 「該排是否已有訂單」跨 Entity，由 Application 判斷；Domain 本身不限制已有排的座位。
     [Fact]
-    public void FillRows_WhenAnySeatAlreadyHasRow_ThrowsAndKeepsContent()
+    public void UpdateRows_WhenSeatAlreadyHasRow_ChangesIt()
     {
         var seatMap = CreateSeatMap(("A", "1", null), ("A", "2", "2"));
 
-        var act = () => seatMap.FillRows([new(FindSeat(seatMap, "A", "1").Id, "1"), new(FindSeat(seatMap, "A", "2").Id, "1")]);
+        UpdateRows(seatMap, (("A", "1"), "1"), (("A", "2"), "3"));
 
-        act.Should().Throw<InvalidOperationException>();
-        AssertUnchanged(seatMap, ("A", "1", null), ("A", "2", "2"));
+        seatMap.Seats.Select(s => (s.SeatNumber, s.RowLabel)).Should().BeEquivalentTo([("1", (string?)"1"), ("2", "3")]);
+        seatMap.Version.Should().Be(1);
+    }
+
+    // SME-ROW-009（Domain 部分）
+    [Fact]
+    public void UpdateRows_WhenRowIsUnchanged_StillBumpsVersionAndRecordsChange()
+    {
+        var seatMap = CreateSeatMap(("A", "2", "2"));
+
+        var changes = UpdateRows(seatMap, (("A", "2"), "2"));
+
+        seatMap.Version.Should().Be(1);
+        changes.Select(c => (c.PreviousRowLabel, c.NewRowLabel)).Should().Equal(("2", "2"));
+    }
+
+    // SME-AUDIT-001
+    [Fact]
+    public void UpdateRows_ReturnsChangesMergedByZoneAndPreviousAndNewRow()
+    {
+        var seatMap = CreateSeatMap(("A", "1", null), ("A", "2", null), ("A", "3", "2"), ("B", "1", null), ("B", "2", null));
+
+        var changes = UpdateRows(
+            seatMap, (("A", "2"), "1"), (("A", "1"), "1"), (("A", "3"), "1"), (("B", "1"), "1"), (("B", "2"), "5"));
+
+        changes.Should().HaveCount(4).And.OnlyContain(c =>
+            c.SeatMapId == seatMap.Id && c.SeatMapVersion == 1 && c.ChangedByMemberId == RowOperatorId && c.ChangedAtUtc == RowChangedAtUtc);
+        changes.Select(c => c.Id).Should().OnlyHaveUniqueItems().And.NotContain(Guid.Empty);
+        changes.Select(c => (c.ZoneCode, c.PreviousRowLabel, c.NewRowLabel, string.Join(",", c.SeatNumbers))).Should().BeEquivalentTo(
+        [
+            ("A", (string?)null, "1", "1,2"),
+            ("A", "2", "1", "3"),
+            ("B", null, "1", "1"),
+            ("B", null, "5", "2"),
+        ]);
     }
 
     [Fact]
-    public void FillRows_WhenSeatIsNotInThisSeatMap_ThrowsAndKeepsContent()
+    public void UpdateRows_WhenRowsOrZonesDifferOnlyInCase_RecordsThemSeparately()
     {
-        var seatMap = CreateSeatMap(("A", "1", null));
+        var seatMap = CreateSeatMap(("A", "1", "a"), ("A", "2", "A"), ("a", "3", "a"));
 
-        var act = () => seatMap.FillRows([new(FindSeat(seatMap, "A", "1").Id, "1"), new(Guid.NewGuid(), "1")]);
+        var changes = UpdateRows(seatMap, (("A", "1"), "x"), (("A", "2"), "x"), (("a", "3"), "x"));
 
-        act.Should().Throw<InvalidOperationException>();
-        AssertUnchanged(seatMap, ("A", "1", null));
+        changes.Select(c => (c.ZoneCode, c.PreviousRowLabel, string.Join(",", c.SeatNumbers))).Should()
+            .BeEquivalentTo([("A", (string?)"a", "1"), ("A", "A", "2"), ("a", "a", "3")]);
     }
 
     [Fact]
-    public void FillRows_WhenSameSeatAppearsTwice_ThrowsAndKeepsContent()
+    public void UpdateRows_WhenSeatIsNotInThisSeatMap_ThrowsAndKeepsContent()
     {
-        var seatMap = CreateSeatMap(("A", "1", null));
+        var seatMap = CreateSeatMap(("A", "1", "1"));
+
+        var act = () => seatMap.UpdateRows(
+            [new(FindSeat(seatMap, "A", "1").Id, "2"), new(Guid.NewGuid(), "1")], RowOperatorId, RowChangedAtUtc);
+
+        act.Should().Throw<InvalidOperationException>();
+        AssertUnchanged(seatMap, ("A", "1", "1"));
+    }
+
+    [Fact]
+    public void UpdateRows_WhenSameSeatAppearsTwice_ThrowsAndKeepsContent()
+    {
+        var seatMap = CreateSeatMap(("A", "1", "1"));
         var seatId = FindSeat(seatMap, "A", "1").Id;
 
-        var act = () => seatMap.FillRows([new(seatId, "1"), new(seatId, "2")]);
+        var act = () => seatMap.UpdateRows([new(seatId, "2"), new(seatId, "3")], RowOperatorId, RowChangedAtUtc);
 
         act.Should().Throw<InvalidOperationException>();
-        AssertUnchanged(seatMap, ("A", "1", null));
+        AssertUnchanged(seatMap, ("A", "1", "1"));
     }
 
     [Theory]
@@ -182,15 +232,23 @@ public class SeatMapTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("12345678901")]
-    public void FillRows_WhenRowIsBlankOrTooLong_ThrowsAndKeepsContent(string? rowLabel)
+    public void UpdateRows_WhenRowIsBlankOrTooLong_ThrowsAndKeepsContent(string? rowLabel)
     {
-        var seatMap = CreateSeatMap(("A", "1", null), ("A", "2", null));
+        var seatMap = CreateSeatMap(("A", "1", "1"), ("A", "2", null));
 
-        var act = () => seatMap.FillRows([new(FindSeat(seatMap, "A", "1").Id, "1"), new(FindSeat(seatMap, "A", "2").Id, rowLabel!)]);
+        var act = () => seatMap.UpdateRows(
+            [new(FindSeat(seatMap, "A", "1").Id, "2"), new(FindSeat(seatMap, "A", "2").Id, rowLabel!)], RowOperatorId, RowChangedAtUtc);
 
         act.Should().Throw<ArgumentException>();
-        AssertUnchanged(seatMap, ("A", "1", null), ("A", "2", null));
+        AssertUnchanged(seatMap, ("A", "1", "1"), ("A", "2", null));
     }
+
+    private static IReadOnlyList<SeatMapRowChange> UpdateRows(
+        SeatMap seatMap, params ((string Zone, string Number) Seat, string Row)[] assignments)
+        => seatMap.UpdateRows(
+            assignments.Select(a => new SeatRowAssignment(FindSeat(seatMap, a.Seat.Zone, a.Seat.Number).Id, a.Row)).ToList(),
+            RowOperatorId,
+            RowChangedAtUtc);
 
     private static SeatMap CreateSeatMap(params (string Zone, string Number, string? Row)[] seats)
     {

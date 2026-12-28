@@ -12,23 +12,24 @@ import {
   removeSeats,
   renameZone,
   summarizeChanges,
-  toFilledRows,
+  toChangedRows,
   toReplaceSeats,
   updateSeat,
   type RowPlanInput,
   type SeatMapDraft,
 } from './seatMapEdit'
-import type { SeatDetail } from '../types/apiResponses'
+import type { AdminSeat } from '../types/apiResponses'
 
-const seat = (zoneCode: string, seatNumber: string, rowLabel: string | null = null): SeatDetail => ({
+const seat = (zoneCode: string, seatNumber: string, rowLabel: string | null = null, isRowLocked = false): AdminSeat => ({
   id: `${zoneCode}-${seatNumber}`,
   zoneCode,
   seatNumber,
   rowLabel,
+  isRowLocked,
 })
 
-const range = (zoneCode: string, from: number, to: number, rowLabel: string | null = null): SeatDetail[] =>
-  Array.from({ length: to - from + 1 }, (_, index) => seat(zoneCode, String(from + index), rowLabel))
+const range = (zoneCode: string, from: number, to: number, rowLabel: string | null = null, isRowLocked = false): AdminSeat[] =>
+  Array.from({ length: to - from + 1 }, (_, index) => seat(zoneCode, String(from + index), rowLabel, isRowLocked))
 
 const fixed = (zoneCode: string, start: number, end: number, rowLabel: string): RowPlanInput => ({ zoneCode, start, end, mode: 'fixed', rowLabel })
 const perRow = (zoneCode: string, start: number, end: number, seatsPerRow: number, firstRow: number): RowPlanInput => ({
@@ -44,8 +45,8 @@ const perRow = (zoneCode: string, start: number, end: number, seatsPerRow: numbe
 const rowOf = (draft: SeatMapDraft, key: string) => draft.seats.find((item) => item.key === key)!.rowLabel
 const label = (item: { zoneCode: string; seatNumber: string }) => `${item.zoneCode}-${item.seatNumber}`
 
-function apply(draft: SeatMapDraft, input: RowPlanInput, onlyEmpty = false): SeatMapDraft {
-  return applyRowLabels(draft, planRowAssignment(draft, input, onlyEmpty).labels)
+function apply(draft: SeatMapDraft, input: RowPlanInput): SeatMapDraft {
+  return applyRowLabels(draft, planRowAssignment(draft, input).labels)
 }
 
 describe('設定排', () => {
@@ -62,20 +63,22 @@ describe('設定排', () => {
     expect(['A-1', 'A-2', 'A-3'].map((key) => rowOf(draft, key))).toEqual(['1', '1', '2'])
   })
 
-  it('[AWU-SEATMAP-EDIT-004] 使用中時略過已有排的座位，並回報設定與略過席數', () => {
-    const loaded = createDraft([...range('A', 1, 2, '1'), ...range('A', 3, 10)])
+  it('[AWU-SEATMAP-EDIT-004] 略過鎖住的座位，並回報設定、略過與改掉既有排的席數', () => {
+    const loaded = createDraft([...range('A', 1, 2, '1', true), ...range('A', 3, 4, '5'), seat('A', '5', '2'), ...range('A', 6, 10)])
 
-    const plan = planRowAssignment(loaded, fixed('A', 1, 10, ' 2 '), true)
+    const plan = planRowAssignment(loaded, fixed('A', 1, 10, ' 2 '))
     const draft = applyRowLabels(loaded, plan.labels)
 
-    expect([plan.labels.size, plan.skippedCount, plan.error]).toEqual([8, 2, ''])
+    expect([plan.labels.size, plan.skippedCount, plan.changedCount, plan.error]).toEqual([8, 2, 2, ''])
     expect(draft.seats.map((item) => item.rowLabel)).toEqual(['1', '1', '2', '2', '2', '2', '2', '2', '2', '2'])
+    expect(summarizeChanges(draft).total).toBe(7)
   })
 
-  it('[AWU-SEATMAP-EDIT-004] 使用中時本次剛填的排仍可改填（原本沒有排）', () => {
-    const draft = apply(apply(createDraft(range('A', 1, 2)), fixed('A', 1, 2, '2'), true), fixed('A', 1, 2, '3'), true)
+  it('[AWU-SEATMAP-EDIT-004] 改掉的席數以頁面上目前的排判斷，含本次剛填而尚未儲存的排', () => {
+    const filled = apply(createDraft(range('A', 1, 2)), fixed('A', 1, 2, '2'))
 
-    expect(draft.seats.map((item) => item.rowLabel)).toEqual(['3', '3'])
+    expect(planRowAssignment(filled, fixed('A', 1, 2, '2')).changedCount).toBe(0)
+    expect(planRowAssignment(filled, fixed('A', 1, 2, '3')).changedCount).toBe(2)
   })
 
   it('[AWU-SEATMAP-EDIT-005] 只套用於座號為正規整數的座位', () => {
@@ -87,12 +90,12 @@ describe('設定排', () => {
   })
 
   it('[AWU-SEATMAP-EDIT-022] 分組時計入使用中被略過的座位', () => {
-    const loaded = createDraft([...range('A', 1, 2, '1'), ...range('A', 3, 10)])
+    const loaded = createDraft([...range('A', 1, 2, '1', true), ...range('A', 3, 10)])
 
-    const draft = apply(loaded, perRow('A', 1, 10, 5, 1), true)
+    const draft = apply(loaded, perRow('A', 1, 10, 5, 1))
 
     expect(draft.seats.map((item) => item.rowLabel)).toEqual(['1', '1', '1', '1', '1', '2', '2', '2', '2', '2'])
-    expect(toFilledRows(draft).map((row) => row.seatId)).toEqual(['A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9', 'A-10'])
+    expect(toChangedRows(draft).map((row) => row.seatId)).toEqual(['A-3', 'A-4', 'A-5', 'A-6', 'A-7', 'A-8', 'A-9', 'A-10'])
   })
 
   it('設定排的對象包含本次批次新增、尚未儲存的座位', () => {
@@ -127,7 +130,7 @@ describe('設定排', () => {
     { input: { ...fixed('A', 1, 2, '1'), end: undefined }, error: '請輸入起始號碼與結束號碼' },
     { input: { ...perRow('A', 1, 2, 1, 1), firstRow: undefined }, error: '請輸入每排座位數與起始排號' },
   ])('[AWU-SEATMAP-EDIT-020] 輸入不完整時不套用並回報原因：$error', ({ input, error }) => {
-    const plan = planRowAssignment(createDraft(range('A', 1, 2)), input, false)
+    const plan = planRowAssignment(createDraft(range('A', 1, 2)), input)
 
     expect([plan.error, plan.labels.size]).toEqual([error, 0])
   })
@@ -252,7 +255,7 @@ describe('數字欄位清空', () => {
   const empty = null as unknown as undefined
 
   it('[AWU-SEATMAP-EDIT-020] 起訖號碼清空時回報請輸入，不套用', () => {
-    const plan = planRowAssignment(createDraft(range('A', 1, 2)), { ...fixed('A', 1, 2, '1'), start: empty }, false)
+    const plan = planRowAssignment(createDraft(range('A', 1, 2)), { ...fixed('A', 1, 2, '1'), start: empty })
 
     expect([plan.error, plan.labels.size]).toEqual(['請輸入起始號碼與結束號碼', 0])
   })
@@ -311,11 +314,22 @@ describe('儲存前檢查', () => {
     expect(getSaveError(updateSeat(two(), 'A-1', { rowLabel: '1' }), true)).toBe('')
   })
 
-  it('[AWU-SEATMAP-EDIT-008] 使用中時的差異清單只含原本沒有排、這次填了排的座位', () => {
-    let draft = createDraft([seat('A', '1', '1'), seat('A', '2'), seat('A', '3'), seat('A', '4')])
+  it('[AWU-SEATMAP-EDIT-023] 使用中時不能清除既有的排', () => {
+    const cleared = updateSeat(createDraft([seat('A', '1', '1')]), 'A-1', { rowLabel: '  ' })
+
+    expect(getSaveError(cleared, true)).toBe('使用中的座位圖不能清除排')
+    expect(getSaveError(updateSeat(cleared, 'A-1', { rowLabel: '3' }), true)).toBe('')
+  })
+
+  it('[AWU-SEATMAP-EDIT-008] 使用中時的差異清單只含排有變更的座位', () => {
+    let draft = createDraft([seat('A', '1', '1'), seat('A', '2'), seat('A', '3'), seat('A', '4', '4')])
     draft = updateSeat(draft, 'A-2', { rowLabel: ' 2 ' })
     draft = updateSeat(draft, 'A-3', { rowLabel: '  ' })
+    draft = updateSeat(draft, 'A-4', { rowLabel: '5' })
 
-    expect(toFilledRows(draft)).toEqual([{ seatId: 'A-2', rowLabel: '2' }])
+    expect(toChangedRows(draft)).toEqual([
+      { seatId: 'A-2', rowLabel: '2' },
+      { seatId: 'A-4', rowLabel: '5' },
+    ])
   })
 })

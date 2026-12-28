@@ -64,6 +64,15 @@ public class OrderRepository : IOrderRepository
     public Task ReloadAsync(Order order, CancellationToken cancellationToken)
         => _dbContext.Entry(order).ReloadAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Guid>> GetSeatIdsWithOrdersAsync(Guid seatMapId, CancellationToken cancellationToken)
+        => await (from item in _dbContext.OrderItems
+                  join eventSeat in _dbContext.EventSeats on item.EventSeatId equals (Guid?)eventSeat.Id
+                  join @event in _dbContext.Events on eventSeat.EventId equals @event.Id
+                  where @event.SeatMapId == seatMapId
+                  select eventSeat.SeatId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
     public void Add(Order order) => _dbContext.Orders.Add(order);
 
     public async Task<IReadOnlyList<OrderItemSalesGroup>> GetPaidItemSalesByEventIdAsync(Guid eventId, CancellationToken cancellationToken)

@@ -10,11 +10,11 @@ import {
 } from './seatMapDraft'
 import type { SeatInput } from '../api/admin'
 import type { SeatRowInput } from '../api/seatMaps'
-import type { SeatDetail } from '../types/apiResponses'
+import type { AdminSeat } from '../types/apiResponses'
 
 export interface DraftSeat {
   key: string
-  original: SeatDetail | null
+  original: AdminSeat | null
   zoneCode: string
   seatNumber: string
   rowLabel: string
@@ -39,12 +39,14 @@ export interface RowPlanInput {
 export interface RowPlan {
   labels: Map<string, string>
   skippedCount: number
+  // 套用後頁面上既有的排會變成不同排的席數
+  changedCount: number
   error: string
 }
 
 const textCollator = new Intl.Collator(undefined, { numeric: true })
 
-export function createDraft(seats: readonly SeatDetail[]): SeatMapDraft {
+export function createDraft(seats: readonly AdminSeat[]): SeatMapDraft {
   // 只在載入時排序一次：編輯中重新排序會讓使用者正在修改的那一列跳走
   const sorted = [...seats].sort(
     (left, right) => textCollator.compare(left.zoneCode, right.zoneCode) || textCollator.compare(left.seatNumber, right.seatNumber),
@@ -154,12 +156,13 @@ function getRowPlanError(input: RowPlanInput): string {
 // 與批次產生的輸入規則一致：小於 1 視為 1，小數四捨五入
 export const normalizeSeatsPerRow = (seatsPerRow: number): number => Math.max(1, Math.round(seatsPerRow))
 
-export function planRowAssignment(draft: SeatMapDraft, input: RowPlanInput, onlyEmpty: boolean): RowPlan {
+export function planRowAssignment(draft: SeatMapDraft, input: RowPlanInput): RowPlan {
   const labels = new Map<string, string>()
   let skippedCount = 0
+  let changedCount = 0
   const error = getRowPlanError(input)
   if (error) {
-    return { labels, skippedCount, error }
+    return { labels, skippedCount, changedCount, error }
   }
   const matched = findSeatsInRange(draft, input.zoneCode, input.start!, input.end!).sort(
     (left, right) => Number(left.seatNumber) - Number(right.seatNumber),
@@ -167,16 +170,18 @@ export function planRowAssignment(draft: SeatMapDraft, input: RowPlanInput, only
   const seatsPerRow = input.mode === 'perRow' ? normalizeSeatsPerRow(input.seatsPerRow!) : 0
   // 每排座位數依全部符合的座位計算，略過的座位仍占位置
   matched.forEach((seat, index) => {
-    if (onlyEmpty && seat.original?.rowLabel != null) {
+    if (seat.original?.isRowLocked) {
       skippedCount += 1
       return
     }
-    labels.set(
-      seat.key,
-      input.mode === 'fixed' ? input.rowLabel.trim() : String(input.firstRow! + Math.floor(index / seatsPerRow)),
-    )
+    const rowLabel = input.mode === 'fixed' ? input.rowLabel.trim() : String(input.firstRow! + Math.floor(index / seatsPerRow))
+    const currentRowLabel = seat.rowLabel.trim()
+    if (currentRowLabel && currentRowLabel !== rowLabel) {
+      changedCount += 1
+    }
+    labels.set(seat.key, rowLabel)
   })
-  return { labels, skippedCount, error: labels.size === 0 ? '範圍內沒有可設定的座位' : '' }
+  return { labels, skippedCount, changedCount, error: labels.size === 0 ? '範圍內沒有可設定的座位' : '' }
 }
 
 export function applyRowLabels(draft: SeatMapDraft, labels: ReadonlyMap<string, string>): SeatMapDraft {
@@ -234,7 +239,10 @@ export function addSeatBatch(draft: SeatMapDraft, batchDraft: BatchDraft): { dra
 
 export function getSaveError(draft: SeatMapDraft, isUsedByEvents: boolean): string {
   if (isUsedByEvents) {
-    return toFilledRows(draft).some((row) => row.rowLabel.length > 10) ? '排的長度不可超過 10 字' : ''
+    if (draft.seats.some((seat) => seat.original?.rowLabel != null && !seat.rowLabel.trim())) {
+      return '使用中的座位圖不能清除排'
+    }
+    return toChangedRows(draft).some((row) => row.rowLabel.length > 10) ? '排的長度不可超過 10 字' : ''
   }
   if (draft.seats.some((seat) => !seat.zoneCode.trim() || !seat.seatNumber.trim())) {
     return '分區代碼與座位號碼不可空白'
@@ -246,9 +254,33 @@ export function toReplaceSeats(draft: SeatMapDraft): SeatInput[] {
   return expandSeats([], draft.seats)
 }
 
-export function toFilledRows(draft: SeatMapDraft): SeatRowInput[] {
+export function toChangedRows(draft: SeatMapDraft): SeatRowInput[] {
   return draft.seats.flatMap((seat) => {
     const rowLabel = seat.rowLabel.trim()
-    return seat.original?.rowLabel === null && rowLabel ? [{ seatId: seat.original.id, rowLabel }] : []
+    return seat.original && rowLabel && isSeatModified(seat) ? [{ seatId: seat.original.id, rowLabel }] : []
   })
+}
+
+export function summarizeRowChanges(draft: SeatMapDraft): { filled: number; changed: number; movedIntoLocked: number } {
+  // 一排以分區與排識別、區分大小寫
+  const toRowKey = (zoneCode: string, rowLabel: string) => JSON.stringify([zoneCode, rowLabel])
+  const lockedRows = new Set(
+    draft.seats.flatMap(({ original }) => (original?.isRowLocked ? [toRowKey(original.zoneCode, original.rowLabel!)] : [])),
+  )
+  let filled = 0
+  let changed = 0
+  let movedIntoLocked = 0
+  for (const seat of draft.seats) {
+    const rowLabel = seat.rowLabel.trim()
+    if (!seat.original || !rowLabel || !isSeatModified(seat)) continue
+    if (seat.original.rowLabel === null) {
+      filled += 1
+    } else {
+      changed += 1
+    }
+    if (lockedRows.has(toRowKey(seat.zoneCode, rowLabel))) {
+      movedIntoLocked += 1
+    }
+  }
+  return { filled, changed, movedIntoLocked }
 }

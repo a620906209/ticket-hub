@@ -87,7 +87,7 @@ function retryList(event: MouseEvent): Promise<void> {
         </el-table-column>
         <el-table-column label="狀態" min-width="200">
           <template #default="{ row }">
-            <el-tag v-if="row.isUsedByEvents" type="warning">活動使用中，只能補排</el-tag>
+            <el-tag v-if="row.isUsedByEvents" type="warning">活動使用中，只能設定排</el-tag>
             <el-tag v-else type="success">未使用，可編輯</el-tag>
           </template>
         </el-table-column>

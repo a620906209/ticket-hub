@@ -101,4 +101,6 @@ public class SeatMapRepository : ISeatMapRepository
     }
 
     public void Add(SeatMap seatMap) => _dbContext.SeatMaps.Add(seatMap);
+
+    public void AddRowChanges(IReadOnlyCollection<SeatMapRowChange> changes) => _dbContext.SeatMapRowChanges.AddRange(changes);
 }

@@ -91,6 +91,19 @@ public sealed class FakeEventRepository : IEventRepository
         return Task.FromResult<IReadOnlyList<Guid>>(Data.Select(e => e.SeatMapId).Where(seatMapIds.Contains).Distinct().ToList());
     }
 
+    public bool TryLockBySeatMapIdResult { get; set; } = true;
+    public int TryLockBySeatMapIdCallCount { get; private set; }
+    public Guid? LastTryLockSeatMapId { get; private set; }
+    public CancellationToken? LastTryLockToken { get; private set; }
+
+    public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+    {
+        TryLockBySeatMapIdCallCount++;
+        LastTryLockSeatMapId = seatMapId;
+        LastTryLockToken = cancellationToken;
+        return Task.FromResult(TryLockBySeatMapIdResult);
+    }
+
     public void Add(Event @event) => Data.Add(@event);
 
     // 比照 FakeTicketTypeRepository：Fake 不需要真的模擬鎖定，只回傳實際存在的實體。

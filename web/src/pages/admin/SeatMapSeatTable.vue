@@ -45,7 +45,7 @@ function handleFocusOut(event: FocusEvent, key: string): void {
   if (next?.dataset.seat !== key && editingKey.value === key) editingKey.value = null
 }
 
-const canEditRow = (seat: DraftSeat): boolean => !props.isUsedByEvents || seat.original?.rowLabel === null
+const canEditRow = (seat: DraftSeat): boolean => !seat.original?.isRowLocked
 </script>
 
 <template>
@@ -104,7 +104,8 @@ const canEditRow = (seat: DraftSeat): boolean => !props.isUsedByEvents || seat.o
       </el-table-column>
       <el-table-column label="狀態" width="90">
         <template #default="{ row }">
-          <el-tag v-if="row.original === null" type="success">新增</el-tag>
+          <el-tag v-if="row.original?.isRowLocked" type="info">已有訂單</el-tag>
+          <el-tag v-else-if="row.original === null" type="success">新增</el-tag>
           <el-tag v-else-if="isSeatModified(row)" type="warning">已修改</el-tag>
         </template>
       </el-table-column>

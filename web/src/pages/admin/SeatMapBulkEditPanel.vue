@@ -28,7 +28,7 @@ const rowInput = reactive<RowPlanInput>({
   seatsPerRow: undefined,
   firstRow: undefined,
 })
-const rowPlan = computed(() => planRowAssignment(props.draft, rowInput, props.isUsedByEvents))
+const rowPlan = computed(() => planRowAssignment(props.draft, rowInput))
 const hasRowCounts = computed(() => rowPlan.value.labels.size > 0 || rowPlan.value.skippedCount > 0)
 
 function applyRows(): void {
@@ -127,7 +127,9 @@ watch(
             </el-form-item>
           </template>
         </div>
-        <p v-if="hasRowCounts" class="hint">將設定 {{ rowPlan.labels.size }} 席，略過 {{ rowPlan.skippedCount }} 席</p>
+        <p v-if="hasRowCounts" class="hint">
+          將設定 {{ rowPlan.labels.size }} 席，略過 {{ rowPlan.skippedCount }} 席<template v-if="rowPlan.changedCount > 0">，其中 {{ rowPlan.changedCount }} 席會改掉既有的排</template>
+        </p>
         <p v-if="rowPlan.error" class="hint">{{ rowPlan.error }}</p>
         <el-button class="rows-apply" native-type="submit" :disabled="disabled || !!rowPlan.error">套用</el-button>
       </el-form>

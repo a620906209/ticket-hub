@@ -24,6 +24,9 @@ public sealed class EventRepositoryCallCounter
 // 只是多了一層可觀測性（query-caching tasks.md 第 2 節開頭；用於驗證快取命中時 Repository 未被重複查詢）。
 public sealed class CountingEventRepository : IEventRepository
 {
+    public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+        => _inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
     public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
         => _inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 

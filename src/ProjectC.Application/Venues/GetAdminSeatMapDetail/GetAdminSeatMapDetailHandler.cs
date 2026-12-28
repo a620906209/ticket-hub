@@ -1,5 +1,6 @@
 using ProjectC.Application.Common;
 using ProjectC.Domain.Events;
+using ProjectC.Domain.Orders;
 using ProjectC.Domain.Venues;
 
 namespace ProjectC.Application.Venues.GetAdminSeatMapDetail;
@@ -9,15 +10,18 @@ public sealed class GetAdminSeatMapDetailHandler
     private readonly ISeatMapRepository _seatMapRepository;
     private readonly IVenueRepository _venueRepository;
     private readonly IEventRepository _eventRepository;
+    private readonly IOrderRepository _orderRepository;
 
     public GetAdminSeatMapDetailHandler(
         ISeatMapRepository seatMapRepository,
         IVenueRepository venueRepository,
-        IEventRepository eventRepository)
+        IEventRepository eventRepository,
+        IOrderRepository orderRepository)
     {
         _seatMapRepository = seatMapRepository;
         _venueRepository = venueRepository;
         _eventRepository = eventRepository;
+        _orderRepository = orderRepository;
     }
 
     public async Task<Result<AdminSeatMapDetailDto>> HandleAsync(Guid seatMapId, CancellationToken cancellationToken)
@@ -31,7 +35,13 @@ public sealed class GetAdminSeatMapDetailHandler
         var venue = await _venueRepository.GetByIdAsync(seatMap.VenueId, cancellationToken);
         var ordinal = await _seatMapRepository.GetOrdinalAsync(seatMap.VenueId, seatMapId, cancellationToken);
         var seatMapIdsInUse = await _eventRepository.GetSeatMapIdsInUseAsync([seatMapId], cancellationToken);
-        var seats = seatMap.Seats.Select(s => new AdminSeatDto(s.Id, s.ZoneCode, s.SeatNumber, s.RowLabel)).ToList();
+        var seatIdsWithOrders = await _orderRepository.GetSeatIdsWithOrdersAsync(seatMapId, cancellationToken);
+        var lockedRows = SeatMapRowLocks.FindLockedRows(seatMap, seatIdsWithOrders);
+        var seats = seatMap.Seats
+            .Select(s => new AdminSeatDto(
+                s.Id, s.ZoneCode, s.SeatNumber, s.RowLabel,
+                s.RowLabel is not null && lockedRows.Contains((s.ZoneCode, s.RowLabel))))
+            .ToList();
 
         return Result<AdminSeatMapDetailDto>.Success(new AdminSeatMapDetailDto(
             seatMap.Id,

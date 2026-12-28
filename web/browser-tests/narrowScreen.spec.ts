@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
-import { expect, LONG_POSTER_URL, SEAT_MAP_ID, test, UNBROKEN_TITLE } from './fixtures.ts'
+import { expect, LONG_POSTER_URL, SEAT_MAP_ID, test, UNBROKEN_TITLE, USED_SEAT_MAP_ID } from './fixtures.ts'
 import { expectNoPageHorizontalScroll, expectViewportWidth, installLayoutMeasurement } from './layoutMeasurement.ts'
 
 const VIEWPORT = { width: 320, height: 900 }
@@ -68,6 +68,15 @@ const SHARED_SEAT_MAP_CONTROLS = [
   '.rows-mode .el-radio >> nth=0',
   '.rows-mode .el-radio >> nth=1',
   '.rows-apply',
+  '.zone-filter',
+  '.seat-pagination .btn-prev',
+  '.seat-pagination .btn-next',
+  '.seat-pagination .el-pager li >> nth=0',
+  '.seatmap-save',
+]
+
+// 只有未使用的座位圖才有的操作
+const UNUSED_SEAT_MAP_CONTROLS = [
   '.rename-from',
   '.rename-to',
   '.rename-apply',
@@ -80,11 +89,6 @@ const SHARED_SEAT_MAP_CONTROLS = [
   '.batch-end',
   '.batch-per-row',
   '.batch-add',
-  '.zone-filter',
-  '.seat-pagination .btn-prev',
-  '.seat-pagination .btn-next',
-  '.seat-pagination .el-pager li >> nth=0',
-  '.seatmap-save',
 ]
 
 async function expectSeatMapControlsInView(page: Page, modeControls: string[]): Promise<void> {
@@ -111,9 +115,33 @@ test('AWU-SEATMAP-EDIT-014 窄螢幕編輯 50,000 席座位圖', async ({ page, 
   expect(await rows.count(), '座位表資料列').toBeLessThanOrEqual(100)
   await expectTableScrollsWithin(page.locator('.seat-table'))
 
-  await expectSeatMapControlsInView(page, ['.rows-label'])
+  await expectSeatMapControlsInView(page, [...UNUSED_SEAT_MAP_CONTROLS, '.rows-label'])
 
   // 兩種設定方式的欄位不同，分開量測
   await page.getByText('依每排座位數').click()
-  await expectSeatMapControlsInView(page, ['.rows-per-row', '.rows-first-row'])
+  await expectSeatMapControlsInView(page, [...UNUSED_SEAT_MAP_CONTROLS, '.rows-per-row', '.rows-first-row'])
+})
+
+test('AWU-SEATMAP-EDIT-014 窄螢幕編輯使用中且含鎖住座位的座位圖', async ({ page, signInAsAdmin }) => {
+  await signInAsAdmin()
+  await page.goto(`/platform/seat-maps/${USED_SEAT_MAP_ID}`)
+  await expect(page.locator('.seat-pagination')).toContainText('150')
+  await expectViewportWidth(page, VIEWPORT.width)
+
+  const label = page.locator('.seat-table .el-tag').filter({ hasText: '已有訂單' }).first()
+  await expect(label).toBeAttached()
+  await expectTableScrollsWithin(page.locator('.seat-table'))
+  await expectSeatMapControlsInView(page, ['.rows-label'])
+
+  // 表格容器可橫向捲動已在上面確認，這裡量捲過去後標籤是否完整、沒有被遮住
+  await label.evaluate((element) => element.scrollIntoView({ block: 'center', inline: 'center' }))
+  const scroller = page.locator('.seat-table .el-table__body-wrapper .el-scrollbar__wrap')
+  const container = await scroller.elementHandle()
+  // 標籤有進場的縮放動畫，量到完整可見為止
+  await expect
+    .poll(() => label.evaluate((element, box) => window.layoutMeasurement.isFullyVisibleWithin(element, box!), container), {
+      message: '「已有訂單」標籤完整可見',
+    })
+    .toBe(true)
+  await expectNoPageHorizontalScroll(page)
 })

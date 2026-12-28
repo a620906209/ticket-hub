@@ -314,6 +314,9 @@ public class GetMyOrdersHandlerTests
 
     private abstract class DelegatingEventRepository(IEventRepository inner) : IEventRepository
     {
+        public Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+            => inner.TryLockBySeatMapIdAsync(seatMapId, cancellationToken);
+
         public Task<IReadOnlyList<Guid>> GetSeatMapIdsInUseAsync(IReadOnlyList<Guid> seatMapIds, CancellationToken cancellationToken)
             => inner.GetSeatMapIdsInUseAsync(seatMapIds, cancellationToken);
 

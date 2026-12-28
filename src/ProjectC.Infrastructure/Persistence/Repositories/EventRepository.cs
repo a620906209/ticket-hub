@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using ProjectC.Domain.Events;
 
 namespace ProjectC.Infrastructure.Persistence.Repositories;
@@ -57,6 +58,41 @@ public class EventRepository : IEventRepository
                 .Select(e => e.SeatMapId)
                 .Distinct()
                 .ToListAsync(cancellationToken);
+
+    // NO KEY UPDATE 與下單的 FOR SHARE 互斥，但不擋外鍵檢查（例如建立票種）。依 Id 排序取鎖，順序固定。
+    public async Task<bool> TryLockBySeatMapIdAsync(Guid seatMapId, CancellationToken cancellationToken)
+    {
+        _dbContext.EnsureActiveTransaction(nameof(TryLockBySeatMapIdAsync));
+
+        try
+        {
+            await _dbContext.Database
+                .SqlQuery<Guid>($"""
+                    SELECT "Id" AS "Value" FROM "Events"
+                    WHERE "SeatMapId" = {seatMapId}
+                    ORDER BY "Id"
+                    FOR NO KEY UPDATE NOWAIT
+                    """)
+                .ToListAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (IsLockNotAvailable(exception))
+        {
+            return false;
+        }
+    }
+
+    // EF Core 可能把暫時性的資料庫錯誤包在 InvalidOperationException 內，所以沿例外鏈找。
+    private static bool IsLockNotAvailable(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is PostgresException { SqlState: PostgresErrorCodes.LockNotAvailable })
+                return true;
+        }
+
+        return false;
+    }
 
     public void Add(Event @event) => _dbContext.Events.Add(@event);
 
