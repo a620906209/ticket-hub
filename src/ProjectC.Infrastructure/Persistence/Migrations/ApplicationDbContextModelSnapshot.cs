@@ -207,6 +207,41 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.ToTable("EventSeats", (string)null);
                 });
 
+            modelBuilder.Entity("ProjectC.Domain.Events.PosterTakedownRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OperatorMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId");
+
+                    b.HasIndex("OperatorMemberId");
+
+                    b.ToTable("PosterTakedownRecords", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PosterTakedownRecords_Reason", "(\"Action\" = 'TakenDown' AND \"Reason\" IS NOT NULL) OR (\"Action\" = 'Restored' AND \"Reason\" IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("ProjectC.Domain.Members.Member", b =>
                 {
                     b.Property<Guid>("Id")
@@ -635,6 +670,21 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.HasOne("ProjectC.Domain.Venues.Seat", null)
                         .WithMany()
                         .HasForeignKey("SeatId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectC.Domain.Events.PosterTakedownRecord", b =>
+                {
+                    b.HasOne("ProjectC.Domain.Events.Event", null)
+                        .WithMany()
+                        .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectC.Domain.Members.Member", null)
+                        .WithMany()
+                        .HasForeignKey("OperatorMemberId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

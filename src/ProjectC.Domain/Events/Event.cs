@@ -137,7 +137,7 @@ public sealed class Event
     public void DisableQueueMode() => IsQueueModeEnabled = false;
 
     /// <summary>狀態檢查由呼叫端先做並回傳業務錯誤；這裡丟例外只是防止任何路徑覆蓋掉既有的下架紀錄。</summary>
-    public void TakeDownPoster(Guid takenDownByMemberId, DateTime takenDownAtUtc, string reason)
+    public PosterTakedownRecord TakeDownPoster(Guid takenDownByMemberId, DateTime takenDownAtUtc, string reason)
     {
         if (takenDownByMemberId == Guid.Empty)
             throw new ArgumentException("Operator is required.", nameof(takenDownByMemberId));
@@ -153,15 +153,24 @@ public sealed class Event
         PosterTakenDownByMemberId = takenDownByMemberId;
         PosterTakenDownAtUtc = takenDownAtUtc;
         PosterTakedownReason = reason;
+        return CreatePosterTakedownRecord(PosterTakedownAction.TakenDown, reason, takenDownByMemberId, takenDownAtUtc);
     }
 
-    public void RestorePoster()
+    public PosterTakedownRecord RestorePoster(Guid restoredByMemberId, DateTime restoredAtUtc)
     {
+        if (restoredByMemberId == Guid.Empty)
+            throw new ArgumentException("Operator is required.", nameof(restoredByMemberId));
+        if (restoredAtUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("Restore time must be UTC.", nameof(restoredAtUtc));
         if (!IsPosterTakenDown)
             throw new InvalidOperationException("Event poster is not taken down.");
 
         PosterTakenDownByMemberId = null;
         PosterTakenDownAtUtc = null;
         PosterTakedownReason = null;
+        return CreatePosterTakedownRecord(PosterTakedownAction.Restored, null, restoredByMemberId, restoredAtUtc);
     }
+
+    private PosterTakedownRecord CreatePosterTakedownRecord(PosterTakedownAction action, string? reason, Guid operatorMemberId, DateTime occurredAtUtc) =>
+        new(Guid.NewGuid(), Id, action, reason, operatorMemberId, occurredAtUtc);
 }

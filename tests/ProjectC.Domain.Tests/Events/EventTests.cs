@@ -434,7 +434,7 @@ public class EventTests
         var @event = CreateEventWithPoster();
         @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
 
-        @event.RestorePoster();
+        @event.RestorePoster(Guid.NewGuid(), TakedownAtUtc.AddHours(1));
 
         @event.IsPosterTakenDown.Should().BeFalse();
         @event.PosterTakenDownAtUtc.Should().BeNull();
@@ -466,10 +466,75 @@ public class EventTests
     {
         var @event = CreateEventWithPoster();
 
-        var act = () => @event.RestorePoster();
+        var act = () => @event.RestorePoster(Guid.NewGuid(), TakedownAtUtc);
 
         act.Should().Throw<InvalidOperationException>();
         @event.PublicPosterUrl.Should().Be(PosterUrlForTakedown);
+    }
+
+    // EPT-HISTORY-001、EPT-TAKEDOWN-001
+    [Fact]
+    public void TakeDownPoster_WhenPosterExists_ReturnsHistoryRecordOfThisTakedown()
+    {
+        var @event = CreateEventWithPoster();
+        var memberId = Guid.NewGuid();
+
+        var record = @event.TakeDownPoster(memberId, TakedownAtUtc, "圖片侵權");
+
+        record.Id.Should().NotBeEmpty();
+        record.EventId.Should().Be(@event.Id);
+        record.Action.Should().Be(PosterTakedownAction.TakenDown);
+        record.OperatorMemberId.Should().Be(memberId);
+        record.OccurredAtUtc.Should().Be(TakedownAtUtc);
+        record.Reason.Should().Be("圖片侵權");
+    }
+
+    // EPT-HISTORY-001、EPT-TAKEDOWN-002
+    [Fact]
+    public void RestorePoster_WhenTakenDown_ReturnsHistoryRecordWithoutReasonAndClearsCurrentFields()
+    {
+        var @event = CreateEventWithPoster();
+        @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
+        var memberId = Guid.NewGuid();
+
+        var record = @event.RestorePoster(memberId, TakedownAtUtc.AddHours(1));
+
+        record.Id.Should().NotBeEmpty();
+        record.EventId.Should().Be(@event.Id);
+        record.Action.Should().Be(PosterTakedownAction.Restored);
+        record.OperatorMemberId.Should().Be(memberId);
+        record.OccurredAtUtc.Should().Be(TakedownAtUtc.AddHours(1));
+        record.Reason.Should().BeNull();
+        @event.PosterTakenDownAtUtc.Should().BeNull();
+        @event.PosterTakenDownByMemberId.Should().BeNull();
+        @event.PosterTakedownReason.Should().BeNull();
+    }
+
+    [Fact]
+    public void RestorePoster_WhenOperatorIsEmpty_ThrowsAndStaysTakenDown()
+    {
+        var @event = CreateEventWithPoster();
+        @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
+
+        var act = () => @event.RestorePoster(Guid.Empty, TakedownAtUtc);
+
+        act.Should().Throw<ArgumentException>();
+        @event.IsPosterTakenDown.Should().BeTrue();
+        @event.PosterTakedownReason.Should().Be("圖片侵權");
+    }
+
+    [Theory]
+    [InlineData(DateTimeKind.Local)]
+    [InlineData(DateTimeKind.Unspecified)]
+    public void RestorePoster_WhenTimeIsNotUtc_ThrowsAndStaysTakenDown(DateTimeKind kind)
+    {
+        var @event = CreateEventWithPoster();
+        @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
+
+        var act = () => @event.RestorePoster(Guid.NewGuid(), DateTime.SpecifyKind(TakedownAtUtc, kind));
+
+        act.Should().Throw<ArgumentException>();
+        @event.IsPosterTakenDown.Should().BeTrue();
     }
 
     // EPT-TAKEDOWN-005

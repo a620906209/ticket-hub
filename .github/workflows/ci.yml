@@ -95,3 +95,6 @@ jobs:
       # 防止搬移、改名或誤刪文件（例如 docs/api-conventions.md）後留下失效引用。
       - run: bash scripts/tests/check-doc-paths.test.sh
       - run: bash scripts/check-doc-paths.sh
+
+      # 回滾檢查腳本：查詢沒有完整執行時不得回報成「沒有已下架的海報」。以替代指令模擬，不需要資料庫。
+      - run: bash scripts/tests/list-taken-down-posters.test.sh

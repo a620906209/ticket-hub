@@ -92,15 +92,81 @@
 
 回滾前：
 
-1. 查出已下架的活動：`SELECT "Id", "PosterUrl", "PosterTakedownReason" FROM "Events" WHERE "PosterTakenDownAtUtc" IS NOT NULL;`
-2. 對要繼續隱藏的活動，先備份 `Id` 與 `PosterUrl`，再以參數化更新把網址清空（psql 變數，以 stdin 或互動模式執行，`-c` 不會代換變數）：`UPDATE "Events" SET "PosterUrl" = NULL WHERE "Id" = :'event_id';`
-3. 部署上一版。
-4. 刪除活動列表快取：Redis `DEL query-cache:events:list:v4`。
+1. 列出已下架且仍有網址的海報。**須在切換到舊版原始碼之前執行**（舊版沒有這支腳本），且**從執行到舊版部署完成期間停止使用下架功能**。腳本需要 bash 4 以上。若原始碼已經是沒有腳本的版本（例如先回滾到前一版、之後再往前退），先從含有 `poster-takedown-history` 的 commit 取出 `scripts/list-taken-down-posters.sh` 與 `scripts/sql/list-taken-down-posters.sql`，維持相對位置後執行。
+
+   ```bash
+   # 開發用 compose
+   bash scripts/list-taken-down-posters.sh
+   # 正式 compose（檔名與專案名稱代入實際值）
+   bash scripts/list-taken-down-posters.sh -- docker compose -f <正式 compose 檔> -p <專案名稱> exec -T db
+   # K8s（不可省略 -i）
+   bash scripts/list-taken-down-posters.sh -- kubectl exec -i -n projectc deploy/db --
+   ```
+
+   結束碼 `0` 表示沒有，`2` 表示有（列出清單，不含下架原因），`1` 表示查詢失敗。腳本會印出實際使用的執行前綴，請核對是目標環境。
+2. 對要繼續隱藏的活動，先備份 `Id` 與 `PosterUrl`（直接從資料庫取，不要抄腳本輸出，其中的控制字元已換成空白），再以參數化更新把網址清空（psql 變數，以 stdin 或互動模式執行，`-c` 不會代換變數）：`UPDATE "Events" SET "PosterUrl" = NULL WHERE "Id" = :'event_id';`
+3. 重跑第 1 步的指令直到結束碼為 `0`（決定讓某些海報重新顯示時，確認清單只剩這些）。
+4. 部署上一版。
+5. 刪除活動列表快取：Redis `DEL query-cache:events:list:v4`。
 
 升回新版後：
 
 - 以備份把網址寫回：`UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id';`。活動仍是下架狀態，可從「海報管理」頁恢復顯示。寫回後同樣刪除活動列表快取。
 - 沒有寫回的活動不會出現在「海報管理」頁（該頁只列出有海報網址的活動）。
+
+## 海報下架歷史紀錄的升版與回滾（2026-12-28，poster-takedown-history）
+
+升版順序：先套用 migration `AddPosterTakedownRecords`（只新增資料表 `PosterTakedownRecords` 並補登仍下架中的海報，舊版可繼續運作），再部署新版。順序相反時，新版的下架與恢復會回 `500`，不會部分寫入，其他功能不受影響。
+
+**舊版實例全部停止且下方補登腳本執行完成之前，不要下架或恢復海報。** 舊版的操作不寫紀錄；尚未補登就恢復，下架原因會遺失。
+
+### 補登腳本
+
+舊版實例全部停止後執行一次；回滾到前一版又重新升版後，也要再執行一次。可依序重複執行，**但不要同時執行兩份**（會補出重複的紀錄），成功時顯示 `INSERT 0 n`（`n` 為補登筆數，可為 0）。以下指令在 repo 根目錄的 bash 執行：
+
+```bash
+# 開發用 compose
+docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/sql/backfill-poster-takedown-records.sql
+# 正式 compose（repo 沒有正式環境的 compose 檔，檔名與專案名稱代入實際值）
+docker compose -f <正式 compose 檔> -p <專案名稱> exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/sql/backfill-poster-takedown-records.sql
+# K8s（不可省略 -i）
+kubectl exec -i -n projectc deploy/db -- sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/sql/backfill-poster-takedown-records.sql
+```
+
+已下架又恢復的舊版操作，以及舊版執行的恢復，沒有資料可補。
+
+### 回滾到前一版（認得海報下架）
+
+部署前一版即可。**不要退回 migration**：退回會刪除全部歷史紀錄。重新升版後執行補登腳本。
+
+### 查詢歷史紀錄
+
+沒有查詢端點或畫面，由維運直接查資料庫（psql 變數須以 stdin 或互動模式執行）：
+
+```sql
+SELECT "OccurredAtUtc", "Action", "OperatorMemberId", "Reason"
+FROM "PosterTakedownRecords"
+WHERE "EventId" = :'event_id'
+ORDER BY "OccurredAtUtc";
+```
+
+紀錄沒有清理機制，下架原因可能含個資且長期保存。
+
+### migration 失敗時
+
+下架資訊不完整（直接改過資料庫才會發生）時，`AddPosterTakedownRecords` 整支回復。資料庫的錯誤訊息可能含下架原因，轉貼前先遮蔽。查出不完整的資料並補齊後重跑：
+
+```sql
+SELECT "Id", "PosterTakenDownAtUtc", "PosterTakenDownByMemberId",
+       "PosterTakedownReason" IS NULL AS "ReasonMissing"
+FROM "Events"
+WHERE "PosterTakenDownAtUtc" IS NOT NULL
+  AND ("PosterTakenDownByMemberId" IS NULL OR "PosterTakedownReason" IS NULL);
+```
+
+- 開發用 compose：`docker compose exec api dotnet ef database update --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi`
+- 正式 compose：以原本套用 migration 的方式重新執行 migrator 映像。
+- K8s：先 `kubectl -n projectc delete job migrator`，再 `kubectl apply -f k8s/30-migrator-job.yaml`。
 
 ## 座位圖編輯的升版與回滾（2026-12-28，seat-map-editing）
 

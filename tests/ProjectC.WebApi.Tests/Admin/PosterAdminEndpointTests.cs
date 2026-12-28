@@ -13,6 +13,7 @@ using ProjectC.Application.Posters.GetPosters;
 using ProjectC.Application.Tickets.CreateTicketType;
 using ProjectC.Application.Venues.CreateSeatMap;
 using ProjectC.Application.Venues.CreateVenue;
+using ProjectC.Domain.Events;
 using ProjectC.Infrastructure.Persistence;
 using ProjectC.WebApi.Tests.TestSupport;
 using StackExchange.Redis;
@@ -72,8 +73,25 @@ public class PosterAdminEndpointTests
         return await query(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
     }
 
-    private static Task<ProjectC.Domain.Events.Event> ReadEventAsync(CustomWebApplicationFactory factory, Guid eventId)
+    private static Task<Event> ReadEventAsync(CustomWebApplicationFactory factory, Guid eventId)
         => QueryDatabaseAsync(factory, db => db.Events.AsNoTracking().SingleAsync(e => e.Id == eventId));
+
+    private static Task<List<PosterTakedownRecord>> ReadRecordsAsync(CustomWebApplicationFactory factory, Guid eventId)
+        => QueryDatabaseAsync(factory, db => db.PosterTakedownRecords.AsNoTracking()
+            .Where(r => r.EventId == eventId).OrderBy(r => r.OccurredAtUtc).ToListAsync());
+
+    private static async Task<(HttpClient Client, Guid MemberId)> CreateAdminWithMemberIdAsync(CustomWebApplicationFactory factory)
+    {
+        var email = $"poster-admin-{Guid.NewGuid():N}@example.com";
+        var client = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory, email);
+        var memberId = await QueryDatabaseAsync(factory, db => db.Members.Where(m => m.Email == email).Select(m => m.Id).SingleAsync());
+        return (client, memberId);
+    }
+
+    // 以一律不成立的 check constraint 讓之後的紀錄寫入失敗；NOT VALID 使既有紀錄不受影響。
+    private static Task RejectNewRecordsAsync(CustomWebApplicationFactory factory)
+        => QueryDatabaseAsync(factory, db => db.Database.ExecuteSqlRawAsync(
+            """ALTER TABLE "PosterTakedownRecords" ADD CONSTRAINT "CK_Test_RejectAll" CHECK (false) NOT VALID"""));
 
     private static async Task<JsonElement> ReadPublicListItemAsync(HttpClient client, Guid eventId)
     {
@@ -89,6 +107,14 @@ public class PosterAdminEndpointTests
         response.StatusCode.Should().Be(status);
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
         problem.GetProperty("title").GetString().Should().Be(title);
+    }
+
+    private static async Task AssertEventNotFoundAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("title").GetString().Should().Be("NotFound");
+        problem.GetProperty("detail").GetString().Should().Be("找不到這個活動。");
     }
 
     // EPT-TAKEDOWN-001、002；EPT-PUBLIC-001～003；QC-EVT-INV-005
@@ -148,8 +174,9 @@ public class PosterAdminEndpointTests
         await AssertProblemAsync(await TakeDownAsync(admin, emptyPosterEventId), HttpStatusCode.Conflict, "Conflict");
         (await ReadEventAsync(factory, nullPosterEventId)).PosterTakenDownAtUtc.Should().BeNull();
         (await ReadEventAsync(factory, emptyPosterEventId)).PosterTakenDownAtUtc.Should().BeNull();
-        await AssertProblemAsync(await TakeDownAsync(admin, Guid.NewGuid()), HttpStatusCode.NotFound, "NotFound");
-        await AssertProblemAsync(await RestoreAsync(admin, Guid.NewGuid()), HttpStatusCode.NotFound, "NotFound");
+        await AssertEventNotFoundAsync(await TakeDownAsync(admin, Guid.NewGuid()));
+        await AssertEventNotFoundAsync(await RestoreAsync(admin, Guid.NewGuid()));
+        (await QueryDatabaseAsync(factory, db => db.PosterTakedownRecords.CountAsync())).Should().Be(0);
 
         (await TakeDownAsync(admin, eventId, new { reason = "原因 A" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
         var first = await ReadEventAsync(factory, eventId);
@@ -158,6 +185,70 @@ public class PosterAdminEndpointTests
         afterDuplicate.PosterTakedownReason.Should().Be("原因 A");
         afterDuplicate.PosterTakenDownByMemberId.Should().Be(first.PosterTakenDownByMemberId);
         afterDuplicate.PosterTakenDownAtUtc.Should().Be(first.PosterTakenDownAtUtc);
+        (await ReadRecordsAsync(factory, eventId)).Should().ContainSingle().Which.Reason.Should().Be("原因 A");
+    });
+
+    // EPT-HISTORY-001～003
+    [Fact]
+    public Task TakeDownRestoreAndTakeDownAgain_ByDifferentAdmins_KeepsThreeRecords() => WithFactoryAsync(async factory =>
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var (eventId, _) = await SeedEventAsync(organizerClient);
+        var (firstAdmin, firstAdminId) = await CreateAdminWithMemberIdAsync(factory);
+        var (secondAdmin, secondAdminId) = await CreateAdminWithMemberIdAsync(factory);
+
+        (await TakeDownAsync(firstAdmin, eventId, new { reason = "原因 A" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var firstTakenDownAtUtc = (await ReadEventAsync(factory, eventId)).PosterTakenDownAtUtc!.Value;
+        (await RestoreAsync(secondAdmin, eventId)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await TakeDownAsync(firstAdmin, eventId, new { reason = "原因 B" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var records = await ReadRecordsAsync(factory, eventId);
+        records.Select(r => (r.Action, r.Reason, r.OperatorMemberId)).Should().Equal(
+            (PosterTakedownAction.TakenDown, "原因 A", firstAdminId),
+            (PosterTakedownAction.Restored, null, secondAdminId),
+            (PosterTakedownAction.TakenDown, "原因 B", firstAdminId));
+        records[0].OccurredAtUtc.Should().Be(firstTakenDownAtUtc);
+        records[2].OccurredAtUtc.Should().Be((await ReadEventAsync(factory, eventId)).PosterTakenDownAtUtc!.Value);
+    });
+
+    // EPT-HISTORY-004：紀錄寫不進去時，活動狀態不得改變。
+    [Fact]
+    public Task TakeDown_WhenRecordCannotBeWritten_LeavesEventUnchanged() => WithFactoryAsync(async factory =>
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var (eventId, _) = await SeedEventAsync(organizerClient);
+        var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+        await RejectNewRecordsAsync(factory);
+
+        var response = await TakeDownAsync(admin, eventId);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var stored = await ReadEventAsync(factory, eventId);
+        stored.PosterTakenDownAtUtc.Should().BeNull();
+        stored.PosterTakenDownByMemberId.Should().BeNull();
+        stored.PosterTakedownReason.Should().BeNull();
+        (await ReadRecordsAsync(factory, eventId)).Should().BeEmpty();
+    });
+
+    // EPT-HISTORY-004
+    [Fact]
+    public Task Restore_WhenRecordCannotBeWritten_LeavesEventUnchanged() => WithFactoryAsync(async factory =>
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var (eventId, _) = await SeedEventAsync(organizerClient);
+        var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+        (await TakeDownAsync(admin, eventId)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var before = await ReadEventAsync(factory, eventId);
+        await RejectNewRecordsAsync(factory);
+
+        var response = await RestoreAsync(admin, eventId);
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var stored = await ReadEventAsync(factory, eventId);
+        stored.PosterTakenDownAtUtc.Should().Be(before.PosterTakenDownAtUtc);
+        stored.PosterTakenDownByMemberId.Should().Be(before.PosterTakenDownByMemberId);
+        stored.PosterTakedownReason.Should().Be(before.PosterTakedownReason);
+        (await ReadRecordsAsync(factory, eventId)).Should().ContainSingle();
     });
 
     // EPT-TAKEDOWN-007、008
@@ -317,8 +408,8 @@ public class PosterAdminEndpointTests
     {
         var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
         var (eventId, _) = await SeedEventAsync(organizerClient);
-        var firstAdmin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
-        var secondAdmin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+        var (firstAdmin, firstAdminId) = await CreateAdminWithMemberIdAsync(factory);
+        var (secondAdmin, secondAdminId) = await CreateAdminWithMemberIdAsync(factory);
 
         var responses = await SendWhileEventRowIsLockedAsync(
             factory,
@@ -329,6 +420,31 @@ public class PosterAdminEndpointTests
         responses.Select(r => r.StatusCode).Should().BeEquivalentTo([HttpStatusCode.NoContent, HttpStatusCode.Conflict]);
         var expectedReason = responses[0].StatusCode == HttpStatusCode.NoContent ? "原因甲" : "原因乙";
         (await ReadEventAsync(factory, eventId)).PosterTakedownReason.Should().Be(expectedReason);
+        var record = (await ReadRecordsAsync(factory, eventId)).Should().ContainSingle().Subject;
+        var expectedOperatorId = responses[0].StatusCode == HttpStatusCode.NoContent ? firstAdminId : secondAdminId;
+        (record.Action, record.Reason, record.OperatorMemberId).Should().Be((PosterTakedownAction.TakenDown, expectedReason, expectedOperatorId));
+    });
+
+    // EPT-HISTORY-003：同時恢復只留成功者的一筆。
+    [Fact]
+    public Task Restore_WhenTwoRequestsArriveTogether_KeepsOnlyTheWinnerRecord() => WithFactoryAsync(async factory =>
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var (eventId, _) = await SeedEventAsync(organizerClient);
+        var (firstAdmin, firstAdminId) = await CreateAdminWithMemberIdAsync(factory);
+        var (secondAdmin, secondAdminId) = await CreateAdminWithMemberIdAsync(factory);
+        (await TakeDownAsync(firstAdmin, eventId)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var responses = await SendWhileEventRowIsLockedAsync(
+            factory,
+            eventId,
+            () => RestoreAsync(firstAdmin, eventId),
+            () => RestoreAsync(secondAdmin, eventId));
+
+        responses.Select(r => r.StatusCode).Should().BeEquivalentTo([HttpStatusCode.NoContent, HttpStatusCode.Conflict]);
+        var expectedOperatorId = responses[0].StatusCode == HttpStatusCode.NoContent ? firstAdminId : secondAdminId;
+        (await ReadRecordsAsync(factory, eventId)).Where(r => r.Action == PosterTakedownAction.Restored)
+            .Should().ContainSingle().Which.OperatorMemberId.Should().Be(expectedOperatorId);
     });
 
     // EPT-TAKEDOWN-013：兩個寫入都更新整列，後寫者若沒有在讀取時鎖列，就會以舊快照蓋掉先寫者。

@@ -18,14 +18,15 @@ public class PosterTakedownHandlerTests
     private readonly FakeUnitOfWork _unitOfWork = new();
     private readonly FakeQueryCache _queryCache = new();
     private readonly FakeDateTimeProvider _dateTimeProvider = new();
+    private readonly FakePosterTakedownRecordRepository _records = new();
     private readonly CapturingLogger<TakeDownPosterHandler> _takeDownLogger = new();
     private readonly CapturingLogger<RestorePosterHandler> _restoreLogger = new();
 
     private TakeDownPosterHandler CreateTakeDownHandler()
-        => new(_events, _unitOfWork, new TakeDownPosterRequestValidator(), _queryCache, _dateTimeProvider, _takeDownLogger);
+        => new(_events, _unitOfWork, new TakeDownPosterRequestValidator(), _queryCache, _dateTimeProvider, _takeDownLogger, _records);
 
     private RestorePosterHandler CreateRestoreHandler()
-        => new(_events, _unitOfWork, _queryCache, _restoreLogger);
+        => new(_events, _unitOfWork, _queryCache, _restoreLogger, _dateTimeProvider, _records);
 
     private Event AddEvent(string? posterUrl = PosterUrl)
     {
@@ -43,6 +44,7 @@ public class PosterTakedownHandlerTests
     private void AssertNothingWritten()
     {
         _events.UpdatedEvents.Should().BeEmpty();
+        _records.AddedRecords.Should().BeEmpty();
         _unitOfWork.LastTransaction?.Committed.Should().BeFalse();
         _queryCache.RemoveCalls.Should().BeEmpty();
     }
@@ -133,8 +135,13 @@ public class PosterTakedownHandlerTests
     [Fact]
     public async Task TakeDownAndRestore_WhenEventDoesNotExist_ReturnNotFound()
     {
-        (await TakeDownAsync(Guid.NewGuid())).Error!.Type.Should().Be(ErrorType.NotFound);
-        (await RestoreAsync(Guid.NewGuid())).Error!.Type.Should().Be(ErrorType.NotFound);
+        var takeDown = await TakeDownAsync(Guid.NewGuid());
+        var restore = await RestoreAsync(Guid.NewGuid());
+
+        takeDown.Error!.Type.Should().Be(ErrorType.NotFound);
+        takeDown.Error.Message.Should().Be("找不到這個活動。");
+        restore.Error!.Type.Should().Be(ErrorType.NotFound);
+        restore.Error.Message.Should().Be("找不到這個活動。");
         AssertNothingWritten();
     }
 
@@ -167,6 +174,7 @@ public class PosterTakedownHandlerTests
         result.Error!.Type.Should().Be(ErrorType.Validation);
         result.Error.FieldErrors.Should().ContainKey(nameof(TakeDownPosterRequest.Reason));
         @event.IsPosterTakenDown.Should().BeFalse();
+        AssertNothingWritten();
     }
 
     // EPT-TAKEDOWN-008：上限以去除空白後的長度計算。
@@ -243,6 +251,67 @@ public class PosterTakedownHandlerTests
 
         result.IsSuccess.Should().BeTrue();
         _queryCache.RemoveCalls.Should().Equal(EventListCacheKey);
+    }
+
+    // EPT-HISTORY-001：紀錄須在提交之前加入，才會與活動狀態在同一交易寫入。
+    [Fact]
+    public async Task TakeDown_WhenSucceeds_AddsOneRecordBeforeCommit()
+    {
+        var @event = AddEvent();
+        var operatorId = Guid.NewGuid();
+        var calls = RecordAddAndCommit();
+
+        await TakeDownAsync(@event.Id, "  圖片侵權  ", operatorId);
+
+        calls.Should().Equal("add", "commit");
+        var record = _records.AddedRecords.Should().ContainSingle().Subject;
+        (record.EventId, record.Action, record.Reason, record.OperatorMemberId, record.OccurredAtUtc)
+            .Should().Be((@event.Id, PosterTakedownAction.TakenDown, "圖片侵權", operatorId, _dateTimeProvider.UtcNow));
+    }
+
+    // EPT-HISTORY-001
+    [Fact]
+    public async Task Restore_WhenSucceeds_AddsOneRecordWithProviderTimeBeforeCommit()
+    {
+        var @event = AddEvent();
+        @event.TakeDownPoster(Guid.NewGuid(), _dateTimeProvider.UtcNow, "原因");
+        _dateTimeProvider.UtcNow = new DateTime(2026, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+        var operatorId = Guid.NewGuid();
+        var calls = RecordAddAndCommit();
+
+        await CreateRestoreHandler().HandleAsync(@event.Id, operatorId, CancellationToken.None);
+
+        calls.Should().Equal("add", "commit");
+        var record = _records.AddedRecords.Should().ContainSingle().Subject;
+        (record.EventId, record.Action, record.Reason, record.OperatorMemberId, record.OccurredAtUtc)
+            .Should().Be((@event.Id, PosterTakedownAction.Restored, (string?)null, operatorId, _dateTimeProvider.UtcNow));
+    }
+
+    private List<string> RecordAddAndCommit()
+    {
+        var calls = new List<string>();
+        _records.OnAdded = () => calls.Add("add");
+        _unitOfWork.OnCommitted = () => calls.Add("commit");
+        return calls;
+    }
+
+    [Fact]
+    public async Task TakeDownAndRestore_WhenCancelledBeforeCommit_ThrowAndDoNotCommit()
+    {
+        var takenDown = AddEvent();
+        takenDown.TakeDownPoster(Guid.NewGuid(), _dateTimeProvider.UtcNow, "原因");
+        var shown = AddEvent();
+        using var cancellation = new CancellationTokenSource();
+        _unitOfWork.OnCommitStarting = cancellation.Cancel;
+
+        var takeDown = () => TakeDownAsync(shown.Id, cancellationToken: cancellation.Token);
+        await takeDown.Should().ThrowAsync<OperationCanceledException>();
+        _unitOfWork.LastTransaction!.Committed.Should().BeFalse();
+
+        var restore = () => RestoreAsync(takenDown.Id, cancellation.Token);
+        await restore.Should().ThrowAsync<OperationCanceledException>();
+        _unitOfWork.LastTransaction!.Committed.Should().BeFalse();
+        _queryCache.RemoveCalls.Should().BeEmpty();
     }
 
     // EPT-TAKEDOWN-012：原因可能含個資，只記錄活動與操作者。
