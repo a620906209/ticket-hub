@@ -26,6 +26,9 @@ vi.mock('../pages/buyer/EventDetailPage.vue', () => ({ default: { render: () => 
 // 刻意不帶 OrganizerId claim：驗證入口不要求已切換 Organizer（BW-ADMIN-ENTRY-001）。
 const ACCESS_TOKEN_WITHOUT_ORGANIZER = `header.${btoa(JSON.stringify({ sub: '1' }))}.signature`
 
+// 頁面延遲載入，第一次導覽要即時轉換並載入目標頁，全套並行時會超過 waitFor 預設的 1 秒
+const lazyPageWait = { timeout: 20_000 }
+
 let wrapper: VueWrapper | null = null
 
 async function mountAtHomeAs(role: MemberProfile['role']): Promise<VueWrapper> {
@@ -132,7 +135,7 @@ describe('BuyerLayout 會員下拉選單與區域切換選單', { timeout: 30_00
     await vi.waitFor(() => {
       expect(router.currentRoute.value.path).toBe('/platform/organizers')
       expect(router.currentRoute.value.name).toBe('platform-organizers')
-    })
+    }, lazyPageWait)
     await flushPromises()
     expect(layout.text()).toContain('待審核的主辦方')
   })
@@ -179,7 +182,7 @@ describe('BuyerLayout 會員下拉選單與區域切換選單', { timeout: 30_00
     findMenuItem('實名資料')!.click()
     await flushPromises()
 
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/me/real-name'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/me/real-name'), lazyPageWait)
     await flushPromises()
     expect(membersApi.getMyProfile).toHaveBeenCalled()
     expect(layout.text()).toContain('登記後無法自行修改')
@@ -237,7 +240,7 @@ describe('BuyerLayout 未登入時的「登入」連結', { timeout: 30_000 }, (
     await flushPromises()
 
     async function submitFormOn(heading: string, values: Record<string, string>): Promise<void> {
-      await vi.waitFor(() => expect(wrapper!.find('h1').text()).toBe(heading))
+      await vi.waitFor(() => expect(wrapper!.find('h1').text()).toBe(heading), lazyPageWait)
       await flushPromises()
       for (const [selector, value] of Object.entries(values)) await wrapper!.find(selector).setValue(value)
       await wrapper!.find('form').trigger('submit')
@@ -250,7 +253,7 @@ describe('BuyerLayout 未登入時的「登入」連結', { timeout: 30_000 }, (
       'input[autocomplete="new-password"]': 'Password123',
       'input[maxlength="16"]': 'TEST',
     })
-    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'), lazyPageWait)
     await submitFormOn('登入', {
       'input[autocomplete="username"]': 'user@example.com',
       'input[autocomplete="current-password"]': 'Password123',

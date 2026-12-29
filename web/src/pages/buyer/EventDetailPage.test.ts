@@ -110,14 +110,14 @@ function startLeavingPage(to: object = { path: '/orders' }) {
 let testPinia: Pinia
 
 // 每個 describe 自己的 beforeEach 會 mockReset pushMock；Vitest 4 的 mockReset 會還原成 vi.fn 傳入的實作，
-// 所以路由紀錄的模擬仍有效，這裡只重設狀態。
+// 所以路由紀錄的模擬仍有效。這裡也用 mockReset 而非 mockClear：後者不清改寫過的實作，會漏到下一個測試。
 beforeEach(() => {
   queryHistory = [{}]
   historyIndex = 0
   applyQuery({})
-  pushMock.mockClear()
-  replaceMock.mockClear()
-  backMock.mockClear()
+  pushMock.mockReset()
+  replaceMock.mockReset()
+  backMock.mockReset()
   // jsdom 沒有實作 scrollIntoView，自動選位成功後會呼叫。
   Element.prototype.scrollIntoView = () => {}
   testPinia = createPinia()
