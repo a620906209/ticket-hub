@@ -24,6 +24,18 @@
 
 - [x] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-005] unmount_DuringRefetchDelay_DoesNotRefetch` 在一次前端全套中失敗、重跑通過，當次沒有留下斷言訊息。先保留完整失敗輸出再查原因；`expect(vi.getTimerCount()).toBe(0)` 會計入同頁其他元件留下的計時器，是優先懷疑對象（未證實）。2026-12-26 同檔 `[BW-PAY-REMINDER-002]` 也在全套與型別檢查、建置同時執行時逾時 5000ms 一次，單獨重跑通過。（2026-12-26 完成，無對應 spec：以臨時測試重現——前面案例以真實時鐘掛載且沒卸載的頁面，倒數每秒重排，在假時鐘期間觸發就會多一個假計時器；改為每個案例結束後自動卸載。`BW-PAY-REMINDER-002` 的逾時未重現、原因未解，另列下一項）
 - [ ] `OrderDetailPage.test.ts` 的 `[BW-PAY-REMINDER-002]` 在全套與型別檢查、建置同時執行時曾逾時 5000ms 一次。2026-12-26 重跑 24 次未重現，推測是負載過高（未證實）；再次發生時保留完整輸出再追查。
+- [ ] `EventDetailPage.test.ts` 有 5 個測試依賴執行順序，隨機排序時會失敗。預設順序全數通過；目前未開隨機排序，CI 不受影響。（2026-12-29 發現，`0cf695b`、`83244bd` 改動前後都一樣）
+  - 重現（只跑該檔，共 513 個測試）：`docker compose exec -T web npx vitest run src/pages/buyer/EventDetailPage.test.ts --sequence.shuffle.tests --sequence.seed=1`。seed=1 失敗下列 5 個；seed=2、seed=3 只失敗 `[BW-CONFIRM-015]`。
+  - 失敗的測試：
+    1. `EventDetailPage 座位選購（既有行為的基礎測試覆蓋）` > `選擇可售座位並成功下單`
+    2. 同上 describe > `[BW-QUICK-001] 區域隨選：維持預設「全部區域」，抽出座位填入已選清單，由買家送出訂單`
+    3. 同上 describe > `[BW-QUICK-002] 區域隨選：指定單一分區時，只從該分區抽出座位，不會選到其他分區`
+    4. `EventDetailPage 需實名活動的標示與登記引導（real-name-verification）` > `[BW-RN-EVENT-007] 個人資料查詢失敗時不顯示提示，「下一步」可用且確認後會呼叫建立訂單 API`
+    5. `EventDetailPage 確認步驟（order-confirmation-page）` > `[BW-CONFIRM-015] confirmOrder_WhenSucceeded_ReplacesToOrderDetail`
+  - 失敗訊息都是 `expect(replaceMock).toHaveBeenCalledTimes(1)`：`AssertionError: expected "vi.fn()" to be called 1 times, but got 2 times`。
+  - 原因：`[BW-CONFIRM-018]` 的兩組與 `[BW-CONFIRM-020]` 共三處用 `replaceMock.mockImplementation(...)` 模擬「導向訂單明細失敗」，結束後沒有還原；全域 `beforeEach` 的 `replaceMock.mockClear()` 只清呼叫紀錄，不清改寫過的實作。之後執行的測試下單成功後也會導向失敗，頁面退回選位時再呼叫一次 `replace`，所以變成 2 次。預設順序下這 5 個測試排在那三處之前，因此不受影響。
+  - 建議修法：全域 `beforeEach` 的 `replaceMock.mockClear()` 改為 `replaceMock.mockReset()`（會還原成 `vi.fn(...)` 建立時的實作）。已用不改 repo 的臨時設定驗證：只換這一處，seed=1、2、3 都是 513 個全過。`pushMock`、`backMock` 可一併改以求一致（未驗證）。
+  - 完成時：以多個 seed 重跑該檔，再跑預設順序的前端全套；是否在 CI 常態開隨機排序另行決定。
 
 ## 排隊
 
