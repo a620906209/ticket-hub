@@ -143,7 +143,7 @@
 - [x] 以 Web Locks 讓各分頁依序換發 Refresh Token，避免兩個分頁以同一 Token 換發時，敗方的 401 先到而讓兩個分頁都須重新登入。（2026-12-29 完成，multi-tab-session-consistency）
 - [x] 換發後的帳號與換發前不同時（另一分頁改登入其他帳號），不以新帳號重試原請求。（2026-12-29 完成，multi-tab-session-consistency）
 - [x] 切換主辦方的回應在改登入其他帳號後才到達時，不覆蓋新帳號的 Access Token。（2026-12-29 完成，multi-tab-session-consistency）
-- [ ] 後端對剛輪替的 Refresh Token 提供短暫寬限期：換發已在後端完成但回應遺失時，下次換發會被判定為重複使用，撤銷該會員所有裝置的 Token。
+- [x] 後端對剛輪替的 Refresh Token 提供短暫寬限期：換發已在後端完成但回應遺失時，下次換發會被判定為重複使用，撤銷該會員所有裝置的 Token。（2026-12-29 完成，refresh-token-grace-period）
 - [ ] `useCaptcha.refresh()` 換圖期間不清空舊的 token，新圖回來前送出仍會帶已用過的驗證碼（審查讀碼發現、既有行為）。
 - [x] 同一分頁恢復登入與換發重疊、另一方先成功時，可能誤顯示恢復登入失敗（審查讀碼推論）。（2026-12-29 完成，multi-tab-session-consistency）
 - [x] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。（2026-12-29 完成，multi-tab-session-consistency）

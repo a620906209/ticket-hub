@@ -24,7 +24,7 @@ public class DeactivateMemberHandlerTests
 
         var activeToken = RefreshToken.Issue(member.Id, "hash-active", DateTime.UtcNow.AddDays(14));
         var usedToken = RefreshToken.Issue(member.Id, "hash-used", DateTime.UtcNow.AddDays(14));
-        usedToken.MarkAsUsed();
+        usedToken.MarkAsUsed(DateTime.UtcNow);
         var alreadyRevokedToken = RefreshToken.Issue(member.Id, "hash-revoked", DateTime.UtcNow.AddDays(14));
         alreadyRevokedToken.Revoke();
 

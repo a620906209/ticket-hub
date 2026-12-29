@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using FluentAssertions;
 using ProjectC.Application.Authentication.Refresh;
 using ProjectC.Application.Common;
@@ -104,7 +105,7 @@ public class SwitchOrganizerContextHandlerTests
         switchResult.IsSuccess.Should().BeTrue();
         _dbContext.RefreshTokenData.Should().ContainSingle("切換不建立任何新的 RefreshToken 資料列");
 
-        var refreshHandler = new RefreshTokenHandler(_dbContext, _tokenService, _dateTimeProvider, new AuthOptions());
+        var refreshHandler = new RefreshTokenHandler(_dbContext, _tokenService, _dateTimeProvider, new AuthOptions(), NullLogger<RefreshTokenHandler>.Instance);
         var refreshResult = await refreshHandler.HandleAsync(new RefreshTokenRequest(plainText), CancellationToken.None);
 
         refreshResult.IsSuccess.Should().BeTrue("切換後該筆 Refresh Token 仍應能正常用於既有換發端點");
@@ -204,13 +205,31 @@ public class SwitchOrganizerContextHandlerTests
     {
         var member = SeedMember();
         var (token, plainText) = SeedActiveRefreshToken(member.Id);
-        token.MarkAsUsed();
+        token.MarkAsUsed(DateTime.UtcNow);
         var organizer = SeedOrganizer(OrganizerStatus.Approved, member.Id);
 
         var result = await _handler.HandleAsync(member.Id, organizer.Id, new SwitchOrganizerContextRequest(plainText), CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error!.Type.Should().Be(ErrorType.Unauthorized);
+    }
+
+    // GRACE-014：寬限期只適用於換發與登出，切換操作情境仍只接受未輪替的 Token。
+    [Fact]
+    public async Task HandleAsync_WithJustRotatedRefreshToken_ReturnsUnauthorizedAndLeavesAllTokensUnchanged()
+    {
+        var member = SeedMember();
+        var (_, plainText) = SeedActiveRefreshToken(member.Id);
+        var organizer = SeedOrganizer(OrganizerStatus.Approved, member.Id);
+        var refreshHandler = new RefreshTokenHandler(_dbContext, _tokenService, _dateTimeProvider, new AuthOptions(), NullLogger<RefreshTokenHandler>.Instance);
+        (await refreshHandler.HandleAsync(new RefreshTokenRequest(plainText), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        var before = _dbContext.RefreshTokenData.Select(t => (t.Id, t.Status, t.OrganizerId)).ToList();
+
+        var result = await _handler.HandleAsync(member.Id, organizer.Id, new SwitchOrganizerContextRequest(plainText), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error!.Type.Should().Be(ErrorType.Unauthorized);
+        _dbContext.RefreshTokenData.Select(t => (t.Id, t.Status, t.OrganizerId)).Should().Equal(before);
     }
 
     // ORG-SWITCH-006

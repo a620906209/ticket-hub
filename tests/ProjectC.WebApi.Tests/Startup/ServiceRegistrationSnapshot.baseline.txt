@@ -167,6 +167,7 @@ Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.In
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Infrastructure.Security.JwtOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Infrastructure.Tickets.TicketSigningOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.WebApi.Extensions.MockServicesOptions] | instance
+Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.AuthOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.CaptchaOptions] | ProjectC.WebApi.Extensions.CaptchaOptionsValidator
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.CaptchaOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.CaptchaRateLimitingOptions] | instance

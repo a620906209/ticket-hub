@@ -1,6 +1,6 @@
 # 0034 剛輪替的 Refresh Token 寬限期為 120 秒，可設定，上限 600 秒
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-29）
 - 日期：2026-12-29
 - 來源：change `refresh-token-grace-period`
 

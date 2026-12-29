@@ -21,7 +21,11 @@ public static class AuthenticationServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
-        services.Configure<AuthOptions>(configuration.GetSection("Auth"));
+        services
+            .AddOptions<AuthOptions>()
+            .Bind(configuration.GetSection("Auth"))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<AuthOptions>>().Value);
 
         services.AddSingleton<IDateTimeProvider, SystemDateTimeProvider>();

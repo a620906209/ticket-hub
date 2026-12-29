@@ -31,14 +31,14 @@ public sealed class LogoutHandler
         var token = await _dbContext.RefreshTokens
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
 
-        // 查無或非 Active 都回成功且不寫入：回應與成功相同，不揭露 Token 是否存在；
-        // Used Token 不改成 Revoked，重複使用偵測留給換發端點（決策 2）。
-        if (token is null || token.Status != RefreshTokenStatus.Active)
+        // 沒有可撤銷的對象時回成功且不寫入：回應與成功相同，不揭露 Token 是否存在。
+        var tokenToRevoke = token is null ? null : await FindTokenToRevokeAsync(token, cancellationToken);
+        if (tokenToRevoke is null)
         {
             return Result.Success();
         }
 
-        token.Revoke();
+        tokenToRevoke.Revoke();
         try
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
@@ -49,10 +49,22 @@ public sealed class LogoutHandler
             // 只記識別碼，不記 Token 明文或雜湊。
             _logger.LogWarning(
                 "Logout lost a concurrency race on refresh token {RefreshTokenId} of member {MemberId}; token was not revoked",
-                token.Id, token.MemberId);
+                tokenToRevoke.Id, tokenToRevoke.MemberId);
             return Result.Failure(Error.Conflict(TokenStateChangedMessage));
         }
 
         return Result.Success();
     }
+
+    // 送出的 Token 已被輪替，代表用戶端可能沒收到接替者；接替者若留著，寬限期內仍能用舊 Token 換發。
+    // Used Token 本身不改成 Revoked，重複使用偵測留給換發端點。
+    private async Task<RefreshToken?> FindTokenToRevokeAsync(RefreshToken token, CancellationToken cancellationToken) =>
+        token.Status switch
+        {
+            RefreshTokenStatus.Active => token,
+            RefreshTokenStatus.Used => await _dbContext.RefreshTokens.FirstOrDefaultAsync(
+                t => t.MemberId == token.MemberId && t.PreviousTokenId == token.Id && t.Status == RefreshTokenStatus.Active,
+                cancellationToken),
+            _ => null,
+        };
 }

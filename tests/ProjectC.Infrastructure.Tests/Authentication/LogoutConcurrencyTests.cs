@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -85,7 +86,7 @@ public class LogoutConcurrencyTests
         _ = await logoutDbContext.RefreshTokens.SingleAsync(t => t.Id == tokenId);
 
         await using var refreshDbContext = _fixture.CreateDbContext();
-        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions());
+        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions(), NullLogger<RefreshTokenHandler>.Instance);
         var refreshResult = await refreshHandler.HandleAsync(new RefreshTokenRequest(plainTextToken), CancellationToken.None);
         refreshResult.IsSuccess.Should().BeTrue("換發先完成，MUST 正常成功");
 

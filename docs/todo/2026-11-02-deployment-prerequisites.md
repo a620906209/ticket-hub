@@ -328,3 +328,42 @@ UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id' AND "Po
 ### 回滾
 
 API 與 web 都退回前一版即可，不需要退回 migration。退回後刪除 `query-cache:events:list:v4` 或等待 30 秒，海報即恢復顯示外站原圖（依上方步驟人工清除者除外）。**只退回 API 而不退回 web，海報會被 CSP 擋下。** 再次升版後，期間建立的活動由補存處理。
+
+## Refresh Token 寬限期的升版、回滾與緊急停用（2026-12-29，refresh-token-grace-period）
+
+剛輪替的 Refresh Token 在接替者尚未使用時，可在寬限期內（預設 120 秒）重新換發。設定鍵為 `Auth__RefreshTokenReuseGraceSeconds`（0–600，0 為停用；超出範圍 API 啟動失敗）；compose 由 `.env` 的 `AUTH_REFRESH_TOKEN_REUSE_GRACE_SECONDS` 帶入，K8s 在 `k8s/10-configmap.yaml`。
+
+### 升版順序
+
+1. **先套用 migration** `AddRefreshTokenUsedAtUtc`（只新增可為 null 的欄位 `RefreshTokens.UsedAtUtc`，舊版可繼續運作）。順序相反時新版查詢不存在的欄位，登入與換發全部失敗。
+2. **以寬限期 0 部署新版**（設定檔預設是 120，須自行改為 0）。
+3. **舊版實例全部停止後**，再改為 120 並重新啟動所有副本。
+
+理由：滾動期間新舊版並存，以舊 Token 登出若由舊版處理，不會撤銷接替者；寬限期若已開啟，之後仍可由新版以舊 Token 換發，使已登出的工作階段復活。另外，滾動期間由舊版處理的重試仍依嚴格規則撤銷該會員所有 Token。
+
+### 套用設定
+
+```bash
+# compose：restart 不會重讀環境變數，須重建容器（正式 compose 加上 -f <正式 compose 檔> -p <專案名稱>）
+docker compose up -d api
+# K8s：ConfigMap 變更不會自動套用到執行中的 Pod
+kubectl apply -f k8s/10-configmap.yaml
+kubectl rollout restart deploy/api -n projectc
+kubectl rollout status deploy/api -n projectc
+```
+
+### 回滾
+
+1. 先將寬限期設為 0，並依上方方式重新啟動**所有**副本。
+2. 再部署前一版，**不需退回 migration**：舊版忽略 `UsedAtUtc` 欄位，並恢復嚴格行為（已輪替的 Token 再次送出即撤銷該會員所有 Token）。
+
+理由同升版：滾動回滾期間新舊版並存，以舊 Token 登出若由舊版處理，不會撤銷接替者，寬限期未關閉時仍可由新版以舊 Token 換發。情況緊急時可直接部署前一版，代價是滾動期間存在這個缺口。
+
+### 緊急停用
+
+寬限期疑似被濫用時：
+
+1. 將寬限期設為 0，並依上方方式重新啟動**所有**副本。
+2. 停用**不會撤銷已換到的 Token**；受影響的會員仍須重設密碼，或由管理員停用帳號。
+
+以寬限期換發時會留下 Information 日誌 `Refresh token {RefreshTokenId} of member {MemberId} was reused within the grace period`，可據以找出受影響的會員。

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -86,7 +87,7 @@ public class OrganizerRefreshSwitchConcurrencyTests
 
         // 「輸家」用卡住舊版本的 DbContext 繼續執行換發：內部查詢因 identity resolution 拿到同一個
         // 已追蹤的舊版本 entity，SaveChanges 時因 xmin 不匹配而拋出 DbUpdateConcurrencyException。
-        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions());
+        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions(), NullLogger<RefreshTokenHandler>.Instance);
         var refreshResult = await refreshHandler.HandleAsync(new RefreshTokenRequest(plainTextToken), CancellationToken.None);
 
         refreshResult.IsSuccess.Should().BeFalse("換發後完成，MUST 因併發衝突被拒絕");
@@ -112,7 +113,7 @@ public class OrganizerRefreshSwitchConcurrencyTests
 
         // 「贏家」（換發）用全新 DbContext 完整跑完並提交（MarkAsUsed + 新增輪替記錄）。
         await using var refreshDbContext = _fixture.CreateDbContext();
-        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions());
+        var refreshHandler = new RefreshTokenHandler(refreshDbContext, CreateTokenService(), DateTimeProvider, new AuthOptions(), NullLogger<RefreshTokenHandler>.Instance);
         var refreshResult = await refreshHandler.HandleAsync(new RefreshTokenRequest(plainTextToken), CancellationToken.None);
         refreshResult.IsSuccess.Should().BeTrue("換發先完成，MUST 正常成功");
 

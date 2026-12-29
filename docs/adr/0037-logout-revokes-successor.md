@@ -1,6 +1,6 @@
 # 0037 以已輪替的 Token 登出時，一併撤銷接替 Token
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-29）
 - 日期：2026-12-29
 - 來源：change `refresh-token-grace-period`
 

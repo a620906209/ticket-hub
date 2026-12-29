@@ -12,6 +12,7 @@
 | 機制 | JWT Bearer；Access Token + Refresh Token | `AuthenticationServiceCollectionExtensions.cs` |
 | Access Token 效期 | 預設 30 分鐘（可設 1–1440） | `JwtOptions.AccessTokenExpirationMinutes` |
 | Refresh Token 效期 | 預設 14 天 | `AuthOptions.RefreshTokenExpirationDays` |
+| Refresh Token 寬限期 | 剛輪替的 Refresh Token 在接替者尚未使用時可再次換發（寬限期內可多次），每次以新的接替者取代前一個，預設 120 秒（0–600，0 停用），從第一次輪替起算；超出條件視為重複使用，撤銷該會員所有 Token。以已輪替的 Token 登出會撤銷接替者。切換主辦方不適用寬限期 | `AuthOptions.RefreshTokenReuseGraceSeconds`、`RefreshTokenHandler`、`LogoutHandler` |
 | 驗證項目 | Issuer、Audience、Lifetime、簽章金鑰皆驗證；ClockSkew 30 秒；SigningKey ≥ 32 字元，啟動時驗證（Fail Fast） | 同上 |
 | Claim | `MapInboundClaims = false`；角色用 `ClaimTypes.Role`；主辦方用自訂 `CustomClaimTypes.OrganizerId` | `JwtTokenService`、`CustomClaimTypes` |
 | Policy | `AdminOnly`（角色 Admin）、`RequireOrganizerContext`（token 須帶合法 OrganizerId） | `AuthorizationPolicies` |

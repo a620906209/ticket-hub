@@ -1,6 +1,6 @@
 # 0035 寬限期內重複使用時發新的一組，並撤銷尚未使用的接替 Token
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-29）
 - 日期：2026-12-29
 - 來源：change `refresh-token-grace-period`
 
