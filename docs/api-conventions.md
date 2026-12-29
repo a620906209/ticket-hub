@@ -16,7 +16,7 @@
 | Claim | `MapInboundClaims = false`；角色用 `ClaimTypes.Role`；主辦方用自訂 `CustomClaimTypes.OrganizerId` | `JwtTokenService`、`CustomClaimTypes` |
 | Policy | `AdminOnly`（角色 Admin）、`RequireOrganizerContext`（token 須帶合法 OrganizerId） | `AuthorizationPolicies` |
 | Controller 預設 | 會員資源類 Controller 以 `[Authorize]` 保護；`/api/admin/*` 用 Policy；匿名端點僅 `auth`、`captcha`、公開活動查詢、海報圖片 `GET /api/posters/{imageId}`（只回傳未下架活動的圖片；已下架海報由 `AdminOnly` 的 `GET /api/admin/posters/{eventId}/image` 讀取） | 各 Controller |
-| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這兩個 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
+| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。同一瀏覽器的分頁以 Web Locks 依序換發（等候上限 30 秒，逾時視為暫時無法換發）。換發後的帳號（`sub`）與原請求送出時不同時不重放，丟出前端自建的 `ApiError(503, title: SessionAccountChanged)`。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這些 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
 
 ## 2. 錯誤格式
 
@@ -72,8 +72,8 @@
 ### 前端逾時與結果不明
 
 - 前端逾時由 `web/src/api/httpClient.ts` 設定：查詢（GET）30 秒、寫入（其餘方法）90 秒，含讀取回應內容；換發 Token 與重送各自計時。逾時丟出 `RequestTimeoutError`。寫入高於 nginx 預設的 60 秒，正式環境通常先收到閘道的 504。
-- 寫入操作遇到逾時、網路中斷、502 或 504 時視為**結果不明**（`web/src/utils/errors.ts` 的 `isUnknownResult`）：後端可能已完成，前端不可顯示為失敗，須提示如何確認，也不自動重送。兩個例外：登出不顯示錯誤；換發 Token 逾時或失敗時，原請求確定沒有執行，以登入狀態的錯誤呈現（原請求的 401 或 `SessionRenewalUnavailable`），不視為結果不明。
-- 500 與 503 仍視為失敗：503 由後端的資料庫逾時或前端的 `SessionRenewalUnavailable` 產生。
+- 寫入操作遇到逾時、網路中斷、502 或 504 時視為**結果不明**（`web/src/utils/errors.ts` 的 `isUnknownResult`）：後端可能已完成，前端不可顯示為失敗，須提示如何確認，也不自動重送。兩個例外：登出不顯示錯誤；換發 Token 逾時或失敗時，原請求確定沒有執行，以登入狀態的錯誤呈現（原請求的 401、`SessionRenewalUnavailable` 或 `SessionAccountChanged`），不視為結果不明。
+- 500 與 503 仍視為失敗：503 由後端的資料庫逾時，或前端的 `SessionRenewalUnavailable`、`SessionAccountChanged` 產生。
 
 ### 不一致／待決定
 

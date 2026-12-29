@@ -44,6 +44,6 @@ export function logout(refreshToken: string): Promise<void> {
   })
 }
 
-export function getMyProfile(): Promise<MemberProfile> {
-  return request('/members/me')
+export function getMyProfile(accessToken?: string): Promise<MemberProfile> {
+  return request('/members/me', { accessToken })
 }

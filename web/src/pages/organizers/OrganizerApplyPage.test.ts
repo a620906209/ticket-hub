@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import OrganizerApplyPage from './OrganizerApplyPage.vue'
 import * as organizersApi from '../../api/organizers'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
@@ -74,6 +74,24 @@ describe('OrganizerApplyPage 申請建立主辦方', () => {
     expect(applySwitchedAccessTokenMock).not.toHaveBeenCalled()
     expect(pushMock).toHaveBeenCalledWith({ name: 'my-organizers' })
     expect(wrapper.find('.el-alert').exists()).toBe(false)
+  })
+
+  it('[AWU-LIST-008] 自動切換的結果未套用時不提示，依既有流程完成', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning')
+    applySwitchedAccessTokenMock.mockReturnValue(false)
+    vi.mocked(organizersApi.applyForOrganizer).mockResolvedValue({ id: 'org-1' })
+    vi.mocked(organizersApi.switchOrganizerContext).mockResolvedValue({ accessToken: 'new-access-token' })
+    const wrapper = mountPage()
+
+    await wrapper.find('input').setValue('My Organizer')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(applySwitchedAccessTokenMock).toHaveBeenCalledWith('new-access-token')
+    expect(warningSpy).not.toHaveBeenCalled()
+    expect(pushMock).toHaveBeenCalledWith({ name: 'my-organizers' })
+    expect(wrapper.find('.el-alert').exists()).toBe(false)
+    warningSpy.mockRestore()
   })
 
   // AWU-APPLY-004：自動切換因非預期原因（網路逾時／5xx）失敗

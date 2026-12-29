@@ -3,7 +3,8 @@ import { ref, computed } from 'vue'
 import * as authApi from '../api/auth'
 import { ApiError, configureHttpClientAuth, configureHttpClientRefresh } from '../api/httpClient'
 import type { RefreshOutcome } from '../api/httpClient'
-import { decodeJwtPayload } from '../utils/jwt'
+import { decodeJwtPayload, isSameAccount } from '../utils/jwt'
+import { LOCK_NOT_ACQUIRED, runExclusively } from '../utils/crossTabLock'
 import type { MemberProfile } from '../types/apiResponses'
 
 const REFRESH_TOKEN_STORAGE_KEY = 'ticketing.refreshToken'
@@ -85,9 +86,9 @@ export const useAuthStore = defineStore('auth', () => {
       profile = await authApi.getMyProfile()
     } catch (error) {
       if (isCancelled()) cancelLogin(issuedTokens)
-      // 留著 token 的話，畫面停在登入頁、重新整理卻已登入，共用電腦上的下一位使用者可取得帳號。
-      clearSession()
-      clearStoredRefreshToken()
+      // 這次的 Refresh Token 尚未保存，此時保存著的來自另一個分頁或另一次已成功的登入，不可刪除。
+      // Access Token 已不是這次登入的值時，代表查詢期間的換發已寫入它的結果，清掉會只剩會員資料
+      if (accessToken.value === tokens.accessToken) clearSession()
       throw error
     }
     if (isCancelled()) cancelLogin(issuedTokens)
@@ -135,11 +136,17 @@ export const useAuthStore = defineStore('auth', () => {
     const isSuperseded = () => isSessionSwitched(epochAtStart) || getStoredRefreshToken() !== expectedToken
 
     let issuedToken: string
+    let issuedAccessToken: string
+    // 另一個分頁改登入其他帳號時，換發取得的是那個帳號的 Token
+    let isAccountChanged = false
     try {
       const tokens = await authApi.refresh(refreshToken)
       issuedToken = tokens.refreshToken
+      issuedAccessToken = tokens.accessToken
       if (!isSuperseded()) {
-        accessToken.value = tokens.accessToken
+        isAccountChanged = accessToken.value !== null && !isSameAccount(accessToken.value, issuedAccessToken)
+        // 帳號已變更時等查到會員資料再一起換，避免 Access Token 與會員資料分屬兩個帳號
+        if (!isAccountChanged) accessToken.value = issuedAccessToken
         storeRefreshToken(issuedToken)
         expectedToken = issuedToken
       }
@@ -157,26 +164,54 @@ export const useAuthStore = defineStore('auth', () => {
 
     let profile: MemberProfile
     try {
-      profile = await authApi.getMyProfile()
+      profile = await authApi.getMyProfile(isAccountChanged ? issuedAccessToken : undefined)
     } catch (error) {
       if (isSuperseded()) return discard()
-      // 新的 Token 已經取得，暫時查不到會員資料時沿用原本的資料
-      return isSessionRejected(error) ? rejectSession() : 'renewed-without-profile'
+      if (isSessionRejected(error)) return rejectSession()
+      // 新的 Token 已經取得：帳號未變更時沿用原本的會員資料；已變更時沒有可沿用的資料
+      return isAccountChanged ? 'unavailable' : 'renewed-without-profile'
     }
     if (isSuperseded()) return discard()
+    if (isAccountChanged) accessToken.value = issuedAccessToken
     member.value = profile
+    // 排在後面的恢復可能在這次換發完成前就逾時並顯示提示
+    bootstrapError.value = false
     return 'renewed'
   }
 
-  async function refreshSession(): Promise<RefreshOutcome> {
-    const refreshToken = getStoredRefreshToken()
-    if (!refreshToken) {
+  // 同一瀏覽器的分頁共用會輪替的 Refresh Token，並行換發會讓後到者被拒絕而登出，因此依序進行
+  async function renewExclusively(
+    epochAtStart: number,
+  ): Promise<RefreshOutcome | 'renewed-without-profile' | 'stale' | 'not-acquired'> {
+    // 沒有 Token 可換發時不等鎖，否則另一個分頁的換發卡住會讓未登入的頁面停在載入中
+    if (!getStoredRefreshToken()) {
       clearSession()
       return 'rejected'
     }
 
+    const outcome = await runExclusively(async () => {
+      // 先比對序號：本分頁在等候期間登出或改登入時，保存的 Token 已不屬於這次換發
+      if (isSessionSwitched(epochAtStart)) return 'stale'
+      const refreshToken = getStoredRefreshToken()
+      if (!refreshToken) {
+        clearSession()
+        return 'rejected'
+      }
+      return renewSession(refreshToken)
+    })
+    if (outcome !== LOCK_NOT_ACQUIRED) return outcome
+
+    if (isSessionSwitched(epochAtStart)) return 'stale'
+    if (!getStoredRefreshToken()) {
+      clearSession()
+      return 'rejected'
+    }
+    return 'not-acquired'
+  }
+
+  async function refreshSession(): Promise<RefreshOutcome> {
     const epochAtStart = sessionEpoch
-    const outcome = await renewSession(refreshToken)
+    const outcome = await renewExclusively(epochAtStart)
     if (outcome === 'stale') {
       // 仍保存著 Token（可能是別的帳號的）：不重試原請求，也不讓頁面當成登入失效
       if (getStoredRefreshToken() !== null) return 'unavailable'
@@ -184,6 +219,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (!isSessionSwitched(epochAtStart)) clearSession()
       return 'rejected'
     }
+    if (outcome === 'not-acquired') return 'unavailable'
     return outcome === 'renewed-without-profile' ? 'renewed' : outcome
   }
 
@@ -193,18 +229,18 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function bootstrapAsync(): Promise<void> {
     bootstrapError.value = false
-    const refreshToken = getStoredRefreshToken()
-    if (!refreshToken) {
-      clearSession()
-      return
-    }
-
     const epochAtStart = sessionEpoch
-    const outcome = await renewSession(refreshToken)
-    if (outcome === 'unavailable' || outcome === 'renewed-without-profile') {
+    const outcome = await renewExclusively(epochAtStart)
+    if (outcome === 'not-acquired') {
+      // 不清除登入狀態：排在前面的換發可能仍在進行，Access Token 是它剛寫入的
+      if (!isAuthenticated.value) bootstrapError.value = true
+    } else if (outcome === 'unavailable' || outcome === 'renewed-without-profile') {
       // 非預期錯誤（網路中斷、逾時、5xx）：保留 refresh token，可能只是這次請求失敗。
-      clearSession()
-      bootstrapError.value = true
+      // 本分頁已由另一次換發取得登入狀態時，這次失敗不使它失效
+      if (!isAuthenticated.value) {
+        clearSession()
+        bootstrapError.value = true
+      }
     } else if (outcome === 'stale' && !isSessionSwitched(epochAtStart)) {
       // 另一個分頁換了 Token 就提示重試；另一個分頁登出則視為未登入
       if (getStoredRefreshToken() !== null) bootstrapError.value = true
@@ -220,9 +256,12 @@ export const useAuthStore = defineStore('auth', () => {
   /**
    * 切換操作情境成功後套用新 Access Token。刻意不比照 login/refresh 呼叫 storeRefreshToken——
    * 切換端點回應 MUST NOT 包含新的 Refresh Token，呼叫端沿用原本持有的那一組（ORG-SWITCH-007）。
+   * 回應可能晚於登出或改登入其他帳號，因此只套用同一帳號的 Token，並回傳是否套用。
    */
-  function applySwitchedAccessToken(newAccessToken: string): void {
+  function applySwitchedAccessToken(newAccessToken: string): boolean {
+    if (!accessToken.value || !isSameAccount(accessToken.value, newAccessToken)) return false
     accessToken.value = newAccessToken
+    return true
   }
 
   return {
