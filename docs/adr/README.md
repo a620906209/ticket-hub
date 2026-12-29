@@ -63,3 +63,7 @@
 | [0031](0031-no-web-locks-fallback.md) | 瀏覽器不支援 Web Locks 時直接換發 | `multi-tab-session-consistency` | 已確認 |
 | [0032](0032-adopt-other-tab-account.md) | 另一個分頁換帳號後，本分頁改用新帳號，但原請求不重試 | `multi-tab-session-consistency` | 已確認 |
 | [0033](0033-stale-organizer-switch-notice.md) | 切換主辦方的回應過期時不套用並提示 | `multi-tab-session-consistency` | 已確認 |
+| [0034](0034-refresh-token-grace-length.md) | 剛輪替的 Refresh Token 寬限期為 120 秒，可設定，上限 600 秒 | `refresh-token-grace-period` | 待確認 |
+| [0035](0035-refresh-token-grace-reissue.md) | 寬限期內重複使用時發新的一組，並撤銷尚未使用的接替 Token | `refresh-token-grace-period` | 待確認 |
+| [0036](0036-refresh-token-grace-storage.md) | 輪替時間存在資料庫，由應用程式時鐘判斷寬限期 | `refresh-token-grace-period` | 待確認 |
+| [0037](0037-logout-revokes-successor.md) | 以已輪替的 Token 登出時，一併撤銷接替 Token | `refresh-token-grace-period` | 待確認 |
