@@ -78,6 +78,10 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run test
+      # 每次用不同 seed 打亂同一檔內的測試順序，找出依賴前一個測試殘留狀態的測試。
+      # 失敗時 log 會印出 seed，在下方指令後再加 --sequence.seed=<seed> 可重現相同的執行順序。
+      - name: Vitest in random order
+        run: npm run test -- --sequence.shuffle.tests
       # build 包含 vue-tsc 型別檢查。
       - run: npm run build
       # --with-deps 一併安裝系統函式庫與中文字型；沒有中文字型時量到的文字寬度不準。

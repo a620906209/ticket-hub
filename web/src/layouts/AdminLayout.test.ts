@@ -31,6 +31,9 @@ function fakeAccessTokenWithOrganizerId(organizerId: string): string {
   return `header.${base64url}.signature`
 }
 
+// 頁面延遲載入，第一次導覽要即時轉換並載入目標頁，全套並行時會超過 waitFor 預設的 1 秒
+const lazyPageWait = { timeout: 20_000 }
+
 // 頁面改為延遲載入後，第一次導航到某頁要先轉換並載入該頁（含 Element Plus），整套測試並行時可能超過預設 5 秒
 describe('AdminLayout', { timeout: 30_000 }, () => {
   beforeEach(async () => {
@@ -58,12 +61,11 @@ describe('AdminLayout', { timeout: 30_000 }, () => {
     await menuItem!.trigger('click')
     await flushPromises()
 
-    // ElMenu 的 router 模式經由 router.push 非同步導覽（含 beforeEach 守衛），單次 flushPromises 在高負載下不保證已完成；
-    // 第一次導覽還要即時載入核銷頁，全套並行時會超過 waitFor 預設的 1 秒。
+    // ElMenu 的 router 模式經由 router.push 非同步導覽（含 beforeEach 守衛），單次 flushPromises 在高負載下不保證已完成。
     await vi.waitFor(() => {
       expect(router.currentRoute.value.path).toBe('/admin/redeem')
       expect(router.currentRoute.value.name).toBe('admin-redeem')
-    }, { timeout: 20_000 })
+    }, lazyPageWait)
   })
 })
 
@@ -268,7 +270,7 @@ describe('AdminLayout 窄螢幕抽屜選單', { timeout: 30_000 }, () => {
     await vi.waitFor(() => {
       expect(router.currentRoute.value.path).toBe('/admin/redeem')
       expect(router.currentRoute.value.name).toBe('admin-redeem')
-    })
+    }, lazyPageWait)
     await expectDrawerClosed()
   })
 
@@ -372,7 +374,7 @@ describe('AdminLayout 窄螢幕抽屜選單', { timeout: 30_000 }, () => {
     await flushPromises()
 
     expect(logoutSpy).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'), lazyPageWait)
   })
 
   it('[AWU-MOBILE-NAV-007] 主辦方名稱為 100 字元時，名稱入口的 title 屬性為完整名稱', async () => {
