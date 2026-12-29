@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import MyOrdersPage from './MyOrdersPage.vue'
@@ -27,6 +27,9 @@ function createDeferred<T>(): Deferred<T> {
 
 
 vi.mock('../../api/orders')
+
+// 沒卸載的頁面仍以真實時鐘倒數；計時器在測試環境拆除後才觸發時，Vitest 會以未處理例外讓整批測試失敗。
+enableAutoUnmount(afterEach)
 
 type SummaryFields = Pick<MyOrderSummary, 'id' | 'eventId' | 'eventTitle' | 'status' | 'heldUntilUtc'>
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, mount, flushPromises, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import VenueListPage from './VenueListPage.vue'
 import * as adminApi from '../../api/admin'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
@@ -9,6 +9,11 @@ import { addBatch, clickButton, fillField, findVisibleButton } from './seatMapTe
 
 vi.mock('../../api/admin')
 enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  // 真的提示會在 3 秒後自行關閉並播放離場動畫，它不屬於掛載的元件、卸載清不掉；測試環境先拆除時就成為未處理例外。
+  vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }))
+})
 
 describe('VenueListPage 座位圖摘要', () => {
   beforeEach(() => {
