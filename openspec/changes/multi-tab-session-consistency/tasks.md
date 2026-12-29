@@ -8,7 +8,7 @@
   - 預期 RED（空實作直接執行 callback）：兩次呼叫重疊、等候 30 秒後 callback 仍被執行。「不支援時直接執行」與例外原樣拋出兩項在空實作就會通過，記為回歸保護。
   - 紀錄（RED／GREEN／重構）：
 
-- [ ] 1.2 `refreshSession` 與 `bootstrapAsync` 在鎖內執行（BW-TAB-001～006）
+- [ ] 1.2 `refreshSession` 與 `bootstrapAsync` 在鎖內執行（BW-TAB-001～006、014、015）
   - 測試：`stores/auth.test.ts` 以兩個 pinia 模擬兩個分頁共用 `localStorage` 與假 LockManager；涉及原請求結果的部分在 `api/httpClient.test.ts` 以真實 store 加假 `fetch` 驗證。
     - BW-TAB-001：假後端只接受目前有效的 Refresh Token，並記錄同時進行的換發數。斷言最大值為 1、第二次使用第一次取得的 Token、兩邊都維持登入。另一個案例讓第一個分頁的會員資料查詢暫不回應，斷言此時第二個分頁沒有送出換發，回應後兩邊的 `refreshSession` 都回 `renewed`。`httpClient` 的狀態是模組單例，兩個分頁的原請求結果由 5.1 驗證。
     - BW-TAB-002：等候期間保存的 Token 被移除；斷言換發次數為 0、登入狀態已清除、原請求為 `401`。
@@ -16,7 +16,9 @@
     - BW-TAB-004：登出、登出後改登入各一個案例；斷言操作在鎖釋放前就完成、鎖釋放後沒有換發、最終登入狀態與原請求的錯誤。
     - BW-TAB-005：移除 `navigator.locks`，斷言換發並重試成功（既有行為的回歸保護，預期一開始就通過）。
     - BW-TAB-006：恢復與換發重疊，兩種先後各一個案例；斷言原請求成功、`isAuthenticated` 為 `true` 且 `bootstrapError` 為 `false`。
-  - 預期 RED：001 同時換發數為 2；002、004 換發次數為 1；003 沒有等候就換發；006 其中一方以作廢結束。
+    - BW-TAB-014：換發的會員資料查詢暫不回應時呼叫恢復，推進 30 秒後才回應；斷言 `isAuthenticated` 為 `true`、Access Token 為換發取得的值、`bootstrapError` 為 `false`、恢復沒有送出換發。原請求重試成功在 `api/httpClient.test.ts` 斷言。
+    - BW-TAB-015：換發成功後，排在後面的恢復分別在換發請求與會員資料查詢失敗，逾時、網路中斷、`500` 各一個案例；斷言 `isAuthenticated` 為 `true`、會員資料不變、保存的是最新的 Token、`bootstrapError` 為 `false`。
+  - 預期 RED：001 同時換發數為 2；002、004 換發次數為 1；003 沒有等候就換發；006 其中一方以作廢結束；014 恢復沒有等候就換發；015 登入狀態被清除。另以 `verify-test-evidence.sh mutate` 分兩次證明 014、015 能驗到清除規則：各把未取得鎖、取得鎖後失敗的分支改回一律 `clearSession()`，對應測試須失敗。
   - 實作：依 `design.md` 決策 1。
   - 紀錄（RED／GREEN／重構／還原驗證）：
 
@@ -65,7 +67,8 @@
 
 - [ ] 5.1 新增 `browser-tests/multiTabSession.spec.ts`，以真正的 Web Locks 驗證 BW-TAB-001
   - 同一 context 開兩個頁面，假 API 只接受目前有效的 Refresh Token、使用過的回 `401`，並延遲換發與會員資料查詢的回應使兩個頁面重疊。斷言兩個頁面的原請求都重試成功並維持登入，且第二次換發在第一個頁面的會員資料查詢結束後才送出。
-  - TDD 為 N/A（行為已在 1.2 完成）。改以反向驗證證明能失敗：以 `addInitScript` 在兩個頁面移除 `navigator.locks` 後，同一測試必須失敗，貼出失敗訊息後還原該測試檔的暫時改動。
+  - 撰寫注意：Refresh Token 只能寫入一次，不可用 `addInitScript` 重複寫入（第二個頁面載入時會蓋回舊值）；假 API 與未模擬請求的防護要掛在 context，涵蓋兩個頁面。
+  - TDD 為 N/A（行為已在 1.2 完成）。改以反向驗證證明能失敗：以 `addInitScript` 在兩個頁面以 `Object.defineProperty` 將 `navigator.locks` 覆寫為 `undefined`（屬性在 prototype 上，`delete` 無效），先斷言兩個頁面讀到的都是 `undefined`，同一測試須因換發結果不符而失敗，貼出失敗訊息後還原該測試檔的暫時改動。
   - 依 `CLAUDE.md` 流程第 7 步，於 commit 後在主目錄執行反向驗證與 `npm --prefix web run test:browser`，後者全數通過。
   - 紀錄（反向驗證／通過）：
 
@@ -84,7 +87,7 @@
   - `web run test`、`web run lint`、`web run build` 全數通過；`dotnet test tests/ProjectC.Architecture.Tests`（以 `worktree-test.sh api` 執行）、`openspec validate multi-tab-session-consistency`、`bash scripts/check-doc-paths.sh` 通過。貼出各命令的摘要行。
   - 紀錄：
 
-- [ ] 6.3 確認 AC 與測試對應：BW-TAB-001～013、BW-RENEW-003、AWU-LIST-006～008 的編號都出現在測試名稱中，以搜尋結果為證
+- [ ] 6.3 確認 AC 與測試對應：BW-TAB-001～015、BW-RENEW-003、AWU-LIST-006～008 的編號都出現在測試名稱中，以搜尋結果為證
   - 紀錄：
 
 ## Workflow follow-up

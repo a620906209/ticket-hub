@@ -1,6 +1,6 @@
 # 0033 切換主辦方的回應過期時不套用並提示
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-29）
 - 日期：2026-12-29
 - 來源：change `multi-tab-session-consistency`
 
