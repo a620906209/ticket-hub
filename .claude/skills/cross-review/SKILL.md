@@ -7,11 +7,15 @@ description: 透過 herdr 另開 pane，以 Claude Code (Opus) 或 Devin CLI 跑
 
 目的：省主 session token。外部 reviewer 審、主 session 修，迴圈跑到外部 PASS；**迴圈中主 session 不自己跑 reviewer**，最後才做一次主 session 審查。
 
+觸發時機：使用者要求時；或同一模型審查 2 輪仍 FAIL 時（CLAUDE.md「審查輪數上限」）。
+
 ## 前置
 
 1. `test "${HERDR_ENV:-}" = 1`，失敗就告知不在 herdr 內並停止。
 2. 送審的程式碼／文件必須已 commit（CLAUDE.md 規定；未 commit 先請使用者決定，**不自動 commit**）。記下 `git rev-parse --short HEAD`。
 3. 先用 `herdr agent list` 確認沒有同名殘留 agent。
+4. 送審前先通過 CLAUDE.md「送審前靜態檢查」（規格階段為 `openspec validate <change>` 與 `bash scripts/check-doc-paths.sh`），失敗先修。
+5. 實作階段在該 change 的 worktree 內執行，reviewer pane 的 `--cwd` 也用該 worktree。用 Devin 時，先從主目錄複製 `.devin/config.local.json`（不進版控，worktree 內沒有）。
 
 ## 步驟 0：先判斷階段，再用 AskUserQuestion 問（一次問完）
 
@@ -53,7 +57,7 @@ herdr agent list                                                         # 取 a
 只給：change 名稱、commit、審查目標。**不描述改了什麼或為什麼改。** 重審可附前輪 blocking 編號與參考位置供回歸核對。
 
 必須包含：
-- 使用 subagent：Claude Code 用 `spec-reviewer` / `strict-reviewer`（`.claude/agents`）；Devin 用 `.agents/agents` 下同名 agent。Devin 的 prompt 要**明確**寫「請用 subagent 執行」。
+- 使用 subagent：Claude Code 用 `spec-reviewer` / `strict-reviewer`（`.claude/agents`），並寫明「呼叫 subagent 時 model 指定 opus」：agent 定義預設為 sonnet，不指定就等於用原本的模型再審一次；Devin 用 `.agents/agents` 下同名 agent。Devin 的 prompt 要**明確**寫「請用 subagent 執行」。
 - 角色聲明：「你是 reviewer，不要使用 cross-review／apply-in-pane skill，也不要詢問要用哪個工具，直接審查。」（Devin 會自動載入專案 skill，曾自行觸發 cross-review 並反問工具選擇，2026-11-10）
 - 唯讀，不修改任何檔案、不 commit。讀檔一律用 `cat`／`grep`／`git show`／`git diff`，不要用 `python` 等可執行任意程式碼的直譯器（Devin smart 的 allowlist 不放行，會卡權限對話框；`captcha-test-mode` 規格審查曾因此被卡，2026-11-11）。
 - **不得對其他 pane 送鍵盤輸入或中斷**（`send-keys`、ctrl+c 等）；只能把報告用 `herdr agent prompt` 送出（`k8s-local-manifests` 第 2 輪 Devin 曾中斷實作 pane，2026-11-10）。
@@ -80,7 +84,7 @@ herdr agent prompt <name-or-pane> "<prompt>" --wait --timeout 1800000
 - 修完 commit 前**先問使用者**；commit 後重審（回步驟 2，附前輪 blocking 編號）。
 - 程式有改動：高階模型審完整 diff；只改證據紀錄：可用較輕模型。
 - 每輪的工具／模型與 commit 記入 `tasks.md`（無 tasks.md 則記在回報中）。
-- 不設輪數上限：仍有具體失敗情境的 blocking 就繼續；warning 不需為了消除再跑一輪。
+- 外部審查最多 2 輪；第 2 輪仍 FAIL 就停下，列出剩餘 blocking 與失敗情境交給使用者決定，不再重審。第 2 輪出現新的 blocking 時，一併列出可行的拆分方式。warning 不需為了消除再跑一輪。
 
 ## 步驟 5：外部 PASS 後的最後一次審查
 
@@ -88,7 +92,7 @@ herdr agent prompt <name-or-pane> "<prompt>" --wait --timeout 1800000
 
 - 程式碼（實作 pane 執行時）：`strict-reviewer`，**依序**再跑一個全新的對抗式 general-purpose subagent（只給 change 名稱與審查目標，不給前輪結論；不要同時並跑，會執行容器的審查同時進行曾造成大量假失敗），都沒有 blocking 才算 PASS；不由主 session 另審。
 - 規格（主 session 執行時）：`spec-reviewer`，PASS 後接著 `design-hardener`。
-- 若這次又修改了程式，回步驟 2 讓外部再審；只改證據則核對即可。
+- 只跑這一次。有 blocking 就停下，交給使用者決定，不自行重審。
 
 外部審查迴圈中，收到外部 blocking 後只驗證並修正，**不在每輪修正後自行重跑 strict-reviewer**，等外部 PASS 才跑這一次。
 

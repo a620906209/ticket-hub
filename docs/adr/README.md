@@ -1,0 +1,59 @@
+# 決策紀錄（ADR）
+
+記錄 Claude 替使用者選的規格決策，讓使用者事後能快速確認或推翻。一項決策一份，檔名為 `NNNN-<英文名稱>.md`，編號遞增、不重用。
+
+- 何時寫：規格中有兩個以上可行選項，且由 Claude 採推薦選項、使用者沒有親自選擇時，在規格階段就寫。使用者親自定案的不用寫。
+- 狀態：`由 Claude 代選，待 Hank 確認` → `已確認`；被推翻時改為 `已由 NNNN 取代` 並新增一份，不改寫原內容。已實作者在狀態中註明。
+- 狀態改變時同步更新下表。
+
+不在此列：使用中座位圖「只能補排」與後來放寬為「沒有訂單的排可以改」，都是使用者定案的規則。
+
+`0001`～`0027` 為 2026-12-29 事後補寫；原 `design.md` 沒有列出替代方案的，選項 2 是依決策反推，不代表當時實際評估過。
+
+## 範本
+
+```markdown
+# NNNN 標題
+
+- 狀態：由 Claude 代選，待 Hank 確認
+- 日期：YYYY-MM-DD
+- 來源：change `名稱`
+
+## 背景
+## 選項
+## 選擇
+## 理由
+## 取捨
+```
+
+## 索引
+
+| 編號 | 決策 | change | 狀態 |
+|---|---|---|---|
+| [0001](0001-seat-map-edit-two-endpoints.md) | 座位圖編輯拆成兩個端點 | `seat-map-editing` | 待確認 |
+| [0002](0002-replace-seats-instead-of-mutating.md) | 改分區或座號等於移除舊座位、建立新座位 | `seat-map-editing` | 待確認 |
+| [0003](0003-seat-map-integer-version.md) | 以整數版本欄位偵測過期的編輯 | `seat-map-editing` | 待確認 |
+| [0004](0004-seat-map-lock-with-event-creation.md) | 以座位圖列鎖處理編輯與建立活動的競態 | `seat-map-editing` | 待確認 |
+| [0005](0005-seat-map-client-side-draft.md) | 前端先編輯草稿，再一次儲存 | `seat-map-editing` | 待確認 |
+| [0006](0006-seat-map-edit-limits.md) | 座位圖編輯沿用 10 MB 上限、不另設頻率限制 | `seat-map-editing` | 待確認 |
+| [0007](0007-row-lock-by-order-items.md) | 「有訂單」以訂單明細判斷，含已取消的訂單 | `seat-map-row-correction` | 待確認 |
+| [0008](0008-row-correction-nowait-event-lock.md) | 改排以活動列鎖與下單互斥，取不到就立即拒絕 | `seat-map-row-correction` | 待確認 |
+| [0009](0009-row-change-merged-records.md) | 改排紀錄依「同分區、同前後排」合併 | `seat-map-row-correction` | 待確認 |
+| [0010](0010-row-change-audit-scope.md) | 整張修改不寫紀錄，也不提供查詢畫面與清理 | `seat-map-row-correction` | 待確認 |
+| [0011](0011-allow-move-into-ordered-row.md) | 允許把座位改到另一個已有訂單的排 | `seat-map-row-correction` | 待確認 |
+| [0012](0012-row-comparison-rules.md) | 送出相同的排也算修改，排區分大小寫 | `seat-map-row-correction` | 待確認 |
+| [0013](0013-poster-takedown-append-only-records.md) | 海報下架每次操作一筆紀錄，目前狀態留在活動上 | `poster-takedown-history` | 待確認 |
+| [0014](0014-poster-takedown-history-scope.md) | 不要求恢復原因，也不提供歷史查詢與清理 | `poster-takedown-history` | 待確認 |
+| [0015](0015-poster-rollback-check-script.md) | 回滾前以唯讀腳本列出會重新出現的海報 | `poster-takedown-history` | 待確認 |
+| [0016](0016-poster-takedown-backfill.md) | 以 migration 與補登腳本補上既有的下架紀錄 | `poster-takedown-history` | 待確認 |
+| [0017](0017-split-poster-change-in-two.md) | 海報工作拆成「下架歷史」與「轉存」兩個 change | `poster-takedown-history` | 待確認 |
+| [0018](0018-poster-storage-in-postgresql.md) | 海報圖片存 PostgreSQL | `poster-rehosting` | 待確認 |
+| [0019](0019-poster-format-validation-without-decoding.md) | 海報只比對檔頭、不解碼，上限 2 MB | `poster-rehosting` | 待確認 |
+| [0020](0020-poster-synchronous-download.md) | 建立活動時同步下載海報，失敗就不建立 | `poster-rehosting` | 待確認 |
+| [0021](0021-poster-download-ssrf-guard.md) | 在連線層防止海報下載存取內部網路 | `poster-rehosting` | 待確認 |
+| [0022](0022-poster-write-limits.md) | 建立活動限流，並限制每個主辦方的海報張數 | `poster-rehosting` | 待確認 |
+| [0023](0023-poster-public-url.md) | 買家端改用本站圖片網址，未儲存時不顯示 | `poster-rehosting` | 待確認 |
+| [0024](0024-poster-image-endpoint-limits.md) | 海報端點使用獨立限流、並行上限與短期快取 | `poster-rehosting` | 待確認 |
+| [0025](0025-poster-backfill-background-service.md) | 既有海報由背景服務在啟動時補存 | `poster-rehosting` | 待確認 |
+| [0026](0026-poster-csp-and-rollout-order.md) | CSP 移除外站圖片，並固定升版與回滾順序 | `poster-rehosting` | 待確認 |
+| [0027](0027-poster-rehosting-not-split.md) | 海報轉存不拆分 | `poster-rehosting` | 待確認 |

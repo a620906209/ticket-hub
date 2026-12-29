@@ -135,8 +135,9 @@
 
 - `docs/` 下的文件依性質放入資料夾，其餘（長期有效的現況文件，如 `project-scope.md`、`api-conventions.md`）才放 `docs/` 根目錄：
   - `docs/todo/`：進行中、尚未完成的待辦與前置條件文件。
+  - `docs/adr/`：Claude 替使用者選的規格決策，一項一份（格式見 `docs/adr/README.md`）。
   - `docs/archive/`：已完成或封存的審視、報告與待辦；待辦全部完成後從 `docs/todo/` 移到這裡，或在確認沒有保留價值時刪除。
-- **新建文件的檔名必須帶建立日期前綴**：`YYYY-MM-DD-<名稱>.md`（例如 `2026-11-10-k8s-todo.md`），日期用建立當天，不隨之後修改變動。找不到建立日期的既有文件可不補。
+- **新建文件的檔名必須帶建立日期前綴**：`YYYY-MM-DD-<名稱>.md`（例如 `2026-11-10-k8s-todo.md`），日期用建立當天，不隨之後修改變動。找不到建立日期的既有文件可不補。例外：`docs/adr/` 用 `NNNN-<英文名稱>.md`，編號遞增、不重用，日期寫在內文。
 - 既有被 agent、skill、主 spec 或腳本固定引用的文件（`project-scope.md`、`api-conventions.md`、`architecture-guide/`、`load-test/`）維持原名與位置，不必為了套用本規則改名。
 - 移動或改名文件時，須同步更新 CLAUDE.md、README、其他文件與腳本中的路徑；`openspec/changes/archive/` 內已歸檔的內容不改。
 
@@ -281,15 +282,32 @@
 新功能依序走完以下步驟；各步驟細節見對應章節或 skill／agent 定義：
 
 1. **需求釐清與開分支**：`branch-and-propose`（先 Grill 取得共識，再從 master 開 `feature/<名稱>`）
-2. **提案**：`/opsx:propose` 產出 proposal / design / specs / tasks（tasks 依 `openspec/config.yaml` 的 TDD 規則撰寫）
-3. **規格審查**：`spec-reviewer` 修到 PASS，warning 不需要為了消除而再跑一輪；`spec-reviewer` PASS 後一律接著跑 `design-hardener`（不符合其觸發條件時它會自行回 PASS，不需另行判斷或詢問；blocking 修正後只重跑它，除非改動到 AC 或測試對應）。兩者都 PASS 後暫停，等使用者交叉審查並明確指示才實作；每個階段轉換分開確認
-4. **實作**：`/opsx:apply` 逐 task 依「測試規範」的 TDD 執行（RED → GREEN → 重構），證據寫入 `tasks.md` 後才勾選。可說「幫我實作目前的 change」觸發 `apply-in-pane` skill：另開 herdr pane 以新 session 執行 `/opsx:apply`，完成後銜接 `cross-review`（三 pane 標準流程：主 session 只下指令與核對、不審查不改檔；實作 pane 保留，自己跑 `strict-reviewer` 修到 PASS、經使用者同意後 commit、再跑 `/cross-review`，reviewer pane 從實作 pane 往下切，細節見該 skill）；不自動 commit
+2. **提案**：`/opsx:propose` 產出 proposal / design / specs / tasks（tasks 依 `openspec/config.yaml` 的 TDD 規則撰寫）。需要使用者選擇、但由 Claude 採推薦選項代選的規格決策，一項寫一份 `docs/adr/NNNN-*.md`，並列在下一次回報
+3. **規格審查**：送審前先通過 `openspec validate <change>` 與 `bash scripts/check-doc-paths.sh`，失敗先修再送審。`spec-reviewer` 修到 PASS（輪數依下方「審查輪數上限」），warning 不需要為了消除而再跑一輪；`spec-reviewer` PASS 後一律接著跑 `design-hardener`（不符合其觸發條件時它會自行回 PASS，不需另行判斷或詢問；blocking 修正後只重跑它，除非改動到 AC 或測試對應）。兩者都 PASS 後暫停，等使用者交叉審查並明確指示才實作；每個階段轉換分開確認
+4. **實作**：在該 change 的 git worktree 內進行（見下方「worktree 隔離」）。`/opsx:apply` 逐 task 依「測試規範」的 TDD 執行（RED → GREEN → 重構），證據寫入 `tasks.md` 後才勾選。可說「幫我實作目前的 change」觸發 `apply-in-pane` skill：另開 herdr pane 以新 session 執行 `/opsx:apply`，完成後銜接 `cross-review`（三 pane 標準流程：主 session 只下指令與核對、不審查不改檔；實作 pane 保留，自己跑 `strict-reviewer`（輪數依「審查輪數上限」）到 PASS、經使用者同意後 commit、再跑 `/cross-review`，reviewer pane 從實作 pane 往下切，細節見該 skill）；不自動 commit
 5. **防禦性最終檢查**：程式碼全部完成後套用 `hardener`（見「防禦性檢查規則」），結果記在 `tasks.md` 的「hardener 最終檢查」task
-6. **審查迴圈**：每輪依序跑 `strict-reviewer` 與一個全新的對抗式 general-purpose subagent（只給 change 名稱與審查目標，不給前一輪結論），修正後重跑，直到兩者都沒有 blocking。理由：多次 change 中 strict-reviewer PASS 後仍由對抗式審查或人工找出真實 bug；依序跑是因為會執行容器的審查同時進行曾造成大量假失敗。例外：若 `git diff` 確認自上次雙方 PASS 後只改了 `tasks.md` 的證據紀錄，由一個 reviewer 核對紀錄即可，不需重跑全套測試；只要動到其他檔案，就回到完整流程。不設輪數上限：還有具體失敗情境的 blocking 就繼續。想省主 session token 時用 `cross-review` skill：外部（Claude Code Opus 或 Devin CLI，呼叫時詢問）審查迴圈中執行端只修正不自審；實作情境的順序為實作 pane 先跑 `strict-reviewer` 修到 PASS → 送外部審查 → 外部 PASS 後實作 pane 依序再跑最後一次 `strict-reviewer` 與全新的對抗式 subagent，都 PASS 即結束並回報主 session，主 session 不做最終審查、只確保流程走完（外部審查前的第一輪只跑 `strict-reviewer`，是為加速審查的例外）
-7. **前端真實瀏覽器驗證**（有前端變更時）：以 claude-in-chrome 實際操作受影響流程，數字與狀態以頁面文字或 DB 核對，不只依截圖判讀。理由：router、HMR、原生表單驗證、相機等問題只在真實瀏覽器出現
-8. **歸檔與合併**：`/opsx:archive`（含主 spec 同步）→ merge 回 master。歸檔後若 proposal 引用的 `docs/todo/` 待辦已完成，詢問使用者是否執行 `bash scripts/archive-todo.sh <檔名>` 搬進 `docs/archive/`（腳本只搬檔並同步路徑引用，是否完成由使用者決定）
+6. **審查迴圈**：送審前先通過下方「送審前靜態檢查」。每輪依序跑 `strict-reviewer` 與一個全新的對抗式 general-purpose subagent（只給 change 名稱與審查目標，不給前一輪結論），修正後重跑，直到兩者都沒有 blocking。理由：多次 change 中 strict-reviewer PASS 後仍由對抗式審查或人工找出真實 bug；依序跑是因為會執行容器的審查同時進行曾造成大量假失敗。例外：若 `git diff` 確認自上次雙方 PASS 後只改了 `tasks.md` 的證據紀錄，由一個 reviewer 核對紀錄即可，不需重跑全套測試；只要動到其他檔案，就回到完整流程。輪數依下方「審查輪數上限」。想省主 session token 時用 `cross-review` skill：外部（Claude Code Opus 或 Devin CLI，呼叫時詢問）審查迴圈中執行端只修正不自審；實作情境的順序為實作 pane 先跑 `strict-reviewer` 到 PASS → 送外部審查 → 外部 PASS 後實作 pane 依序再跑最後一次 `strict-reviewer` 與全新的對抗式 subagent，都 PASS 即結束並回報主 session，主 session 不做最終審查、只確保流程走完（外部審查前的第一輪只跑 `strict-reviewer`，是為加速審查的例外）
+7. **前端真實瀏覽器驗證**（有前端變更時）：主環境只跑主目錄的程式碼，因此 commit 後在主目錄執行 `git checkout --detach feature/<change>` 再驗證，並在此時跑 `npm --prefix web run test:browser`，完成後切回 master。以 claude-in-chrome 實際操作受影響流程，數字與狀態以頁面文字或 DB 核對，不只依截圖判讀。理由：router、HMR、原生表單驗證、相機等問題只在真實瀏覽器出現
+8. **歸檔與合併**：`/opsx:archive`（含主 spec 同步）→ merge 回 master。合併後移除該 change 的 worktree，並在回報中**明確提醒使用者 push**（寫出本機 master 領先 origin/master 幾個 commit），仍不自行 push。歸檔後若 proposal 引用的 `docs/todo/` 待辦已完成，詢問使用者是否執行 `bash scripts/archive-todo.sh <檔名>` 搬進 `docs/archive/`（腳本只搬檔並同步路徑引用，是否完成由使用者決定）
 
 - 任何步驟都不自動 commit / push，等使用者明確指示
+- **審查輪數上限**：規格與實作分開計算，每個階段同一模型最多審 2 輪；規格一輪為 `spec-reviewer` 加 PASS 後的 `design-hardener`，實作一輪為 `strict-reviewer` 加對抗式審查，只核對證據也算一輪。
+  - 第 2 輪仍 FAIL：不再用同一模型重審，改用 `cross-review` skill 換不同模型審查，同樣最多 2 輪。
+  - 交叉審查後仍 FAIL，或外部 PASS 後的最後一次審查 FAIL：停下，列出剩餘 blocking 與失敗情境交給使用者決定。
+  - 第 2 輪仍出現新的 blocking 時，同時重新評估是否拆分 change（見「Change 顆粒度」）。
+  - 無法執行 `cross-review`（例如不在 herdr 內）時停下回報，不以同一模型續審。
+  - 理由：同一模型反覆審查常越追越窄，且會重複相同的盲點。
+- **送審前靜態檢查**（實作階段，全部通過才送審）：
+  - 一律：`dotnet test tests/ProjectC.Architecture.Tests`、`openspec validate <change>`、`bash scripts/check-doc-paths.sh`
+  - 有改 `web/`：`npm run lint`、`npm run build`（含 `vue-tsc -b`）
+  - 有改 Entity 或 EF 設定：`dotnet ef migrations has-pending-model-changes`
+  - 有改 `k8s/`、邊界 nginx 或映像版本：分別執行 `scripts/verify-k8s-manifests.sh`、`scripts/verify-edge-headers.sh`、`scripts/verify-image-pinning.sh`
+- **worktree 隔離**：subagent 或另一個 pane 的實作與審查在 worktree 內進行，不在主目錄改檔。
+  - 規格仍在主目錄的 feature 分支撰寫；規格 commit 後主目錄切回 master，再執行 `git worktree add .claude/worktrees/<change> feature/<change>`。
+  - 實作與唯讀審查依序共用這個 worktree；會改檔的審查（mutation、臨時測試）另開 `git worktree add --detach`，用完移除。
+  - 在 worktree 內測試一律用 `bash scripts/worktree-test.sh`（用法見檔頭）；`docker compose exec` 測到的是主目錄的程式碼。不得在 worktree 執行 `docker compose up`：會與主環境共用網路，可能連到開發資料庫。
+  - 會跑容器的工作仍依序執行。git stash 在各 worktree 間共用，`scripts/verify-test-evidence.sh restore` 同一時間只能有一個在跑。
+  - 移除 worktree 前先執行 `bash scripts/worktree-test.sh clean`，並確認沒有未提交的變更。
 - 另開工具（如 Devin）交叉審查時（流程已寫成 `cross-review` skill，以下為其依據規則）：prompt 只給 change 名稱、commit 與審查目標，不描述改了什麼或為什麼改；重審可附前輪 blocking 的編號與參考位置供回歸核對。程式有改動時以高階模型審完整 diff，只改證據紀錄時可用較輕的模型，每輪的模型與 commit 記入 `tasks.md`。透過 herdr 送出後，先確認 `agent_status` 變成 `working` 才等結果，否則可能讀到上一輪的 verdict；第一次送審的 prompt 結尾須要求 Devin 審完後用 herdr 把完整報告送回主 session 的 pane（pane id 以 `herdr agent list` 實際查到的為準），否則曾發生審查結束但主 session 沒收到結果
 - 緊急 hotfix 或無對應 spec 的小型改動（見「無 spec 時的處理」）略過 1–3 與 8，仍須走 4（TDD）、5–7
 
@@ -318,7 +336,8 @@
 
 ### Change 顆粒度（建立 proposal 時檢查）
 
-- 一個 change 預計影響**超過 3 個 spec capability**，或 tasks **超過約 30 項**時，必須評估拆分，並在 proposal 說明拆或不拆的理由
+- 一個 change 預計影響**超過 3 個 spec capability**，或 tasks **超過約 30 項**時，必須評估拆分，並在 proposal 說明拆或不拆的理由。**先列出可行的拆法（含不拆）讓使用者選，Claude 不自行決定**；proposal 記錄列出的拆法與使用者的選擇。提案途中才超過門檻時，停下來問
+- 審查第 2 輪仍出現新的 blocking 時，重新評估拆分，同樣列出拆法讓使用者選
 - 拆分方式：依可獨立交付的功能切成數個 change，依賴方向單向（A → B → C），依序 apply、merge；後續 change 的 proposal 引用前一個的 spec，而非合併實作
 - 理由：real-name-verification 一次跨 8 個 capability、72 項 task、111 個檔案，審查跑 7 輪且每輪都要重看全部 diff，瀏覽器驗證也須反覆切換帳號
 

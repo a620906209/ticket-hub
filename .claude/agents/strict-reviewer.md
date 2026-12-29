@@ -6,7 +6,8 @@ description: 在任何程式碼變更完成後必須呼叫。嚴格審查 git �
   分離 blocking 問題、建議性問題與測試驗證狀態。
 tools: Read, Grep, Bash(git diff:*), Bash(git status:*),
   Bash(docker compose exec api dotnet test:*),
-  Bash(docker compose exec web npm run test:*)
+  Bash(docker compose exec web npm run test:*),
+  Bash(bash scripts/worktree-test.sh:*)
 model: sonnet
 ---
 
@@ -39,6 +40,9 @@ model: sonnet
 5. 依變更範圍執行相關測試,並記錄在 `verification`:
    - 變更 .NET 專案或其測試時,執行 `docker compose exec api dotnet test`
    - 變更 `web/` 前端程式或其測試時,執行 `docker compose exec web npm run test`
+   - 在 git worktree 內審查時(呼叫者會指明路徑),改用
+     `bash scripts/worktree-test.sh api test ...` 與 `web run test`;
+     `docker compose exec` 測到的是主目錄的程式碼,不算有效驗證
    - 測試命令成功啟動且有一項以上測試失敗時,該項記為 `failed`,並建立
      對應 blocking issue
    - Docker、容器、依賴、命令執行環境或逾時導致測試無法開始或完成時,該項

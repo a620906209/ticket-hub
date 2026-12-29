@@ -229,13 +229,13 @@ branch-and-propose → openspec-propose（產出 proposal/design/tasks/specs）
 | `spec-reviewer` | Subagent | **實作前**審查規格文件：需求完整性、邊界情況、安全與權限需求、AC 與測試任務雙向對應、與既有規格一致性 |
 | `design-hardener` | Subagent | spec-reviewer 通過後、實作前，依條件審查安全、容器 runtime、第三方相依性、加密與失效模式 |
 | `openspec-apply-change` | Skill | 依 tasks 清單逐項實作 |
-| `apply-in-pane` | Skill | 說「幫我實作目前的 change」時另開 herdr pane，以新 session 執行 `/opsx:apply`，完成後銜接 `cross-review`（實作 pane 保留、自己跑 strict-reviewer 與 cross-review，reviewer pane 往下切；主 session 只下指令與核對） |
-| `cross-review` | Skill | 以 herdr 另開 pane，用 Claude Code (Opus) 或 Devin CLI 跑 spec-reviewer / strict-reviewer；執行端只修正，外部 PASS 後才做最後一次審查（實作情境由實作 pane 跑 strict-reviewer，主 session 不審） |
+| `apply-in-pane` | Skill | 說「幫我實作目前的 change」時另開 herdr pane，在該 change 的 git worktree 內以新 session 執行 `/opsx:apply`，完成後銜接 `cross-review`（實作 pane 保留、自己跑 strict-reviewer 與 cross-review，reviewer pane 往下切；主 session 只下指令與核對） |
+| `cross-review` | Skill | 以 herdr 另開 pane，用 Claude Code (Opus) 或 Devin CLI 跑 spec-reviewer / strict-reviewer；同一模型審 2 輪仍未通過時也改走這裡，外部最多 2 輪；執行端只修正，外部 PASS 後才做最後一次審查（實作情境由實作 pane 跑 strict-reviewer，主 session 不審） |
 | `hardener` | Skill | Application / Repository 層程式碼變更完成後，套用防禦性檢查清單（參數驗證、Entity 存在性、狀態機驗證、並發處理、`CancellationToken` 傳遞、例外邊界、日誌遮蔽） |
 | `strict-reviewer` | Subagent | **實作後**審查 git 變更：測試覆蓋、Clean Architecture 分層、EF Core 使用、安全性、命名慣例，並在容器內實際執行測試 |
 | `openspec-archive-change` | Skill | 完成後歸檔提案、同步正式 specs |
 
-規格文件保留在 [`openspec/changes/archive/`](openspec/changes/archive/)（每個功能一份 proposal/design/tasks/specs），可對照 git 歷史逐一檢視每個功能從規劃到實作的完整過程。
+規格文件保留在 [`openspec/changes/archive/`](openspec/changes/archive/)（每個功能一份 proposal/design/tasks/specs），可對照 git 歷史逐一檢視每個功能從規劃到實作的完整過程。由 Claude 代選的規格決策另記在 [`docs/adr/`](docs/adr/README.md)。
 
 ### 6.3 AI 審查的實際限制（誠實揭露）
 

@@ -23,6 +23,11 @@ rules:
       純文件或沒有合理自動化行為測試的 task，標示 N/A 並說明原因；
       此 N/A 只豁免 TDD 步驟。若 task 對應 Acceptance Criteria，仍須提供測試，
       或依 design.md 中正式核准的範圍與方式採用替代驗證。
+  # proposal.md：顆粒度與拆分選擇（對應 CLAUDE.md「Change 顆粒度」）。
+  proposal:
+    - >-
+      列出預計影響的 spec capability 數與 task 數；超過 3 個 capability 或約 30 項 task 時，
+      先列出可行的拆法（含不拆）讓使用者選，並在 proposal 記錄拆法與使用者的選擇，不得自行決定。
   # 跨模組共用決策（認證、錯誤格式、資料命名、列表分頁）記錄在 docs/api-conventions.md。
   # 此規則讓每個 change 在設計階段就對照該文件，不必事後再全面盤點；
   # spec-reviewer 會檢查此小節，strict-reviewer 會檢查實作是否偏離。
@@ -31,6 +36,9 @@ rules:
       若 change 新增或修改 API 端點、錯誤回應、認證／授權、DTO 欄位命名或列表端點，
       須包含「跨模組慣例對照」小節：先讀 docs/api-conventions.md，逐項寫明沿用哪一條，
       或偏離的理由與影響範圍（偏離須同步更新該文件）；不涉及上述範圍時可寫「不適用」並說明原因。
+    - >-
+      有兩個以上可行選項、且由 Claude 採推薦選項代選的規格決策，一項寫一份 docs/adr/NNNN-<英文名稱>.md
+      （格式見 docs/adr/README.md），並在 design.md 引用編號。
 
 # 各操作（/opsx:*）的流程提醒，屬建議性指引，不取代 CLI 的狀態判斷。
 operations:
@@ -45,6 +53,10 @@ operations:
       - >-
         全部 task 完成後不直接建議 archive；依 CLAUDE.md「開發流程總覽」先完成 hardener、
         strict-reviewer 與對抗式審查（前端另需真實瀏覽器驗證），全數通過後才進入 archive。
+      # 送審前先跑靜態檢查；輪數有上限。
+      - >-
+        送審前先通過 CLAUDE.md「送審前靜態檢查」；審查輪數依「審查輪數上限」，
+        在 worktree 內測試一律用 scripts/worktree-test.sh。
   # /opsx:archive：歸檔階段。
   archive:
     guidance:
@@ -55,6 +67,9 @@ operations:
       # 不自動 commit。
       - >-
         歸檔後依 CLAUDE.md 不自動 commit，等使用者明確指示。
+      # 合併後提醒 push。
+      - >-
+        合併回本機 master 後移除該 change 的 worktree，並明確提醒使用者 push，不自行 push。
 
 # Project context (optional)
 # This is shown to AI when creating artifacts.
