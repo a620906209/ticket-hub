@@ -91,6 +91,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: ['./src/vitestSetup.ts'],
     // build-checks/ 讀真實 build 產出，須先 build，由 test:bundle 以 vitest.bundle.config.ts 另外執行
     // browser-tests/ 由 Playwright 執行（test:browser）
     exclude: [...configDefaults.exclude, 'build-checks/**', 'browser-tests/**'],

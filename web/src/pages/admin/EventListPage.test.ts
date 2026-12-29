@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { enableAutoUnmount, mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import EventListPage from './EventListPage.vue'
@@ -62,9 +62,6 @@ afterEach(() => {
 function mountPage() {
   return mount(EventListPage, { global: { plugins: [ElementPlus], stubs: { RouterLink: true } } })
 }
-
-// 抽屜的 Esc 與焦點堆疊掛在 document，逐案例卸載避免互相干擾
-enableAutoUnmount(afterEach)
 
 function mockDrawerData(): void {
   vi.mocked(adminApi.getSeatMapById).mockReset()

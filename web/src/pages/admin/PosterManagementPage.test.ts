@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElDialog, ElMessage, ElPagination } from 'element-plus'
-import { afterEach } from 'vitest'
 import PosterManagementPage from './PosterManagementPage.vue'
 import * as postersApi from '../../api/posters'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
@@ -79,8 +78,6 @@ function spyOnMessages() {
     warning: vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} })),
   }
 }
-
-enableAutoUnmount(afterEach)
 
 describe('PosterManagementPage 海報管理', () => {
   let messages: ReturnType<typeof spyOnMessages>

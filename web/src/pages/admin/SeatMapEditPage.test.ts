@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
@@ -124,8 +124,6 @@ function fireBeforeUnload(): boolean {
   window.dispatchEvent(event)
   return event.defaultPrevented
 }
-
-enableAutoUnmount(afterEach)
 
 describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
   beforeEach(() => {

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import { RouterView } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -11,8 +11,6 @@ import { ApiError } from '../api/httpClient'
 import { buildPendingOrder } from '../pages/buyer/orderPageTestSupport'
 
 vi.mock('../api/orders')
-
-enableAutoUnmount(afterEach)
 
 // 同 index.test.ts：假 JWT 只需可解碼，不驗簽章。
 function signIn(): void {

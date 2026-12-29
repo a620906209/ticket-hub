@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
 import SeatMapCreateDialog from './SeatMapCreateDialog.vue'
 import * as adminApi from '../../api/admin'
@@ -7,7 +7,6 @@ import { ApiError } from '../../api/httpClient'
 import { addBatch, addManualRow, clickButton, findVisibleButton, invalidSeatContents } from './seatMapTestActions'
 
 vi.mock('../../api/admin')
-enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   // 真的提示會在 3 秒後自行關閉並播放離場動畫，它不屬於掛載的元件、卸載清不掉；測試環境先拆除時就成為未處理例外。

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import TicketTypeDrawer from './TicketTypeDrawer.vue'
 import * as adminApi from '../../api/admin'
@@ -85,9 +85,6 @@ async function fillPrice(wrapper: VueWrapper, value: string): Promise<void> {
   await input.trigger('change')
   await flushPromises()
 }
-
-// Esc 由 document 層的焦點堆疊處理，前一案例未卸載的抽屜會攔走事件
-enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.mocked(adminApi.getSeatMapById).mockReset()

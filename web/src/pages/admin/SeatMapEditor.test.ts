@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import SeatMapEditor from './SeatMapEditor.vue'
 import type { SeatRow } from '../../utils/seatMapDraft'
@@ -11,7 +11,6 @@ interface EditorApi {
 
 // 表單須在 document 內，點擊 submit 按鈕才會觸發送出
 const mountEditor = () => mount(SeatMapEditor, { attachTo: document.body, global: { plugins: [ElementPlus] } })
-enableAutoUnmount(afterEach)
 const api = (wrapper: VueWrapper) => wrapper.vm as unknown as EditorApi
 
 function formItemInput(wrapper: VueWrapper, label: string) {

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ElementPlus, { ElPagination } from 'element-plus'
 import SeatMapManagementPage from './SeatMapManagementPage.vue'
@@ -35,8 +35,6 @@ async function mountPage() {
 }
 
 const findRows = (wrapper: VueWrapper) => wrapper.findAll('.el-table__body tbody tr')
-
-enableAutoUnmount(afterEach)
 
 describe('SeatMapManagementPage 座位圖管理', () => {
   beforeEach(() => {

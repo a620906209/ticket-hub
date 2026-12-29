@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, reactive, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -106,9 +106,6 @@ function startLeavingPage(to: object = { path: '/orders' }) {
   routeLeaveGuard(to)
   return to
 }
-
-// 所有頁面實例共用同一個 mock route：上一個測試留下的實例會對 step 變化執行正規化並移除 step，必須逐一卸載。
-enableAutoUnmount(afterEach)
 
 let testPinia: Pinia
 

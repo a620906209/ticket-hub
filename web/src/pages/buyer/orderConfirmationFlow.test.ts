@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -21,8 +21,6 @@ vi.mock('../../api/members')
 vi.mock('../../stores/auth', () => ({
   useAuthStore: () => ({ isAuthenticated: true }),
 }))
-
-enableAutoUnmount(afterEach)
 
 // 與 EventDetailPage.test.ts 相同的取捨：以原生 number input 取代 ElInputNumber。
 const ElInputNumberStub = defineComponent({

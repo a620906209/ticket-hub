@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import VenueCreateDialog from './VenueCreateDialog.vue'
 import * as adminApi from '../../api/admin'
@@ -7,7 +7,6 @@ import { ApiError } from '../../api/httpClient'
 import { addBatch, addManualRow, clickButton, fillField, findVisibleButton, invalidSeatContents } from './seatMapTestActions'
 
 vi.mock('../../api/admin')
-enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.restoreAllMocks()

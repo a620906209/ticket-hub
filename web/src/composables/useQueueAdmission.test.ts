@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { defineComponent, nextTick, ref } from 'vue'
 import { useQueueAdmission } from './useQueueAdmission'
 
 const NOW = new Date('2030-01-01T00:00:00Z')
-
-enableAutoUnmount(afterEach)
 
 function expiresAfter(milliseconds: number): string {
   return new Date(NOW.getTime() + milliseconds).toISOString()

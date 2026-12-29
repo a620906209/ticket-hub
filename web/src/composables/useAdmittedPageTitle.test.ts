@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { defineComponent, nextTick, ref } from 'vue'
 import { useAdmittedPageTitle } from './useAdmittedPageTitle'
 
 const ORIGINAL_TITLE = '售票平台'
 const ADMITTED_TITLE = '輪到你了｜售票平台'
-
-enableAutoUnmount(afterEach)
 
 function mountTitle(initialStatus: string | null) {
   const status = ref(initialStatus)
