@@ -2,12 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
 using ProjectC.Application.Authentication.Login;
+using ProjectC.Application.Authentication.PasswordReset;
 using ProjectC.WebApi.Tests.TestSupport;
 using static ProjectC.WebApi.Tests.TestSupport.ForwardedHeadersWebApplicationFactory;
 
 namespace ProjectC.WebApi.Tests.Auth;
 
-// api-rate-limiting spec LRL-011、LRL-012（login）與 captcha 的對應情境。
+// api-rate-limiting spec LRL-011、LRL-012（login）、captcha 的對應情境與 PWRL-006、007（申請重設密碼）。
 // 防的是兩種後果：受信任代理後所有用戶端共用代理位址的同一個額度（一人超額全站被擋），
 // 以及非信任來源以偽造 X-Forwarded-For 每次換一個位址繞過限流。
 // 整個類別共用一個 factory，各測試用互不重複的連線 IP／用戶端 IP，落入獨立分區。
@@ -29,12 +30,18 @@ public class ClientIpRateLimitingTests : IClassFixture<ClientIpRateLimitedWebApp
 
     private static Task<HttpResponseMessage> SendAsync(HttpClient client, string endpoint, string connectionIp, string forwardedFor)
     {
-        var request = endpoint == "login"
-            ? new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        var request = endpoint switch
+        {
+            "login" => new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
             {
                 Content = JsonContent.Create(new LoginRequest(AuthTestHelper.NewEmail(), "WrongPassword1", FakeCaptchaService.ValidToken, FakeCaptchaService.ValidAnswer)),
-            }
-            : new HttpRequestMessage(HttpMethod.Get, "/api/captcha");
+            },
+            "password-reset-request" => new HttpRequestMessage(HttpMethod.Post, "/api/auth/password-reset/request")
+            {
+                Content = JsonContent.Create(new RequestPasswordResetRequest(AuthTestHelper.NewEmail())),
+            },
+            _ => new HttpRequestMessage(HttpMethod.Get, "/api/captcha"),
+        };
         request.Headers.TryAddWithoutValidation(ConnectionIpHeader, connectionIp);
         request.Headers.TryAddWithoutValidation("X-Forwarded-For", forwardedFor);
         return client.SendAsync(request);
@@ -42,9 +49,25 @@ public class ClientIpRateLimitingTests : IClassFixture<ClientIpRateLimitedWebApp
 
     private static async Task ExhaustQuotaAsync(HttpClient client, string endpoint, string connectionIp, Func<string> nextForwardedFor)
     {
-        for (var i = 0; i < ClientIpRateLimitedWebApplicationFactory.PermitLimit; i++)
+        var permitLimit = endpoint == "password-reset-request"
+            ? ClientIpRateLimitedWebApplicationFactory.PasswordResetPermitLimit
+            : ClientIpRateLimitedWebApplicationFactory.PermitLimit;
+        for (var i = 0; i < permitLimit; i++)
         {
             using var response = await SendAsync(client, endpoint, connectionIp, nextForwardedFor());
+            AssertAllowed(response, endpoint);
+        }
+    }
+
+    // 申請重設密碼在額度內固定回 200；只斷言「不是 429」會讓路徑打錯的 404 也通過。
+    private static void AssertAllowed(HttpResponseMessage response, string endpoint)
+    {
+        if (endpoint == "password-reset-request")
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        else
+        {
             response.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
         }
     }
@@ -52,6 +75,7 @@ public class ClientIpRateLimitingTests : IClassFixture<ClientIpRateLimitedWebApp
     [Theory]
     [InlineData("login")]
     [InlineData("captcha")]
+    [InlineData("password-reset-request")]
     public async Task Request_ThroughTrustedProxy_CountsEachClientIpSeparately(string endpoint)
     {
         using var client = CreateNonRedirectingClient(_factory);
@@ -63,12 +87,13 @@ public class ClientIpRateLimitingTests : IClassFixture<ClientIpRateLimitedWebApp
         using var other = await SendAsync(client, endpoint, TrustedProxyIp, clientB);
 
         exhausted.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-        other.StatusCode.Should().NotBe(HttpStatusCode.TooManyRequests);
+        AssertAllowed(other, endpoint);
     }
 
     [Theory]
     [InlineData("login")]
     [InlineData("captcha")]
+    [InlineData("password-reset-request")]
     public async Task Request_FromUntrustedSourceWithForgedForwardedFor_SharesOnePartition(string endpoint)
     {
         using var client = CreateNonRedirectingClient(_factory);

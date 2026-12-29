@@ -29,6 +29,12 @@ public static class RateLimitingServiceCollectionExtensions
             .ValidateDataAnnotations();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<LoginRateLimitingOptions>>().Value);
 
+        services
+            .AddOptions<PasswordResetRateLimitingOptions>()
+            .Bind(configuration.GetSection(PasswordResetRateLimitingOptions.SectionName))
+            .ValidateDataAnnotations();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<PasswordResetRateLimitingOptions>>().Value);
+
         // CaptchaRateLimitingOptions：獨立於 RateLimitingOptions／LoginRateLimitingOptions，比照同一種
         // 有安全預設值、不需要 ValidateOnStart 的模式（captcha-verification design.md 決策 6）。
         services
@@ -73,6 +79,8 @@ public static class RateLimitingServiceCollectionExtensions
             rateLimiterOptions.AddPolicy("place-order", httpContext => CreateMemberPartition(httpContext));
             rateLimiterOptions.AddPolicy("confirm-order", httpContext => CreateMemberPartition(httpContext));
             rateLimiterOptions.AddPolicy("login", httpContext => CreateIpPartition(httpContext));
+            // 與 login 分開計數：登入失敗多次的使用者正是最需要申請重設密碼的人。
+            rateLimiterOptions.AddPolicy("password-reset-request", httpContext => CreatePasswordResetRequestPartition(httpContext));
             // 獨立命名的 captcha policy，MUST NOT 沿用 "login"——共用 policy 名稱會共用同一個
             // PartitionedRateLimiter 計數器（captcha-verification design.md 決策 6）。
             rateLimiterOptions.AddPolicy("captcha", httpContext => CreateCaptchaPartition(httpContext));
@@ -130,6 +138,19 @@ public static class RateLimitingServiceCollectionExtensions
             static RateLimitPartition<string> CreateIpPartition(HttpContext httpContext)
             {
                 var options = httpContext.RequestServices.GetRequiredService<LoginRateLimitingOptions>();
+                var partitionKey = LoginRateLimiterPartitioning.GetPartitionKey(httpContext);
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = options.PermitLimit,
+                    Window = TimeSpan.FromSeconds(options.WindowSeconds),
+                    QueueLimit = 0,
+                });
+            }
+
+            static RateLimitPartition<string> CreatePasswordResetRequestPartition(HttpContext httpContext)
+            {
+                var options = httpContext.RequestServices.GetRequiredService<PasswordResetRateLimitingOptions>();
                 var partitionKey = LoginRateLimiterPartitioning.GetPartitionKey(httpContext);
 
                 return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions

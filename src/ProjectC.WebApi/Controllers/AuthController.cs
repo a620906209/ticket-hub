@@ -68,6 +68,7 @@ public class AuthController : ControllerBase
         return result.ToActionResult();
     }
 
+    [EnableRateLimiting("password-reset-request")]
     [HttpPost("password-reset/request")]
     public async Task<IActionResult> RequestPasswordReset(RequestPasswordResetRequest request, CancellationToken cancellationToken)
     {

@@ -150,7 +150,7 @@
 
 ## 密碼重設（backend-text-and-cache-robustness 提出）
 
-- [ ] 申請重設密碼沒有限流：`POST /api/auth/password-reset/request` 為匿名端點，沒有套用限流（登入端點有 `login` 政策），可被大量呼叫，對已註冊的 Email 會持續產生重設 Token 紀錄。
+- [x] 申請重設密碼沒有限流：`POST /api/auth/password-reset/request` 為匿名端點，沒有套用限流（登入端點有 `login` 政策），可被大量呼叫，對已註冊的 Email 會持續產生重設 Token 紀錄。
 
 ## 海報管理頁（event-poster-takedown 審查提出）
 

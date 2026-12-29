@@ -21,6 +21,9 @@ public static class EagerOptionsValidationExtensions
         // （login-rate-limiting design.md 決策 3）。
         app.Services.GetRequiredService<LoginRateLimitingOptions>();
 
+        // PasswordResetRateLimitingOptions 同樣沒有 ValidateOnStart()，理由與上面相同。
+        app.Services.GetRequiredService<PasswordResetRateLimitingOptions>();
+
         // CaptchaOptions／CaptchaRateLimitingOptions 同樣沒有 ValidateOnStart()，理由與上面相同
         // （captcha-verification design.md 決策 14、6）。
         var captchaOptions = app.Services.GetRequiredService<CaptchaOptions>();
