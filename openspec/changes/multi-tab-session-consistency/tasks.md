@@ -465,13 +465,37 @@
 
 ## 5. 瀏覽器驗證與文件
 
-- [ ] 5.1 新增 `browser-tests/multiTabSession.spec.ts`，以真正的 Web Locks 驗證 BW-TAB-001
+- [x] 5.1 新增 `browser-tests/multiTabSession.spec.ts`，以真正的 Web Locks 驗證 BW-TAB-001
   - 同一 context 開兩個頁面，假 API 只接受目前有效的 Refresh Token、使用過的回 `401`，並延遲換發與會員資料查詢的回應使兩個頁面重疊。斷言兩個頁面的原請求都重試成功並維持登入，且第二次換發在第一個頁面的會員資料查詢結束後才送出。
   - 撰寫注意：Refresh Token 只能寫入一次，不可用 `addInitScript` 重複寫入（第二個頁面載入時會蓋回舊值）；假 API 與未模擬請求的防護要掛在 context，涵蓋兩個頁面。
   - TDD 為 N/A（行為已在 1.2 完成）。改以反向驗證證明能失敗：以 `addInitScript` 在兩個頁面以 `Object.defineProperty` 將 `navigator.locks` 覆寫為 `undefined`（屬性在 prototype 上，`delete` 無效），先斷言兩個頁面讀到的都是 `undefined`，同一測試須因換發結果不符而失敗，貼出失敗訊息後還原該測試檔的暫時改動。
   - 依 `CLAUDE.md` 流程第 7 步，於 commit 後在主目錄執行反向驗證與 `npm --prefix web run test:browser`，後者全數通過。
   - 紀錄（反向驗證／通過）：
-  - 測試檔 `web/browser-tests/multiTabSession.spec.ts` 已撰寫，尚未執行；反向驗證與通過結果由主 session 在 commit 後執行，待補。
+  - 在主目錄 detach 到 `d58fac7` 執行。正常執行 `npm --prefix web run test:browser -- multiTabSession`：
+    ```
+      ok 1 [chromium] › browser-tests\multiTabSession.spec.ts:89:1 › [BW-TAB-001] 兩個分頁同時換發時依序進行，兩邊的原請求都成功並維持登入 (6.9s)
+      1 passed (15.4s)
+    ```
+  - 反向驗證：暫時加入下列兩行（第二行的斷言通過，確認兩個頁面都沒有 `navigator.locks`），同一測試失敗：有分頁沒有顯示訂單頁。之後以 `git checkout --` 還原該測試檔，工作樹無變更。
+    ```
+    +  await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+    +  for (const page of [first, second]) expect(await page.evaluate(() => typeof navigator.locks)).toBe('undefined')
+
+      x  1 [chromium] › browser-tests\multiTabSession.spec.ts:89:1 › [BW-TAB-001] 兩個分頁同時換發時依序進行，兩邊的原請求都成功並維持登入 (10.9s)
+        Error: expect(locator).toBeVisible() failed
+        Locator: getByText('目前沒有訂單')
+        Expected: visible
+        Timeout: 5000ms
+        Error: element(s) not found
+        > 113 |     await expect(page.getByText('目前沒有訂單')).toBeVisible()
+      1 failed
+    ```
+  - 全部瀏覽器測試 `npm --prefix web run test:browser`：`46 passed (16.6s)`。
+  - 真實 Chrome（claude-in-chrome，`https://localhost:15173`，兩個分頁）：登入需要驗證碼，因此在頁面內攔截 `fetch`，以假帳號 A、B 操作，請求沒有送到後端；未涵蓋真正的後端。
+    - 分頁 1 為 A、分頁 2 改登入 B，分頁 1 按「切換」：切換請求只以 A 送出一次、沒有以 B 重試；會員名稱改為 B，顯示「登入的帳號已變更，請確認目前帳號後重新操作。」，留在 `/organizers`。
+    - 切換的回應晚於換帳號：顯示「登入狀態已變更，這次切換沒有套用。」，留在 `/organizers`，沒有主辦方身分。
+    - 兩個分頁同時換發：分頁 2 持有鎖 3 秒時分頁 1 等候，之後兩邊都換發成功並維持登入。
+    - 正常切換：導向 `/admin/venues`，顯示「A 的主辦方」。
 
 - [x] 5.2 更新 `docs/api-conventions.md` 與來源待辦
   - 前端認證列補上依序換發、帳號比對與 `SessionAccountChanged`；結果不明一節的例外與 503 說明補上同一 `title`。
