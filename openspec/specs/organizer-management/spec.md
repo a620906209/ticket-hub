@@ -60,7 +60,7 @@ TBD - created by archiving change organizer-management. Update Purpose after arc
 
 停權立即阻擋兩個由本能力自己保證的時機點：(a) 該 Organizer 成員之後嘗試切換操作情境進入該 Organizer（見「會員可以切換目前操作中的 Organizer」需求）；(b) 該成員下一次以 Refresh Token 換發 Access Token 時（見「切換操作情境時同步記錄於 Refresh Token」需求）。**至於既有其他能力要如何感知並強制這個狀態變化**（例如某個已核發、帶有該 Organizer `OrganizerId` claim 的 Access Token，是否可能在過期前仍通過某個其他能力的授權檢查），屬於採用該 claim 做為授權依據的能力自己的責任與範圍，不由本能力保證即時撤銷；這個議題在首個實際採用 `OrganizerId` claim 做授權依據的變更（`event-management-organizer-scoping`）中有明確定義與測試。
 
-除 `event-poster-takedown` 能力的海報列表（含被停權 Organizer 的活動）外，平台管理員沒有繞過此限制查看被停權 Organizer 資料的能力，如需其他稽核能力需另開提案。
+除 `event-poster-takedown` 能力的海報列表與 `poster-image-hosting` 能力的管理員圖片端點（皆含被停權 Organizer 的活動）外，平台管理員沒有繞過此限制查看被停權 Organizer 資料的能力，如需其他稽核能力需另開提案。
 
 #### Scenario: ORG-SUSPEND-001 平台管理員停權已核准的 Organizer
 - **WHEN** `Admin` 角色使用者對狀態為 `Approved` 的 Organizer 呼叫停權端點

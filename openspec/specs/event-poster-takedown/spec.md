@@ -69,7 +69,7 @@
 - **THEN** 兩次操作各有一筆含活動 Id 與操作者 Id 的日誌，且都不含原因內容
 
 ### Requirement: 海報下架期間公開查詢不回傳海報網址
-`GET /api/events` 與 `GET /api/events/{id}` 在活動海報下架期間 SHALL 以 null 回傳 `posterUrl`，恢復後 SHALL 回傳原網址；其他欄位不變，且 MUST NOT 回傳下架時間、操作者或原因。主辦方後台的活動列表 SHALL 維持回傳原海報網址。
+`GET /api/events` 與 `GET /api/events/{id}` 的 `posterUrl` SHALL 為買家可直接顯示的本站網址：海報已存到本站時為 `/api/posters/{imageId}`，原始網址為站內路徑時為該路徑；外站海報尚未存到本站時為 null，查詢資料庫所得的結果 MUST NOT 含外站網址；升版重疊期間由前一版寫入快取的內容，依 `query-caching` 能力在快取到期後消失。海報下架期間 SHALL 以 null 回傳，恢復後 SHALL 回傳與下架前相同的值；其他欄位不變，且 MUST NOT 回傳下架時間、操作者或原因。主辦方後台的活動列表 SHALL 維持回傳主辦方填寫的原始網址。
 
 #### Scenario: EPT-PUBLIC-001 下架後公開查詢沒有海報
 - **WHEN** 活動列表快取已存在，`Admin` 下架某活動的海報後匿名呼叫兩個公開端點
@@ -77,16 +77,20 @@
 
 #### Scenario: EPT-PUBLIC-002 恢復後公開查詢回傳原網址
 - **WHEN** `Admin` 恢復該活動的海報後匿名呼叫兩個公開端點
-- **THEN** `posterUrl` 皆為下架前的網址
+- **THEN** `posterUrl` 皆與下架前相同
 
 #### Scenario: EPT-PUBLIC-003 主辦方後台仍看得到原網址
 - **WHEN** 海報下架後，主辦方查詢自己的活動列表
 - **THEN** 該活動的 `posterUrl` 為原網址
 
+#### Scenario: EPT-PUBLIC-004 公開查詢只回傳本站網址
+- **WHEN** 匿名查詢海報分別為已存到本站的外站網址、站內路徑 `/posters/a.jpg`、尚未儲存的外站網址、`http://` 網址的活動
+- **THEN** 兩個公開端點的 `posterUrl` 依序為 `/api/posters/{imageId}`、`/posters/a.jpg`、null、null
+
 ### Requirement: 平台管理員可查詢有海報的活動
 系統 SHALL 提供 `GET /api/admin/posters`，僅限角色為 `Admin` 的使用者呼叫，分頁規則依 `list-pagination` 能力。範圍為所有主辦方（包含已停權者）中海報網址不為 null 且不為空字串的活動，包含已下架者；依 `CreatedAtUtc` 新到舊、null 排最後，相同時依 `Id` 升冪排序。
 
-每筆 SHALL 包含活動 Id、名稱、開始時間、主辦方名稱、原海報網址、是否已下架，以及下架時間、操作者顯示名稱與原因；未下架時後三者為 null。主辦方與操作者名稱 SHALL 批次查詢，查詢次數 MUST NOT 隨筆數增加。
+每筆 SHALL 包含活動 Id、名稱、開始時間、主辦方名稱、原海報網址、圖片網址 `imageUrl`、是否已下架，以及下架時間、操作者顯示名稱與原因；未下架時後三者為 null。`imageUrl` SHALL 為海報未下架時公開查詢會回傳的 `posterUrl`，不受下架影響；尚未存到本站時為 null。主辦方與操作者名稱 SHALL 批次查詢，查詢次數 MUST NOT 隨筆數增加。
 
 #### Scenario: EPT-LIST-001 只列出有海報的活動
 - **WHEN** 資料庫有不同主辦方（其中一個已停權）的活動，海報分別為網址、已下架的網址、null、空字串，`Admin` 查詢列表
@@ -107,6 +111,10 @@
 #### Scenario: EPT-LIST-005 查詢次數固定
 - **WHEN** 分別在有 1 筆與 3 筆海報（不同主辦方與操作者，皆已下架）時查詢列表
 - **THEN** 兩次的資料庫查詢次數相同
+
+#### Scenario: EPT-LIST-006 圖片網址
+- **WHEN** `Admin` 查詢含已存到本站、已存到本站且已下架、站內路徑、尚未儲存的列表
+- **THEN** `imageUrl` 依序為該圖片的 `/api/posters/{imageId}`、該圖片的 `/api/posters/{imageId}`、站內路徑、null；`posterUrl` 皆為原始網址
 
 ### Requirement: 每次下架與恢復留下歷史紀錄
 由具備歷史紀錄的版本執行的下架與恢復，成功時系統 SHALL 各新增一筆歷史紀錄，內容為活動、操作種類（下架或恢復）、操作者、時間與下架原因；恢復的原因為 null。紀錄 SHALL 與活動狀態的變更一起成立，任一失敗時兩者皆 MUST NOT 生效。
