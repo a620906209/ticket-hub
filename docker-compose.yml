@@ -72,6 +72,7 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY}
       Jwt__AccessTokenExpirationMinutes: ${JWT_ACCESS_TOKEN_EXPIRATION_MINUTES}
       Auth__RefreshTokenExpirationDays: ${AUTH_REFRESH_TOKEN_EXPIRATION_DAYS}
+      Auth__RefreshTokenReuseGraceSeconds: ${AUTH_REFRESH_TOKEN_REUSE_GRACE_SECONDS:-120}
       Auth__PasswordResetTokenExpirationMinutes: ${AUTH_PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES}
       TicketSigning__SigningKey: ${TICKET_SIGNING_KEY}
       # 本機展示用初始 Admin + Approved Organizer（event-management-organizer-scoping tasks.md 6.2），

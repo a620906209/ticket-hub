@@ -9,6 +9,7 @@ public class RefreshToken
     public DateTime ExpiresAtUtc { get; private set; }
     public Guid? PreviousTokenId { get; private set; }
     public Guid? OrganizerId { get; private set; }
+    public DateTime? UsedAtUtc { get; private set; }
 
     private RefreshToken()
     {
@@ -36,7 +37,14 @@ public class RefreshToken
 
     public bool IsActive(DateTime nowUtc) => Status == RefreshTokenStatus.Active && ExpiresAtUtc > nowUtc;
 
-    public void MarkAsUsed()
+    // 寬限期一律從第一次輪替起算。差值為負代表伺服器時鐘被往回校正（或多個副本時間不一致），仍屬剛輪替。
+    public bool IsReusableWithinGrace(DateTime nowUtc, int graceSeconds) =>
+        Status == RefreshTokenStatus.Used
+        && graceSeconds > 0
+        && UsedAtUtc is { } usedAtUtc
+        && nowUtc - usedAtUtc < TimeSpan.FromSeconds(graceSeconds);
+
+    public void MarkAsUsed(DateTime nowUtc)
     {
         if (Status != RefreshTokenStatus.Active)
         {
@@ -44,6 +52,7 @@ public class RefreshToken
         }
 
         Status = RefreshTokenStatus.Used;
+        UsedAtUtc = nowUtc;
     }
 
     public void Revoke()

@@ -9,6 +9,7 @@
 | JWT 驗證（`AuthenticationServiceCollectionExtensions.cs`，`ClockSkew = 30s`） | API 以節點時鐘判斷 access token 是否過期 | 偏移超過 30 秒：剛簽發的 token 被判過期（401），或已過期 token 仍被接受 |
 | 訂單保留期限 `HeldUntilUtc` | 建單時以 API 節點時鐘寫入，過期清理與確認訂單時以時鐘比對 | 多副本時鐘不一致：訂單提早被清理，或逾期仍可確認 |
 | Redis TTL（驗證碼、查詢快取、分散式鎖、排隊名單） | TTL 由 Redis 節點時鐘計算 | Redis 與 API 節點偏移：鎖過早釋放或殘留，驗證碼提早失效 |
+| Refresh Token 寬限期 `UsedAtUtc` | 第一次輪替時以 API 節點時鐘寫入，寬限期內換發以處理請求的節點時鐘比對 | 副本時鐘不一致：寬限期以偏移量等量變長或縮短 |
 | 限流視窗 | API 節點時鐘 | 計數視窗不穩定，偶發 429 |
 
 ## 2. 運維要求

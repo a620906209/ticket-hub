@@ -129,11 +129,44 @@ public class AuthControllerTests : IClassFixture<CustomWebApplicationFactory>
         var tokens = await AuthTestHelper.RegisterAndLoginAsync(_client);
         var firstRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(tokens.RefreshToken));
         firstRefresh.StatusCode.Should().Be(HttpStatusCode.OK);
+        var successor = await firstRefresh.Content.ReadFromJsonAsync<AuthTokensDto>();
+        var successorRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(successor!.RefreshToken));
+        successorRefresh.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        // 用同一組已被輪替過的舊 Refresh Token 再次換發，應被視為疑似遭竊而拒絕。
+        // 接替者已被使用過，表示新舊兩端都有人拿著 Token；即使仍在寬限期內也視為疑似遭竊而拒絕。
+        var reusedRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(tokens.RefreshToken));
+
+        reusedRefresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Refresh_ReusingJustRotatedToken_ReturnsAnotherNewToken()
+    {
+        var tokens = await AuthTestHelper.RegisterAndLoginAsync(_client);
+        var firstRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(tokens.RefreshToken));
+        firstRefresh.StatusCode.Should().Be(HttpStatusCode.OK);
+        var firstTokens = await firstRefresh.Content.ReadFromJsonAsync<AuthTokensDto>();
+
         var secondRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(tokens.RefreshToken));
 
-        secondRefresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        secondRefresh.StatusCode.Should().Be(HttpStatusCode.OK);
+        var secondTokens = await secondRefresh.Content.ReadFromJsonAsync<AuthTokensDto>();
+        secondTokens!.RefreshToken.Should().NotBe(firstTokens!.RefreshToken).And.NotBe(tokens.RefreshToken);
+    }
+
+    [Fact]
+    public async Task Logout_WithJustRotatedToken_RevokesSuccessorAndReturns204()
+    {
+        var tokens = await AuthTestHelper.RegisterAndLoginAsync(_client);
+        var firstRefresh = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(tokens.RefreshToken));
+        firstRefresh.StatusCode.Should().Be(HttpStatusCode.OK);
+        var successor = await firstRefresh.Content.ReadFromJsonAsync<AuthTokensDto>();
+
+        var logoutResponse = await _client.PostAsJsonAsync("/api/auth/logout", new LogoutRequest(tokens.RefreshToken));
+        logoutResponse.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var refreshResponse = await _client.PostAsJsonAsync("/api/auth/refresh", new RefreshTokenRequest(successor!.RefreshToken));
+        refreshResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [Fact]

@@ -23,6 +23,7 @@ public class RefreshTokenConfiguration : IEntityTypeConfiguration<RefreshToken>
         builder.Property(t => t.Status).IsRequired();
         builder.Property(t => t.PreviousTokenId);
         builder.Property(t => t.OrganizerId);
+        builder.Property(t => t.UsedAtUtc);
 
         // Restrict（非 Cascade）：Organizer 本次沒有刪除功能，這是防未來萬一新增刪除功能時的保護，
         // 比照既有 EventConfiguration 的 CreatedByMemberId 外鍵（見 organizer-management design.md
