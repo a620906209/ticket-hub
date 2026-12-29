@@ -18,6 +18,7 @@ using ProjectC.Infrastructure.Persistence.Repositories;
 using ProjectC.Infrastructure.Security;
 using ProjectC.Infrastructure.Tests.TestSupport;
 using StackExchange.Redis;
+using ProjectC.Infrastructure.Tests.Posters;
 
 namespace ProjectC.Infrastructure.Tests.Caching;
 
@@ -430,7 +431,10 @@ public class QueryCacheTtlSafetyNetTests
                     new UnitOfWork(wDbContext),
                     new CreateEventRequestValidator(),
                     new SystemDateTimeProvider(),
-                    recordingQueryCache);
+                    recordingQueryCache,
+                    new UnreachablePosterImageDownloader(),
+                    new PosterImageRepository(wDbContext),
+                    new PosterImageStorageOptions());
                 var result = await createEventHandler.HandleAsync(
                     memberId, organizerId, new CreateEventRequest(newTitle, DateTime.UtcNow.AddDays(30), venueId, seatMapId), CancellationToken.None);
                 result.IsSuccess.Should().BeTrue();

@@ -16,6 +16,9 @@ public class CreateEventHandlerTests
     private readonly FakeUnitOfWork _unitOfWork = new();
     private readonly FakeDateTimeProvider _dateTimeProvider = new();
     private readonly FakeQueryCache _queryCache = new();
+    private readonly FakePosterImageDownloader _posterImageDownloader = new();
+    private readonly FakePosterImageRepository _posterImageRepository = new();
+    private readonly PosterImageStorageOptions _posterImageStorageOptions = new();
     private readonly CreateEventHandler _handler;
     private static readonly Guid AdminMemberId = Guid.NewGuid();
     private static readonly Guid OrganizerId = Guid.NewGuid();
@@ -24,7 +27,8 @@ public class CreateEventHandlerTests
     {
         _handler = new CreateEventHandler(
             _venueRepository, _seatMapRepository, _eventRepository, _eventSeatRepository, _unitOfWork,
-            new CreateEventRequestValidator(), _dateTimeProvider, _queryCache);
+            new CreateEventRequestValidator(), _dateTimeProvider, _queryCache,
+            _posterImageDownloader, _posterImageRepository, _posterImageStorageOptions);
     }
 
     private (Guid VenueId, Guid SeatMapId) SeedVenueAndSeatMap(int seatCount)

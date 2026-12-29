@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ProjectC.Application.Common.Paging;
 using ProjectC.Application.Events.CreateEvent;
 using ProjectC.Application.Events.GetAdminEvents;
@@ -36,6 +37,7 @@ public class AdminEventsController : ControllerBase
 
     [Authorize(Policy = AuthorizationPolicies.RequireOrganizerContext)]
     [HttpPost]
+    [EnableRateLimiting("create-event")]
     public async Task<IActionResult> CreateEvent(CreateEventRequest request, CancellationToken cancellationToken)
     {
         if (!User.TryGetOrganizerId(out var organizerId))

@@ -13,7 +13,7 @@ namespace ProjectC.Infrastructure.Tests.Events;
 
 /// <summary>
 /// poster-takedown-history：實際執行 AddPosterTakedownRecords 與補登查詢檔。每個測試建立自己的資料庫。
-/// 前一支 migration 的 Events schema 與目前相同（本次只新增資料表），因此可直接以 EF 寫入既有資料。
+/// 目前的 EF 模型比前一支 migration 的 schema 多了欄位，在舊 schema 寫入活動時以 SQL 進行。
 /// </summary>
 [Collection(PostgresCollection.Name)]
 public class PosterTakedownHistoryMigrationTests
@@ -74,6 +74,24 @@ public class PosterTakedownHistoryMigrationTests
         return @event;
     }
 
+    // 舊 schema 沒有後續 migration 加上的欄位，不能用目前的 EF 模型寫入；下架狀態仍由 Domain 方法產生。
+    private static async Task<Event> InsertEventAtPreviousSchemaAsync(ApplicationDbContext dbContext, Seed seed, string? takedownReason = null)
+    {
+        var @event = new Event(Guid.NewGuid(), "Event", BaseTime.AddYears(1), seed.VenueId, seed.SeatMapId, seed.OrganizerId, posterUrl: PosterUrl);
+        if (takedownReason is not null)
+        {
+            @event.TakeDownPoster(seed.AdminMemberId, BaseTime.AddDays(1), takedownReason);
+        }
+
+        await dbContext.Database.ExecuteSqlAsync($"""
+            INSERT INTO "Events" ("Id", "Title", "StartAtUtc", "VenueId", "SeatMapId", "OrganizerId", "PosterUrl",
+                "PosterTakenDownAtUtc", "PosterTakenDownByMemberId", "PosterTakedownReason")
+            VALUES ({@event.Id}, {@event.Title}, {@event.StartAtUtc}, {@event.VenueId}, {@event.SeatMapId}, {@event.OrganizerId}, {@event.PosterUrl},
+                {@event.PosterTakenDownAtUtc}, {@event.PosterTakenDownByMemberId}, {@event.PosterTakedownReason})
+            """);
+        return @event;
+    }
+
     private static Task<List<EventPosterRow>> ReadEventRowsAsync(ApplicationDbContext dbContext)
         => dbContext.Database.SqlQuery<EventPosterRow>($"""
             SELECT "Id", "PosterUrl", "PosterTakenDownAtUtc", "PosterTakenDownByMemberId", "PosterTakedownReason"
@@ -101,10 +119,9 @@ public class PosterTakedownHistoryMigrationTests
         await using var dbContext = CreateContext(connectionString);
         await MigrateToAsync(dbContext, MigrationBeforeHistory);
         var seed = await SeedAsync(dbContext);
-        var takenDown = AddEvent(dbContext, seed);
-        takenDown.TakeDownPoster(seed.AdminMemberId, BaseTime.AddDays(1), "圖片侵權");
-        AddEvent(dbContext, seed);
         await dbContext.SaveChangesAsync();
+        var takenDown = await InsertEventAtPreviousSchemaAsync(dbContext, seed, "圖片侵權");
+        await InsertEventAtPreviousSchemaAsync(dbContext, seed);
         var before = await ReadEventRowsAsync(dbContext);
 
         await MigrateToAsync(dbContext);
@@ -129,8 +146,8 @@ public class PosterTakedownHistoryMigrationTests
         await using var dbContext = CreateContext(connectionString);
         await MigrateToAsync(dbContext, MigrationBeforeHistory);
         var seed = await SeedAsync(dbContext);
-        AddEvent(dbContext, seed).TakeDownPoster(seed.AdminMemberId, BaseTime, "圖片侵權");
         await dbContext.SaveChangesAsync();
+        await InsertEventAtPreviousSchemaAsync(dbContext, seed, "圖片侵權");
         // 欄位名稱來自上方 InlineData 的固定字串；識別字不支援參數化。
         #pragma warning disable EF1002 // 理由同上方註解
         await dbContext.Database.ExecuteSqlRawAsync($"UPDATE \"Events\" SET \"{missingColumn}\" = NULL");

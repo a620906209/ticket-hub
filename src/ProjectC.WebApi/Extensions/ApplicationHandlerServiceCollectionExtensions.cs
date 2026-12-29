@@ -27,6 +27,8 @@ using ProjectC.Application.Organizers.GetPendingOrganizers;
 using ProjectC.Application.Organizers.ReviewOrganizer;
 using ProjectC.Application.Organizers.SuspendOrganizer;
 using ProjectC.Application.Organizers.SwitchOrganizerContext;
+using ProjectC.Application.Posters.BackfillPosterImage;
+using ProjectC.Application.Posters.GetPosterImage;
 using ProjectC.Application.Posters.GetPosters;
 using ProjectC.Application.Posters.RestorePoster;
 using ProjectC.Application.Posters.TakeDownPoster;
@@ -92,6 +94,9 @@ public static class ApplicationHandlerServiceCollectionExtensions
         services.AddScoped<SwitchOrganizerContextHandler>();
 
         services.AddScoped<GetPostersHandler>();
+        services.AddScoped<GetPosterImageHandler>();
+        services.AddScoped<GetAdminPosterImageHandler>();
+        services.AddScoped<BackfillPosterImageHandler>();
         services.AddScoped<TakeDownPosterHandler>();
         services.AddScoped<RestorePosterHandler>();
         services.AddScoped<GetAdminSeatMapsHandler>();

@@ -257,6 +257,8 @@ export interface AdminPoster {
   startAtUtc: string
   organizerName: string
   posterUrl: string
+  // 買家看得到的網址（下架狀態除外）；null 代表圖片沒有存到本站
+  imageUrl: string | null
   isTakenDown: boolean
   takenDownAtUtc: string | null
   takenDownByDisplayName: string | null

@@ -70,7 +70,7 @@ export function optionalPositiveIntegerRule(message: string) {
   }
 }
 
-// 正式環境的 CSP 只讓外站圖片走 https；這只是操作提示，不合法的值僅會讓圖片載入失敗，後端不重複檢查。
+// 只是操作提示，讓主辦方在送出前就知道問題；後端另有自己的檢查。
 function isDisplayablePosterUrl(url: string): boolean {
   // `//` 與 `/\` 開頭會被瀏覽器當成沒有指定協定的外站網址，不算站內路徑。
   if (url.startsWith('/')) return url[1] !== '/' && url[1] !== '\\'
@@ -84,12 +84,21 @@ function isDisplayablePosterUrl(url: string): boolean {
   }
 }
 
-export function posterUrlRule(message: string) {
+// 解析器會省略預設的 443，因此有值就代表指定了其他連接埠
+function hasCustomPort(url: string): boolean {
+  return !url.startsWith('/') && new URL(url).port !== ''
+}
+
+export function posterUrlRule(message: string, portMessage: string) {
   return {
     validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
       const url = value.trim()
       if (url !== '' && !isDisplayablePosterUrl(url)) {
         callback(new Error(message))
+        return
+      }
+      if (url !== '' && hasCustomPort(url)) {
+        callback(new Error(portMessage))
         return
       }
       callback()

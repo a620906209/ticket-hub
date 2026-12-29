@@ -66,6 +66,38 @@ public class GetEventsHandlerTests
             salesStartAtUtc: window.Start, salesEndAtUtc: window.End, createdAtUtc: createdAtUtc);
     }
 
+    // EPT-PUBLIC-001、002、004：公開查詢只回傳本站網址，外站與不符規則的舊值一律視同沒有海報。
+    [Theory]
+    [InlineData("https://example.com/a.jpg", true, false, "local")]
+    [InlineData("https://example.com/a.jpg", true, true, null)]
+    [InlineData("/posters/a.jpg", false, false, "/posters/a.jpg")]
+    [InlineData("/posters/a.jpg", false, true, null)]
+    [InlineData("https://example.com/a.jpg", false, false, null)]
+    [InlineData("http://example.com/a.jpg", false, false, null)]
+    [InlineData("//example.com/a.jpg", false, false, null)]
+    [InlineData("/\\example.com/a.jpg", false, false, null)]
+    [InlineData(null, false, false, null)]
+    public async Task HandleAsync_ForPoster_ReturnsOnlySiteHostedUrl(string? posterUrl, bool isStored, bool isTakenDown, string? expected)
+    {
+        var @event = new Event(Guid.NewGuid(), "Concert", DateTime.UtcNow.AddDays(1), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), posterUrl: posterUrl);
+        var imageId = Guid.NewGuid();
+        if (isStored)
+        {
+            @event.AttachPosterImage(imageId);
+        }
+
+        if (isTakenDown)
+        {
+            @event.TakeDownPoster(Guid.NewGuid(), BaseTime, "原因");
+        }
+
+        _eventRepository.Data.Add(@event);
+
+        var page = await GetPageAsync(1, 20);
+
+        page.Items.Single().PosterUrl.Should().Be(expected == "local" ? $"/api/posters/{imageId}" : expected);
+    }
+
     // EVT-LIST-ORDER-001
     [Fact]
     public async Task HandleAsync_WhenSalesStatusDiffers_OrdersOpenThenNotOpenThenClosed()

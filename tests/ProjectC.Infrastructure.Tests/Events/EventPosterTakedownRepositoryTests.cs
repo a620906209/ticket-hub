@@ -82,7 +82,7 @@ public class EventPosterTakedownRepositoryTests : IAsyncLifetime
         takenDown.PosterTakenDownByMemberId.Should().Be(adminMemberId);
         takenDown.PosterTakedownReason.Should().Be("圖片侵權");
         takenDown.PosterUrl.Should().Be(PosterUrl);
-        takenDown.PublicPosterUrl.Should().BeNull();
+        takenDown.IsPosterTakenDown.Should().BeTrue();
 
         await UpdateLockedAsync(eventId, e => e.RestorePoster(adminMemberId, takenDownAtUtc.AddHours(1)));
 
@@ -90,7 +90,7 @@ public class EventPosterTakedownRepositoryTests : IAsyncLifetime
         restored.PosterTakenDownAtUtc.Should().BeNull();
         restored.PosterTakenDownByMemberId.Should().BeNull();
         restored.PosterTakedownReason.Should().BeNull();
-        restored.PublicPosterUrl.Should().Be(PosterUrl);
+        restored.IsPosterTakenDown.Should().BeFalse();
     }
 
     // 下架紀錄是稽核資料：操作者必須是真實會員。

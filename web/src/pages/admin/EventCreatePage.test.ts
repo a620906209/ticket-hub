@@ -688,6 +688,66 @@ describe('EventCreatePage 海報網址的格式提示（external-poster-images�
     expect(adminApi.createEvent).not.toHaveBeenCalled()
   })
 
+  const posterItemOf = (wrapper: ReturnType<typeof mountPage>) =>
+    wrapper.findAll('.el-form-item').find((item) => item.text().startsWith('海報網址'))!
+  const posterInputValue = (wrapper: ReturnType<typeof mountPage>) =>
+    (wrapper.get('input[placeholder="選填，貼圖片網址"]').element as HTMLInputElement).value
+  const titleValue = (wrapper: ReturnType<typeof mountPage>) =>
+    (wrapper.get('input[maxlength="200"]').element as HTMLInputElement).value
+
+  async function expectKeptAndResubmittable(wrapper: ReturnType<typeof mountPage>, posterUrl: string) {
+    expect(titleValue(wrapper)).toBe('Concert')
+    expect(posterInputValue(wrapper)).toBe(posterUrl)
+    expect(pushMock).not.toHaveBeenCalled()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(adminApi.createEvent).toHaveBeenCalledTimes(2)
+  }
+
+  it('[AWU-POSTER-URL-003] submit_WhenPosterUrlHasOtherPort_ShowsPortHintAndSendsNothing', async () => {
+    const wrapper = await submitWithPosterUrl('https://example.com:8443/a.jpg')
+
+    await vi.waitFor(() => {
+      expect(wrapper.find('.el-form-item__error').exists()).toBe(true)
+    })
+    expect(posterItemOf(wrapper).get('.el-form-item__error').text()).toBe('海報網址不可指定連接埠')
+    expect(adminApi.createEvent).not.toHaveBeenCalled()
+  })
+
+  it('[AWU-POSTER-URL-003] submit_WhenPosterUrlHasDefaultPort_Sends', async () => {
+    await submitWithPosterUrl('https://example.com:443/a.jpg')
+
+    expect(adminApi.createEvent).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(adminApi.createEvent).mock.calls[0][0].posterUrl).toBe('https://example.com:443/a.jpg')
+  })
+
+  it.each([
+    ['海報不合規定', 400, '海報檔案不可超過 2 MB。'],
+    ['張數已達上限', 409, '存到本站的海報已達上限，請不填海報建立活動，或聯絡平台管理員。'],
+  ])('[AWU-POSTER-URL-004] submit_WhenBackendRejectsPoster_ShowsDetailAndKeepsForm（%s）', async (_label, status, detail) => {
+    vi.mocked(adminApi.createEvent).mockRejectedValue(new ApiError(status, { status, detail }))
+
+    const wrapper = await submitWithPosterUrl('https://example.com/a.jpg')
+
+    expect(wrapper.find('.el-alert').text()).toContain(detail)
+    await expectKeptAndResubmittable(wrapper, 'https://example.com/a.jpg')
+  })
+
+  it('[AWU-POSTER-URL-004] 欄位旁說明圖片規定', () => {
+    const wrapper = mountPage()
+
+    expect(posterItemOf(wrapper).text()).toContain('圖片會存到本站供買家觀看，支援 JPEG、PNG、WebP，大小 2 MB 以下。')
+  })
+
+  it('[AWU-POSTER-URL-005] submit_WhenRateLimited_AsksToRetryLaterAndKeepsForm', async () => {
+    vi.mocked(adminApi.createEvent).mockRejectedValue(new ApiError(429, { status: 429, title: 'TooManyRequests' }))
+
+    const wrapper = await submitWithPosterUrl('https://example.com/a.jpg')
+
+    expect(wrapper.find('.el-alert').text()).toContain('請求過於頻繁，請稍後再試')
+    await expectKeptAndResubmittable(wrapper, 'https://example.com/a.jpg')
+  })
+
   it.each([
     ['前後空白的 https 網址', '  https://example.com/a.jpg  ', 'https://example.com/a.jpg'],
     ['大寫協定', '  HTTPS://example.com/a.jpg  ', 'HTTPS://example.com/a.jpg'],

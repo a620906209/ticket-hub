@@ -32,6 +32,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<SeatMapRowChange> SeatMapRowChanges => Set<SeatMapRowChange>();
     public DbSet<Event> Events => Set<Event>();
     public DbSet<PosterTakedownRecord> PosterTakedownRecords => Set<PosterTakedownRecord>();
+    public DbSet<PosterImage> PosterImages => Set<PosterImage>();
     public DbSet<EventSeat> EventSeats => Set<EventSeat>();
     public DbSet<TicketType> TicketTypes => Set<TicketType>();
     public DbSet<Order> Orders => Set<Order>();

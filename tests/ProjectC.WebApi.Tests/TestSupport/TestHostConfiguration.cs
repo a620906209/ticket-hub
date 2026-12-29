@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ProjectC.Application.Common.Interfaces;
 using ProjectC.Infrastructure.Persistence;
 
 namespace ProjectC.WebApi.Tests.TestSupport;
@@ -32,6 +33,8 @@ internal static class TestHostConfiguration
                 // TicketSigningOptions 有 ValidateOnStart（見 Program.cs），appsettings.json 留空，
                 // 測試環境一樣要用固定、通過驗證的值覆蓋，否則 host build 會直接失敗（比照上面的 Jwt 設定）。
                 ["TicketSigning:SigningKey"] = "integration-test-ticket-signing-key-not-for-prod-32+",
+                // 同一測試類別共用 host 時，建立活動的次數會超過 production 預設的 10 次／60 秒。
+                ["CreateEventRateLimiting:PermitLimit"] = "1000",
             });
         });
 
@@ -44,6 +47,10 @@ internal static class TestHostConfiguration
             services.RemoveAll<ApplicationDbContext>();
 
             services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(connectionString));
+
+            services.RemoveAll<IPosterImageDownloader>();
+            services.AddSingleton<FakePosterImageDownloader>();
+            services.AddSingleton<IPosterImageDownloader>(sp => sp.GetRequiredService<FakePosterImageDownloader>());
         });
     }
 }

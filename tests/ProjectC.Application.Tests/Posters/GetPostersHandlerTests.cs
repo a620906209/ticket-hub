@@ -56,8 +56,8 @@ public class GetPostersHandlerTests
 
         result.Value!.TotalCount.Should().Be(2);
         result.Value.Items.Should().Equal(
-            new AdminPosterDto(shown.Id, "Concert", StartAt, "主辦方甲", "https://example.com/shown.png", false, null, null, null),
-            new AdminPosterDto(takenDown.Id, "Concert", StartAt, "主辦方甲", "https://example.com/hidden.png", true, TakenDownAt, "管理員", "原因"));
+            new AdminPosterDto(shown.Id, "Concert", StartAt, "主辦方甲", "https://example.com/shown.png", null, false, null, null, null),
+            new AdminPosterDto(takenDown.Id, "Concert", StartAt, "主辦方甲", "https://example.com/hidden.png", null, true, TakenDownAt, "管理員", "原因"));
     }
 
     // EPT-LIST-005：名稱須批次查詢，查詢次數不得隨筆數成長。
@@ -93,6 +93,29 @@ public class GetPostersHandlerTests
         result.Value!.Items.Should().ContainSingle().Which.EventId.Should().Be(oldest.Id);
         result.Value.Should().BeEquivalentTo(new { Page = 2, PageSize = 2, TotalCount = 3 }, options => options.ExcludingMissingMembers());
         _events.LastGetPageWithPosterToken.Should().Be(cancellation.Token);
+    }
+
+    // EPT-LIST-006：管理清單的圖片網址不受下架影響，原始網址照常回傳。
+    [Fact]
+    public async Task HandleAsync_ForEachPosterKind_ReturnsImageUrlRegardlessOfTakedown()
+    {
+        var organizer = AddOrganizer("主辦方甲");
+        var administrator = AddMember("管理員");
+        var shownImageId = Guid.NewGuid();
+        var takenDownImageId = Guid.NewGuid();
+        AddEvent(organizer.Id, createdOffsetMinutes: 4).AttachPosterImage(shownImageId);
+        var takenDown = AddEvent(organizer.Id, createdOffsetMinutes: 3);
+        takenDown.AttachPosterImage(takenDownImageId);
+        takenDown.TakeDownPoster(administrator.Id, TakenDownAt, "原因");
+        AddEvent(organizer.Id, createdOffsetMinutes: 2, posterUrl: "/posters/a.jpg");
+        AddEvent(organizer.Id, createdOffsetMinutes: 1);
+
+        var result = await CreateHandler().HandleAsync(new PageRequest(1, 20), CancellationToken.None);
+
+        result.Value!.Items.Select(item => item.ImageUrl).Should().Equal(
+            $"/api/posters/{shownImageId}", $"/api/posters/{takenDownImageId}", "/posters/a.jpg", null);
+        result.Value!.Items.Select(item => item.PosterUrl).Should().Equal(
+            "https://example.com/poster.png", "https://example.com/poster.png", "/posters/a.jpg", "https://example.com/poster.png");
     }
 
     // EPT-LIST-004

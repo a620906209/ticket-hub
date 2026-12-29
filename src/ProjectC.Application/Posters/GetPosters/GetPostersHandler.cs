@@ -44,6 +44,7 @@ public sealed class GetPostersHandler
                 e.StartAtUtc,
                 organizerNames.GetValueOrDefault(e.OrganizerId, string.Empty),
                 e.PosterUrl!,
+                PosterPublicUrl.Resolve(e),
                 e.IsPosterTakenDown,
                 e.PosterTakenDownAtUtc,
                 e.PosterTakenDownByMemberId is { } operatorId ? operatorNames.GetValueOrDefault(operatorId) : null,

@@ -23,6 +23,7 @@ function buildPoster(overrides: Partial<AdminPoster> = {}): AdminPoster {
     startAtUtc: '2030-03-01T12:00:00Z',
     organizerName: '甲主辦',
     posterUrl: 'https://example.com/a.png',
+    imageUrl: '/api/posters/image-1',
     isTakenDown: false,
     takenDownAtUtc: null,
     takenDownByDisplayName: null,
@@ -37,6 +38,7 @@ const takenDownPoster = buildPoster({
   title: '秋季展覽',
   organizerName: '乙主辦',
   posterUrl: 'https://example.com/b.png',
+  imageUrl: '/api/posters/image-2',
   isTakenDown: true,
   takenDownAtUtc: '2029-01-02T03:04:00Z',
   takenDownByDisplayName: '平台管理員甲',
@@ -82,12 +84,24 @@ enableAutoUnmount(afterEach)
 
 describe('PosterManagementPage 海報管理', () => {
   let messages: ReturnType<typeof spyOnMessages>
+  let createObjectURL: ReturnType<typeof vi.fn<(blob: Blob) => string>>
+  let revokeObjectURL: ReturnType<typeof vi.fn<(url: string) => void>>
+  const createdUrls = () => createObjectURL.mock.results.map((result) => result.value as string)
+  const revokedUrls = () => revokeObjectURL.mock.calls.map(([url]) => url)
+  const imageSources = (wrapper: VueWrapper) => wrapper.findAll('img').map((image) => image.attributes('src'))
 
   beforeEach(() => {
     vi.restoreAllMocks()
     vi.mocked(postersApi.getPosters).mockReset().mockResolvedValue(paged([shownPoster, takenDownPoster]))
     vi.mocked(postersApi.takeDownPoster).mockReset().mockResolvedValue()
     vi.mocked(postersApi.restorePoster).mockReset().mockResolvedValue()
+    vi.mocked(postersApi.getPosterImage).mockReset().mockResolvedValue(new Blob(['image']))
+    let blobCount = 0
+    createObjectURL = vi.fn<(blob: Blob) => string>(() => `blob:thumb-${++blobCount}`)
+    revokeObjectURL = vi.fn<(url: string) => void>()
+    // jsdom 沒有這兩個方法
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
     messages = spyOnMessages()
   })
 
@@ -113,7 +127,7 @@ describe('PosterManagementPage 海報管理', () => {
     const wrapper = await mountPage()
 
     const images = wrapper.findAll('img')
-    expect(images.map((image) => image.attributes('src'))).toEqual(['https://example.com/a.png', 'https://example.com/b.png'])
+    expect(images.map((image) => image.attributes('src'))).toEqual(['/api/posters/image-1', 'blob:thumb-1'])
     for (const image of images) {
       expect(image.attributes('referrerpolicy')).toBe('no-referrer')
       expect(image.attributes('loading')).toBe('lazy')
@@ -251,6 +265,109 @@ describe('PosterManagementPage 海報管理', () => {
     expect(first.find('button').attributes('disabled')).toBeUndefined()
     expect(second.text()).not.toContain('圖片無法載入')
     expect(second.find('img').exists()).toBe(true)
+  })
+
+  it('[AWU-POSTER-012] 尚未存到本站時顯示文字、沒有圖片元素，網址與按鈕仍可使用', async () => {
+    vi.mocked(postersApi.getPosters).mockResolvedValue(
+      paged([{ ...shownPoster, imageUrl: null }, { ...takenDownPoster, imageUrl: null }]),
+    )
+    const wrapper = await mountPage()
+
+    for (const row of findRows(wrapper)) {
+      expect(row.text()).toContain('圖片沒有存到本站，買家看不到')
+      expect(row.find('img').exists()).toBe(false)
+      expect(row.find('button').attributes('disabled')).toBeUndefined()
+    }
+    expect(findRows(wrapper)[0].text()).toContain('https://example.com/a.png')
+    expect(postersApi.getPosterImage).not.toHaveBeenCalled()
+  })
+
+  it('[AWU-POSTER-013] 已下架者以管理員身分讀取、顯示中者用公開網址，都不使用原始網址', async () => {
+    const wrapper = await mountPage()
+
+    expect(postersApi.getPosterImage).toHaveBeenCalledTimes(1)
+    expect(postersApi.getPosterImage).toHaveBeenCalledWith('event-2')
+    expect(imageSources(wrapper)).toEqual(['/api/posters/image-1', 'blob:thumb-1'])
+  })
+
+  it('[AWU-POSTER-007] 已下架的圖片讀取失敗只影響該列', async () => {
+    vi.mocked(postersApi.getPosterImage).mockRejectedValue(new ApiError(500, null))
+    const wrapper = await mountPage()
+
+    const [shown, takenDown] = findRows(wrapper)
+    expect(takenDown.text()).toContain('圖片無法載入')
+    expect(takenDown.find('img').exists()).toBe(false)
+    expect(takenDown.find('button').attributes('disabled')).toBeUndefined()
+    expect(shown.text()).not.toContain('圖片無法載入')
+    expect(shown.find('img').attributes('src')).toBe('/api/posters/image-1')
+  })
+
+  it('[AWU-POSTER-014] 重新載入時釋放先前的圖片資源，離開頁面時釋放目前的', async () => {
+    const wrapper = await mountPage()
+
+    await click(wrapper, '恢復顯示')
+    await click(wrapper, '確認恢復')
+
+    expect(createdUrls()).toEqual(['blob:thumb-1', 'blob:thumb-2'])
+    expect(revokedUrls()).toEqual(['blob:thumb-1'])
+    expect(imageSources(wrapper)).toContain('blob:thumb-2')
+
+    wrapper.unmount()
+    expect(revokedUrls()).toEqual(['blob:thumb-1', 'blob:thumb-2'])
+  })
+
+  it('[AWU-POSTER-014] 讀取中重新載入時，較早的結果不覆蓋新清單且不留下資源', async () => {
+    let resolveStale!: (blob: Blob) => void
+    vi.mocked(postersApi.getPosterImage)
+      .mockReturnValueOnce(new Promise<Blob>((resolve) => (resolveStale = resolve)))
+      .mockResolvedValue(new Blob(['new']))
+    const wrapper = await mountPage()
+
+    await click(wrapper, '恢復顯示')
+    await click(wrapper, '確認恢復')
+    resolveStale(new Blob(['old']))
+    await flushPromises()
+
+    expect(createdUrls()).toEqual(['blob:thumb-1'])
+    expect(imageSources(wrapper)).toContain('blob:thumb-1')
+    wrapper.unmount()
+    expect(revokedUrls()).toEqual(createdUrls())
+  })
+
+  it('[AWU-POSTER-014] 讀取中離開頁面時，晚到的結果不建立圖片資源', async () => {
+    let resolveStale!: (blob: Blob) => void
+    vi.mocked(postersApi.getPosterImage).mockReturnValue(new Promise<Blob>((resolve) => (resolveStale = resolve)))
+    const wrapper = await mountPage()
+
+    wrapper.unmount()
+    resolveStale(new Blob(['old']))
+    await flushPromises()
+
+    expect(createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('[AWU-POSTER-014] 清單尚未回應就離開頁面時，不讀取圖片', async () => {
+    let resolveList!: (result: PagedResult<AdminPoster>) => void
+    vi.mocked(postersApi.getPosters).mockReturnValue(new Promise((resolve) => (resolveList = resolve)))
+    const wrapper = await mountPage()
+
+    wrapper.unmount()
+    resolveList(paged([takenDownPoster]))
+    await flushPromises()
+
+    expect(postersApi.getPosterImage).not.toHaveBeenCalled()
+  })
+
+  it('[AWU-POSTER-015] 已下架的站內路徑海報直接顯示，不呼叫管理員端點', async () => {
+    vi.mocked(postersApi.getPosters).mockResolvedValue(
+      paged([{ ...takenDownPoster, posterUrl: '/posters/a.jpg', imageUrl: '/posters/a.jpg' }]),
+    )
+    const wrapper = await mountPage()
+
+    const image = wrapper.get('img')
+    expect(image.attributes('src')).toBe('/posters/a.jpg')
+    expect(image.attributes('referrerpolicy')).toBe('no-referrer')
+    expect(postersApi.getPosterImage).not.toHaveBeenCalled()
   })
 
   it('[AWU-POSTER-008] 網址、活動名稱與原因以原文顯示，網址不成為連結', async () => {

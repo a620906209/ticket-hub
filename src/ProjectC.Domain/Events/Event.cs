@@ -28,6 +28,9 @@ public sealed class Event
     /// <summary>停售時間；null 表示停售時間沿用 <see cref="StartAtUtc"/>。建構時指定、之後不可變。</summary>
     public DateTime? SalesEndAtUtc { get; }
 
+    /// <summary>存到本站的海報圖片；只有外站海報會有。</summary>
+    public Guid? PosterImageId { get; private set; }
+
     public DateTime? PosterTakenDownAtUtc { get; private set; }
 
     public Guid? PosterTakenDownByMemberId { get; private set; }
@@ -35,9 +38,6 @@ public sealed class Event
     public string? PosterTakedownReason { get; private set; }
 
     public bool IsPosterTakenDown => PosterTakenDownAtUtc is not null;
-
-    /// <summary>公開查詢一律讀這個屬性而非 <see cref="PosterUrl"/>：下架期間原網址保留供恢復，但不得外流給買家。</summary>
-    public string? PublicPosterUrl => IsPosterTakenDown ? null : PosterUrl;
 
     public Event(
         Guid id,
@@ -135,6 +135,18 @@ public sealed class Event
     public void EnableQueueMode() => IsQueueModeEnabled = true;
 
     public void DisableQueueMode() => IsQueueModeEnabled = false;
+
+    public void AttachPosterImage(Guid posterImageId)
+    {
+        if (posterImageId == Guid.Empty)
+            throw new ArgumentException("Poster image is required.", nameof(posterImageId));
+        if (PosterUrl is null || !PosterUrlRule.TryParseExternal(PosterUrl, out _))
+            throw new InvalidOperationException("Only an external poster can be stored on this site.");
+        if (PosterImageId is not null)
+            throw new InvalidOperationException("Event poster image is already attached.");
+
+        PosterImageId = posterImageId;
+    }
 
     /// <summary>狀態檢查由呼叫端先做並回傳業務錯誤；這裡丟例外只是防止任何路徑覆蓋掉既有的下架紀錄。</summary>
     public PosterTakedownRecord TakeDownPoster(Guid takenDownByMemberId, DateTime takenDownAtUtc, string reason)

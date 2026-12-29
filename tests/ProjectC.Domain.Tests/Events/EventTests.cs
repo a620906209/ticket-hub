@@ -410,16 +410,70 @@ public class EventTests
     private static Event CreateEventWithPoster(string? posterUrl = PosterUrlForTakedown) =>
         new(Guid.NewGuid(), "Concert", new DateTime(2027, 6, 1, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), posterUrl: posterUrl);
 
-    // EPT-TAKEDOWN-001：下架只隱藏公開網址，原網址保留供恢復。
+    // poster-image-hosting：只有外站海報能附加本站圖片，且不改動原始網址與下架狀態。
     [Fact]
-    public void TakeDownPoster_WhenPosterExists_RecordsTakedownAndHidesPublicUrl()
+    public void AttachPosterImage_WhenExternalPosterHasNoImage_SetsImageIdAndKeepsUrlAndTakedown()
+    {
+        var @event = CreateEventWithPoster();
+        @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
+        var imageId = Guid.NewGuid();
+
+        @event.AttachPosterImage(imageId);
+
+        @event.PosterImageId.Should().Be(imageId);
+        @event.PosterUrl.Should().Be(PosterUrlForTakedown);
+        @event.PosterTakenDownAtUtc.Should().Be(TakedownAtUtc);
+        @event.PosterTakedownReason.Should().Be("圖片侵權");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/posters/a.jpg")]
+    [InlineData("http://example.com/a.jpg")]
+    public void AttachPosterImage_WhenPosterIsNotExternal_Throws(string? posterUrl)
+    {
+        var @event = CreateEventWithPoster(posterUrl);
+
+        var act = () => @event.AttachPosterImage(Guid.NewGuid());
+
+        act.Should().Throw<InvalidOperationException>();
+        @event.PosterImageId.Should().BeNull();
+    }
+
+    [Fact]
+    public void AttachPosterImage_WhenImageAlreadyAttached_ThrowsAndKeepsFirstImage()
+    {
+        var @event = CreateEventWithPoster();
+        var firstImageId = Guid.NewGuid();
+        @event.AttachPosterImage(firstImageId);
+
+        var act = () => @event.AttachPosterImage(Guid.NewGuid());
+
+        act.Should().Throw<InvalidOperationException>();
+        @event.PosterImageId.Should().Be(firstImageId);
+    }
+
+    [Fact]
+    public void AttachPosterImage_WhenImageIdIsEmpty_Throws()
+    {
+        var @event = CreateEventWithPoster();
+
+        var act = () => @event.AttachPosterImage(Guid.Empty);
+
+        act.Should().Throw<ArgumentException>();
+        @event.PosterImageId.Should().BeNull();
+    }
+
+    // EPT-TAKEDOWN-001：下架保留原網址供恢復。
+    [Fact]
+    public void TakeDownPoster_WhenPosterExists_RecordsTakedownAndKeepsOriginalUrl()
     {
         var @event = CreateEventWithPoster();
         var memberId = Guid.NewGuid();
 
         @event.TakeDownPoster(memberId, TakedownAtUtc, "圖片侵權");
 
-        @event.PublicPosterUrl.Should().BeNull();
         @event.IsPosterTakenDown.Should().BeTrue();
         @event.PosterUrl.Should().Be(PosterUrlForTakedown);
         @event.PosterTakenDownAtUtc.Should().Be(TakedownAtUtc);
@@ -429,7 +483,7 @@ public class EventTests
 
     // EPT-TAKEDOWN-002
     [Fact]
-    public void RestorePoster_WhenTakenDown_ClearsRecordsAndExposesOriginalUrl()
+    public void RestorePoster_WhenTakenDown_ClearsRecordsAndKeepsOriginalUrl()
     {
         var @event = CreateEventWithPoster();
         @event.TakeDownPoster(Guid.NewGuid(), TakedownAtUtc, "圖片侵權");
@@ -441,7 +495,6 @@ public class EventTests
         @event.PosterTakenDownByMemberId.Should().BeNull();
         @event.PosterTakedownReason.Should().BeNull();
         @event.PosterUrl.Should().Be(PosterUrlForTakedown);
-        @event.PublicPosterUrl.Should().Be(PosterUrlForTakedown);
     }
 
     // EPT-TAKEDOWN-003：重複下架不得覆蓋第一位操作者的紀錄。
@@ -469,7 +522,7 @@ public class EventTests
         var act = () => @event.RestorePoster(Guid.NewGuid(), TakedownAtUtc);
 
         act.Should().Throw<InvalidOperationException>();
-        @event.PublicPosterUrl.Should().Be(PosterUrlForTakedown);
+        @event.IsPosterTakenDown.Should().BeFalse();
     }
 
     // EPT-HISTORY-001、EPT-TAKEDOWN-001

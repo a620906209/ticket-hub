@@ -3,6 +3,7 @@ using ProjectC.Application.Common;
 using ProjectC.Application.Common.Interfaces;
 using ProjectC.Application.Common.Paging;
 using ProjectC.Application.Common.Validation;
+using ProjectC.Application.Posters;
 using ProjectC.Domain.Events;
 using ProjectC.Domain.Tickets;
 using ProjectC.Domain.Venues;
@@ -76,7 +77,7 @@ public sealed class GetEventsHandler
                 e.VenueId,
                 e.SeatMapId,
                 e.Description,
-                e.PublicPosterUrl,
+                e.IsPosterTakenDown ? null : PosterPublicUrl.Resolve(e),
                 e.MaxTicketsPerOrder,
                 e.IsQueueModeEnabled,
                 e.IsRealNameRequired,

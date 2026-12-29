@@ -15,7 +15,7 @@
 | 驗證項目 | Issuer、Audience、Lifetime、簽章金鑰皆驗證；ClockSkew 30 秒；SigningKey ≥ 32 字元，啟動時驗證（Fail Fast） | 同上 |
 | Claim | `MapInboundClaims = false`；角色用 `ClaimTypes.Role`；主辦方用自訂 `CustomClaimTypes.OrganizerId` | `JwtTokenService`、`CustomClaimTypes` |
 | Policy | `AdminOnly`（角色 Admin）、`RequireOrganizerContext`（token 須帶合法 OrganizerId） | `AuthorizationPolicies` |
-| Controller 預設 | 會員資源類 Controller 以 `[Authorize]` 保護；`/api/admin/*` 用 Policy；匿名端點僅 `auth`、`captcha`、公開活動查詢 | 各 Controller |
+| Controller 預設 | 會員資源類 Controller 以 `[Authorize]` 保護；`/api/admin/*` 用 Policy；匿名端點僅 `auth`、`captcha`、公開活動查詢、海報圖片 `GET /api/posters/{imageId}`（只回傳未下架活動的圖片；已下架海報由 `AdminOnly` 的 `GET /api/admin/posters/{eventId}/image` 讀取） | 各 Controller |
 | 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這兩個 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
 
 ## 2. 錯誤格式
@@ -51,6 +51,14 @@
 - 認證挑戰／授權拒絕：JWT 認證 scheme 產生的 401（未帶、無效或過期 token）與 403（角色或 Policy 不足、控制器 `Forbid()`）為 `application/problem+json`，含 `status`、`Title`（`Unauthorized`／`Forbidden`）與 `traceId`（`HttpContext.TraceIdentifier`），不含 `Detail`；401 的狀態碼與 `WWW-Authenticate` header 與框架預設逐字相同。業務失敗轉換的 401／403 不屬此類，仍帶原 `Detail`。實作在 `JwtBearerProblemDetailsResponses`。
 - 限流：429，`Title = "TooManyRequests"`，帶 `Retry-After` header（若可得）與 `traceId`。
 - 公開讀取限流：匿名 `GET /api/events*`（`EventsController` 類別層級 `[EnableRateLimiting("public-read")]`）超額回 429（格式同上），預設 120 次／60 秒，設定節 `PublicReadRateLimiting`（`PermitLimit`、`WindowSeconds`，啟動時 fail-fast 驗證）。限流分區 key（`public-read`、login、captcha 共用）為還原後的用戶端 IP：`UseForwardedHeaders` 只信任 `ForwardedHeaders:TrustedNetworks`（CIDR 清單，預設 10/8、172.16/12、192.168/16、127/8、::1/128；`ForwardLimit=1`；格式錯誤啟動失敗）來源送的 `X-Forwarded-For`，非信任來源偽造的標頭一律忽略。nginx 須以 `$remote_addr` 覆寫（不可 append）`X-Forwarded-For`。compose 對外發布 API 連接埠（8080）時，宿主機直連的來源是 Docker bridge 閘道、落在預設信任網段，`X-Forwarded-For` 可被偽造，僅限開發環境。
+- 海報圖片限流：`GET /api/posters/{imageId}` 用獨立政策 `poster-image`（不共用 `public-read`，一頁活動列表就會讀 20 張），依用戶端 IP 分區，預設 600 次／60 秒，設定節 `PosterImageRateLimiting`（`PermitLimit`、`WindowSeconds`，啟動時驗證）。
+- 海報圖片並行限制：兩個圖片端點在每個 API 實例合計最多同時處理 8 個請求，另可排隊 200 個，超過回 429（格式同上；沒有 `Retry-After`）。只套用在標記 `[PosterImageConcurrency]` 的端點。
+- 建立活動限流：政策 `create-event`，依主辦方（`OrganizerId`）分區，預設 10 次／60 秒，設定節 `CreateEventRateLimiting`（啟動時驗證）。
+- 限流與並行限制都由各 API 實例各自計數，多副本時實際額度最多約為設定值乘以副本數。
+
+### 建立活動的海報錯誤
+
+外站海報由後端在建立活動時下載。網址格式不符由 Validator 回 400 `Validation`（含 `errors`）；下載失敗、超過 2 MB、格式不是 JPEG／PNG／WebP 由 Handler 回 400 `Validation`，**只有 `detail`、沒有 `errors`**（前端直接顯示 `detail`）。主辦方存到本站的海報達上限（`PosterImageStorage:MaxImagesPerOrganizer`，預設 100）回 409 `Conflict`。下載的網路類失敗與被拒絕的位址用同一段訊息，不讓呼叫者藉此探測內部網路。
 
 ### 驗證錯誤的逐欄位 `errors`
 

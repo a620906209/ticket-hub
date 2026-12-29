@@ -12,6 +12,7 @@ using ProjectC.Infrastructure.Persistence;
 using ProjectC.Infrastructure.Persistence.Repositories;
 using ProjectC.Infrastructure.Security;
 using ProjectC.Infrastructure.Tests.TestSupport;
+using ProjectC.Infrastructure.Tests.Posters;
 
 namespace ProjectC.Infrastructure.Tests.Events;
 
@@ -107,7 +108,10 @@ public class QueryCacheEventInvalidationOrderingTests
                 new UnitOfWork(writeDbContext),
                 new CreateEventRequestValidator(),
                 new SystemDateTimeProvider(),
-                queryCache);
+                queryCache,
+                new UnreachablePosterImageDownloader(),
+                new PosterImageRepository(writeDbContext),
+                new PosterImageStorageOptions());
 
             var result = await createEventHandler.HandleAsync(
                 memberId,

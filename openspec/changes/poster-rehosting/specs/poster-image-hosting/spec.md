@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 建立活動時把外站海報存到本站
-建立活動的 `posterUrl` 去除前後空白後為空時視為沒有海報，儲存為 null。有值時 SHALL 為下列之一：以單一 `/` 開頭且第二個字元不是 `\` 的站內路徑；或 `https://` 開頭（不分大小寫）、其後緊接主機名稱、不含帳號密碼、連接埠為 443 且可解析的網址。長度上限維持 500 字元。不符時 SHALL 回 `400 Validation`，`errors` 指出 `posterUrl`，MUST NOT 發出下載請求。
+建立活動的 `posterUrl` 去除前後空白後為空時視為沒有海報，儲存為 null。有值時 SHALL 為下列之一：以單一 `/` 開頭且第二個字元不是 `\` 的站內路徑；或 `https://` 開頭（不分大小寫）、其後緊接主機名稱、不含帳號密碼、連接埠為 443、可解析且主機名稱可轉換為網域名稱的網址。兩者都 MUST NOT 含有控制字元。長度上限維持 500 字元。不符時 SHALL 回 `400 Validation`，`errors` 指出 `posterUrl`，MUST NOT 發出下載請求。
 
 外站網址 SHALL 在建立活動時下載並存到本站，活動保留去除空白後的原始網址；站內路徑不下載。場館或座位圖不存在時 MUST NOT 下載。下載期間 MUST NOT 持有資料庫交易。
 
@@ -24,7 +24,7 @@
 - **THEN** 回應 `400`，`title` 為 `Validation`，`detail` 為「無法下載海報，請確認網址可公開開啟，或稍後再試。」，不含 `errors`，沒有建立活動
 
 #### Scenario: PIH-CREATE-005 網址格式不符
-- **WHEN** 海報網址分別為 `http://example.com/a.jpg`、`//example.com/a.jpg`、`/\example.com/a.jpg`、`https:///a.jpg`、`https://user@example.com/a.jpg`、`https://example.com:8443/a.jpg`、`javascript:alert(1)`
+- **WHEN** 海報網址分別為 `http://example.com/a.jpg`、`//example.com/a.jpg`、`/\example.com/a.jpg`、`https:///a.jpg`、`https://user@example.com/a.jpg`、`https://example.com:8443/a.jpg`、`javascript:alert(1)`、第二個字元為定位字元的 `/<TAB>/example.com/a.jpg`、主機名稱只含零寬字元（U+200D）的 `https://<U+200D>.com/a.jpg`、主機名稱含全形空白（U+3000）的 `https://example.com<U+3000>/a.jpg`
 - **THEN** 皆回 `400`，`errors` 含 `posterUrl`，沒有發出下載請求
 
 #### Scenario: PIH-CREATE-006 不需下載的情況
@@ -149,7 +149,7 @@
 ### Requirement: 補存既有活動的外站海報
 系統啟動後 SHALL 在背景逐一為「有外站海報但尚未存到本站」的活動下載並儲存圖片，規則與建立活動時相同，已下架者也包含在內。補存 MUST NOT 延後或中斷系統啟動，MUST NOT 改變原始網址、下架狀態或活動的其他資料。
 
-單一活動失敗時 SHALL 記錄活動 Id 與失敗類別並繼續處理其他活動，下次啟動時再試。補存開始與完成時 SHALL 各記錄一筆日誌，完成的日誌含待處理、成功與失敗的數量，沒有待處理者時也記錄。多個實例同時補存時，每個活動 SHALL 最多存有一份圖片。儲存時會短暫鎖定該活動，對其他操作的影響與 `seat-map-editing` 能力所列會鎖定活動的操作相同。買家 SHALL 最遲在活動列表快取到期後看到補存的海報。
+單一活動失敗時 SHALL 記錄活動 Id 與失敗類別並繼續處理其他活動，下次啟動時再試。下載期間該活動的海報網址已變更或清空時 MUST NOT 儲存下載到的圖片，並視為失敗。補存開始與完成時 SHALL 各記錄一筆日誌，完成的日誌含待處理、成功與失敗的數量，沒有待處理者時也記錄。多個實例同時補存時，每個活動 SHALL 最多存有一份圖片。儲存時會短暫鎖定該活動，對其他操作的影響與 `seat-map-editing` 能力所列會鎖定活動的操作相同。買家 SHALL 最遲在活動列表快取到期後看到補存的海報。
 
 #### Scenario: PIH-BACKFILL-001 補存與略過
 - **WHEN** 啟動時有外站海報未存、外站海報已存、站內路徑、`http://` 網址、沒有海報的活動，以及已下架且未存的活動
@@ -170,6 +170,10 @@
 #### Scenario: PIH-BACKFILL-005 補存期間停止系統
 - **WHEN** 下載進行中時系統收到停止訊號
 - **THEN** 補存中止且不記錄為失敗，該活動維持未儲存
+
+#### Scenario: PIH-BACKFILL-007 下載期間網址變更
+- **WHEN** 補存正在下載某活動的海報時，該活動的海報網址被改成另一個網址或清空
+- **THEN** 不儲存下載到的圖片，活動維持未儲存；記錄一筆含活動 Id 與失敗類別的日誌，並計入失敗數量
 
 #### Scenario: PIH-BACKFILL-006 買家看到補存的海報
 - **WHEN** 活動列表快取已存在且某外站海報為 null，補存完成後快取到期，匿名查詢活動列表

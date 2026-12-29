@@ -63,6 +63,7 @@ const poster: AdminPoster = {
   startAtUtc: '2027-03-01T11:00:00Z',
   organizerName: '量測主辦方',
   posterUrl: LONG_POSTER_URL,
+  imageUrl: '/api/posters/00000000-0000-0000-0000-000000000005',
   isTakenDown: false,
   takenDownAtUtc: null,
   takenDownByDisplayName: null,
@@ -136,8 +137,10 @@ export const test = base.extend<Fixtures>({
       await page.route('**/*', async (route) => {
         const request = route.request()
         const url = new URL(request.url())
-        if (url.href.startsWith(POSTER_ORIGIN)) return route.fulfill({ contentType: 'image/svg+xml', body: POSTER_SVG })
-        if (url.origin === new URL(baseURL!).origin && !url.pathname.startsWith('/api/')) return route.continue()
+        const isOwnSite = url.origin === new URL(baseURL!).origin
+        // 海報一律由本站提供；外站圖片沒有模擬，載入了就讓測試失敗
+        if (isOwnSite && url.pathname.startsWith('/api/posters/')) return route.fulfill({ contentType: 'image/svg+xml', body: POSTER_SVG })
+        if (isOwnSite && !url.pathname.startsWith('/api/')) return route.continue()
         unexpectedRequests.push(`${request.method()} ${request.url()}`)
         return route.abort()
       })

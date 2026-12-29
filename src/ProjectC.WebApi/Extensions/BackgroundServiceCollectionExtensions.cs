@@ -13,6 +13,7 @@ public static class BackgroundServiceCollectionExtensions
         {
             services.AddHostedService<ExpiredOrderCleanupService>();
             services.AddHostedService<PurchaseQueueAdmissionService>();
+            services.AddHostedService<PosterImageBackfillService>();
         }
 
         return services;
