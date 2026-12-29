@@ -59,3 +59,7 @@
 | [0027](0027-poster-rehosting-not-split.md) | 海報轉存不拆分 | `poster-rehosting` | 待確認 |
 | [0028](0028-password-reset-rate-limit-quota.md) | 申請重設密碼限制為每個 IP 5 次／300 秒 | `password-reset-rate-limiting` | 已確認 |
 | [0029](0029-password-reset-limit-by-ip-only.md) | 申請重設密碼只依來源 IP 限制，不依帳號限制 | `password-reset-rate-limiting` | 已確認 |
+| [0030](0030-cross-tab-renewal-lock.md) | 各分頁以 Web Locks 依序換發，最多等候 30 秒 | `multi-tab-session-consistency` | 待確認 |
+| [0031](0031-no-web-locks-fallback.md) | 瀏覽器不支援 Web Locks 時直接換發 | `multi-tab-session-consistency` | 待確認 |
+| [0032](0032-adopt-other-tab-account.md) | 另一個分頁換帳號後，本分頁改用新帳號，但原請求不重試 | `multi-tab-session-consistency` | 待確認 |
+| [0033](0033-stale-organizer-switch-notice.md) | 切換主辦方的回應過期時不套用並提示 | `multi-tab-session-consistency` | 待確認 |
