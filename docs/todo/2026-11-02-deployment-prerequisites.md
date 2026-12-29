@@ -47,6 +47,7 @@
 
 - 若 web nginx 前還有外層代理（例如 VPS 的 NPM），nginx 的 `$remote_addr` 是外層代理位址，`X-Forwarded-For` 被覆寫成該位址後，全站共用一個限流分區，登入與 `public-read` 限流等同失效（一人超額全站被擋）。
 - 須在 nginx 以 `real_ip` 模組（`set_real_ip_from` 限定外層代理位址、`real_ip_header`）還原真實用戶端位址，屬後續 change ②；在此之前不得把含外層代理的環境視為限流已生效。
+- 申請重設密碼（`password-reset-request`，預設 5 次／300 秒）同樣受影響：未還原位址時全站共用此額度，任何人用完額度就能讓其他人都無法申請重設密碼。
 
 ### 5. 資料庫連線池容量（db-timeout-pool-tuning）
 

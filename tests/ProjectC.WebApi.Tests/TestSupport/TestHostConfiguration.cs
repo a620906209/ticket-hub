@@ -35,6 +35,8 @@ internal static class TestHostConfiguration
                 ["TicketSigning:SigningKey"] = "integration-test-ticket-signing-key-not-for-prod-32+",
                 // 同一測試類別共用 host 時，建立活動的次數會超過 production 預設的 10 次／60 秒。
                 ["CreateEventRateLimiting:PermitLimit"] = "1000",
+                // 共用 host 的測試都來自同一個分區，申請重設密碼的次數會超過預設的 5 次／300 秒。
+                ["PasswordResetRateLimiting:PermitLimit"] = "1000",
             });
         });
 

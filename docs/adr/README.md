@@ -57,3 +57,5 @@
 | [0025](0025-poster-backfill-background-service.md) | 既有海報由背景服務在啟動時補存 | `poster-rehosting` | 待確認 |
 | [0026](0026-poster-csp-and-rollout-order.md) | CSP 移除外站圖片，並固定升版與回滾順序 | `poster-rehosting` | 待確認 |
 | [0027](0027-poster-rehosting-not-split.md) | 海報轉存不拆分 | `poster-rehosting` | 待確認 |
+| [0028](0028-password-reset-rate-limit-quota.md) | 申請重設密碼限制為每個 IP 5 次／300 秒 | `password-reset-rate-limiting` | 已確認 |
+| [0029](0029-password-reset-limit-by-ip-only.md) | 申請重設密碼只依來源 IP 限制，不依帳號限制 | `password-reset-rate-limiting` | 已確認 |
