@@ -36,6 +36,7 @@ describe('MyOrganizersPage 我的主辦方清單', () => {
   beforeEach(() => {
     pushMock.mockReset()
     applySwitchedAccessTokenMock.mockReset()
+    applySwitchedAccessTokenMock.mockReturnValue(true)
     getCurrentRefreshTokenMock.mockReset()
     getCurrentRefreshTokenMock.mockReturnValue('current-refresh-token')
     vi.mocked(organizersApi.getMyOrganizers).mockReset()
@@ -72,6 +73,22 @@ describe('MyOrganizersPage 我的主辦方清單', () => {
     expect(organizersApi.switchOrganizerContext).toHaveBeenCalledWith('org-1', 'current-refresh-token')
     expect(applySwitchedAccessTokenMock).toHaveBeenCalledWith('new-access-token')
     expect(pushMock).toHaveBeenCalledWith('/admin')
+  })
+
+  it('[AWU-LIST-006／007] 切換結果未套用時顯示提示且不導向後台', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning')
+    applySwitchedAccessTokenMock.mockReturnValue(false)
+    vi.mocked(organizersApi.getMyOrganizers).mockResolvedValue([{ id: 'org-1', name: 'Approved Org', status: 'Approved' }])
+    vi.mocked(organizersApi.switchOrganizerContext).mockResolvedValue({ accessToken: 'new-access-token' })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findSwitchButtons(wrapper)[0].trigger('click')
+    await flushPromises()
+
+    expect(pushMock).not.toHaveBeenCalled()
+    expect(warningSpy).toHaveBeenCalledExactlyOnceWith('登入狀態已變更，這次切換沒有套用。')
+    warningSpy.mockRestore()
   })
 
   // AWU-LIST-003：Pending／Rejected／Suspended 皆不提供切換操作
@@ -126,6 +143,7 @@ describe('MyOrganizersPage 切換結果不明（api-request-timeout）', () => {
     vi.restoreAllMocks()
     pushMock.mockReset()
     applySwitchedAccessTokenMock.mockReset()
+    applySwitchedAccessTokenMock.mockReturnValue(true)
     getCurrentRefreshTokenMock.mockReturnValue('current-refresh-token')
     vi.mocked(organizersApi.getMyOrganizers).mockResolvedValue([{ id: 'org-1', name: 'Approved Org', status: 'Approved' }])
     vi.mocked(organizersApi.switchOrganizerContext).mockReset()

@@ -11,6 +11,8 @@ import {
 import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '../stores/auth'
 import { isUnknownResult } from '../utils/errors'
+import { runExclusively } from '../utils/crossTabLock'
+import { installFakeLockManager, uninstallFakeLockManager } from '../utils/fakeLockManager'
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -38,6 +40,17 @@ describe('httpClient request', () => {
     const [, init] = vi.mocked(fetch).mock.calls[0]
     const headers = init?.headers as Record<string, string>
     expect(headers.Authorization).toBe('Bearer test-token')
+  })
+
+  it('[BW-TAB-010] 指定 Access Token 的請求帶該 Token，其他請求仍用目前的 Token', async () => {
+    configureHttpClientAuth(() => 'current-token')
+    vi.mocked(fetch).mockImplementation(async () => jsonResponse(200, { ok: true }))
+
+    await request('/members/me', { accessToken: 'specified-token' })
+    await request('/events')
+
+    const authorizations = vi.mocked(fetch).mock.calls.map(([, init]) => (init?.headers as Record<string, string>).Authorization)
+    expect(authorizations).toEqual(['Bearer specified-token', 'Bearer current-token'])
   })
 
   it('不帶 Authorization Header 當沒有 access token 時', async () => {
@@ -640,5 +653,389 @@ describe('換發期間登入狀態改變時的原請求（BW-RENEW-006～011）'
 
     expect(await outcome).toMatchObject({ status: 401 })
     expect(countEventRequests()).toBe(1)
+  })
+})
+
+describe('跨分頁換發的原請求結果（BW-TAB）', () => {
+  const KEY = 'ticketing.refreshToken'
+  const PROFILE_A = { id: 'm1', role: 'Member' }
+  const UNAVAILABLE = {
+    status: 503,
+    message: '暫時無法確認登入狀態，請稍後再試一次。',
+    problem: { title: 'SessionRenewalUnavailable' },
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn())
+    setActivePinia(createPinia())
+    localStorage.clear()
+    installFakeLockManager()
+  })
+
+  afterEach(() => {
+    uninstallFakeLockManager()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    configureHttpClientAuth(() => null)
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
+    localStorage.clear()
+  })
+
+  function deferred() {
+    let resolve!: () => void
+    const promise = new Promise<void>((onResolve) => {
+      resolve = onResolve
+    })
+    return { promise, resolve }
+  }
+
+  // access-1 視為已過期；每次換發輪替 Token，只接受目前有效的 Refresh Token
+  function stubBackend({ holdFirstRefresh = false } = {}) {
+    const firstRefresh = deferred()
+    let validToken = 'refresh-1'
+    let issued = 1
+    let isHeld = holdFirstRefresh
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const authorization = (init?.headers as Record<string, string>).Authorization
+      if (url === '/api/events') {
+        return authorization && authorization !== 'Bearer access-1'
+          ? jsonResponse(200, { ok: true })
+          : jsonResponse(401, { status: 401 })
+      }
+      if (url === '/api/auth/refresh') {
+        if (isHeld) {
+          isHeld = false
+          await firstRefresh.promise
+        }
+        if (JSON.parse(init?.body as string).refreshToken !== validToken) return jsonResponse(401, { status: 401 })
+        issued++
+        validToken = `refresh-${issued}`
+        return jsonResponse(200, { accessToken: `access-${issued}`, refreshToken: validToken })
+      }
+      if (url === '/api/auth/login') {
+        const isB = JSON.parse(init?.body as string).email === 'b@example.com'
+        validToken = isB ? 'refresh-b' : 'refresh-1'
+        return jsonResponse(200, { accessToken: isB ? 'access-b' : 'access-1', refreshToken: validToken })
+      }
+      if (url === '/api/members/me') return jsonResponse(200, PROFILE_A)
+      return new Response(null, { status: 204 })
+    })
+    return { respondFirstRefresh: () => firstRefresh.resolve() }
+  }
+
+  async function loginAs(email: string) {
+    const store = useAuthStore()
+    await store.login(email, 'password123', 'token-1', 'TEST')
+    return store
+  }
+
+  function send() {
+    return authorizedRequest('/events').then(
+      (value: unknown) => value,
+      (error: unknown) => error,
+    )
+  }
+
+  function countRequests(path: string) {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => url === path).length
+  }
+
+  async function holdLock() {
+    const release = deferred()
+    const holder = runExclusively(() => release.promise)
+    await Promise.resolve()
+    return async () => {
+      release.resolve()
+      await holder
+    }
+  }
+
+  function pause() {
+    return new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  it('[BW-TAB-002] 等候期間 Token 被移除：原請求以 401 結束', async () => {
+    stubBackend()
+    await loginAs('a@example.com')
+    const release = await holdLock()
+    const outcome = send()
+    await pause()
+
+    localStorage.removeItem(KEY)
+    await release()
+
+    expect(await outcome).toMatchObject({ status: 401 })
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+  })
+
+  it('[BW-TAB-003] 等候滿 30 秒：原請求以暫時無法確認登入狀態結束', async () => {
+    vi.useFakeTimers()
+    stubBackend()
+    const store = await loginAs('a@example.com')
+    const release = await holdLock()
+    const outcome = send()
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    await release()
+
+    expect(await outcome).toMatchObject(UNAVAILABLE)
+    expect(store.isAuthenticated).toBe(true)
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+  })
+
+  it('[BW-TAB-004] 等候期間本分頁登出：原請求以 401 結束', async () => {
+    stubBackend()
+    const store = await loginAs('a@example.com')
+    const release = await holdLock()
+    const outcome = send()
+    await pause()
+
+    await store.logout()
+    await release()
+
+    expect(await outcome).toMatchObject({ status: 401 })
+    expect(countRequests('/api/events')).toBe(1)
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+  })
+
+  it('[BW-TAB-004] 等候期間改登入：原請求以暫時無法確認登入狀態結束', async () => {
+    stubBackend()
+    const store = await loginAs('a@example.com')
+    const release = await holdLock()
+    const outcome = send()
+    await pause()
+
+    await store.logout()
+    await store.login('b@example.com', 'password123', 'token-1', 'TEST')
+    await release()
+
+    expect(await outcome).toMatchObject(UNAVAILABLE)
+    expect(countRequests('/api/events')).toBe(1)
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+  })
+
+  it('[BW-TAB-005] 瀏覽器不支援跨分頁鎖定：換發並重試成功', async () => {
+    uninstallFakeLockManager()
+    stubBackend()
+    await loginAs('a@example.com')
+
+    await expect(authorizedRequest('/events')).resolves.toEqual({ ok: true })
+    expect(countRequests('/api/auth/refresh')).toBe(1)
+  })
+
+  it('[BW-TAB-006] 恢復尚未完成時請求收到 401：原請求重試成功', async () => {
+    const backend = stubBackend({ holdFirstRefresh: true })
+    const store = await loginAs('a@example.com')
+    const bootstrap = store.bootstrapAsync()
+    await vi.waitFor(() => expect(countRequests('/api/auth/refresh')).toBe(1))
+
+    const outcome = send()
+    await pause()
+    backend.respondFirstRefresh()
+    await bootstrap
+
+    expect(await outcome).toEqual({ ok: true })
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.bootstrapError).toBe(false)
+  })
+
+  it('[BW-TAB-006] 請求的換發尚未完成時按重試：原請求重試成功', async () => {
+    const backend = stubBackend({ holdFirstRefresh: true })
+    const store = await loginAs('a@example.com')
+    const outcome = send()
+    await vi.waitFor(() => expect(countRequests('/api/auth/refresh')).toBe(1))
+
+    const bootstrap = store.bootstrapAsync()
+    await pause()
+    backend.respondFirstRefresh()
+    await bootstrap
+
+    expect(await outcome).toEqual({ ok: true })
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.bootstrapError).toBe(false)
+  })
+
+  it('[BW-TAB-014] 恢復等候逾時、換發之後成功：原請求重試成功', async () => {
+    vi.useFakeTimers()
+    const backend = stubBackend({ holdFirstRefresh: true })
+    localStorage.setItem(KEY, 'refresh-1')
+    const store = useAuthStore()
+    const outcome = send()
+    await vi.advanceTimersByTimeAsync(0)
+
+    const bootstrap = store.bootstrapAsync()
+    await vi.advanceTimersByTimeAsync(30_000)
+    backend.respondFirstRefresh()
+    await bootstrap
+
+    expect(await outcome).toEqual({ ok: true })
+    expect(countRequests('/api/auth/refresh')).toBe(1)
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.bootstrapError).toBe(false)
+  })
+})
+
+describe('帳號已變更時的原請求（BW-TAB-007～009、011、013）', () => {
+  const KEY = 'ticketing.refreshToken'
+  const ACCOUNT_CHANGED = {
+    status: 503,
+    message: '登入的帳號已變更，請確認目前帳號後重新操作。',
+    problem: { status: 503, title: 'SessionAccountChanged', detail: '登入的帳號已變更，請確認目前帳號後重新操作。' },
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn())
+    setActivePinia(createPinia())
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    configureHttpClientAuth(() => null)
+    configureHttpClientRefresh(() => Promise.resolve('rejected'))
+    localStorage.clear()
+  })
+
+  // Access Token 是只有 payload 有意義的假 JWT；序號 1（登入取得的）視為已過期
+  function fakeJwt(sub: string, serial: number) {
+    return `header.${btoa(JSON.stringify({ sub, serial }))}.signature`
+  }
+
+  function readJwt(token: string): { sub: string; serial: number } {
+    return JSON.parse(atob(token.split('.')[1]))
+  }
+
+  function stubBackend({ profileStatusAfterRefresh = 200 } = {}) {
+    let serial = 1
+    let releaseHeld: (() => void) | null = null
+    let shouldHoldNext = false
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const token = (init?.headers as Record<string, string>).Authorization?.replace('Bearer ', '')
+      if (url === '/api/orders') {
+        if (shouldHoldNext) {
+          shouldHoldNext = false
+          await new Promise<void>((resolve) => {
+            releaseHeld = resolve
+          })
+        }
+        return token && readJwt(token).serial > 1 ? jsonResponse(200, { ok: true }) : jsonResponse(401, { status: 401 })
+      }
+      if (url === '/api/auth/login') {
+        const sub = JSON.parse(init?.body as string).email === 'b@example.com' ? 'm2' : 'm1'
+        return jsonResponse(200, { accessToken: fakeJwt(sub, 1), refreshToken: `refresh-${sub}` })
+      }
+      if (url === '/api/auth/refresh') {
+        const sub = (JSON.parse(init?.body as string).refreshToken as string).split('-')[1]
+        serial++
+        return jsonResponse(200, { accessToken: fakeJwt(sub, serial), refreshToken: `refresh-${sub}-${serial}` })
+      }
+      if (url === '/api/members/me') {
+        const { sub, serial: issued } = readJwt(token!)
+        if (issued > 1 && profileStatusAfterRefresh !== 200) return jsonResponse(profileStatusAfterRefresh, {})
+        return jsonResponse(200, { id: sub, role: 'Member' })
+      }
+      return new Response(null, { status: 204 })
+    })
+    return {
+      holdNextOrder: () => {
+        shouldHoldNext = true
+      },
+      respondHeldOrder: () => releaseHeld!(),
+    }
+  }
+
+  async function loginAs(email: string) {
+    const store = useAuthStore()
+    await store.login(email, 'password123', 'token-1', 'TEST')
+    return store
+  }
+
+  // 另一個分頁改登入只會改到共用的 Refresh Token
+  function loginAsBInAnotherTab() {
+    localStorage.setItem(KEY, 'refresh-m2')
+  }
+
+  function placeOrder() {
+    return authorizedRequest('/orders', { method: 'POST', body: {} }).then(
+      (value: unknown) => value,
+      (error: unknown) => error,
+    )
+  }
+
+  function countRequests(path: string) {
+    return vi.mocked(fetch).mock.calls.filter(([url]) => url === path).length
+  }
+
+  it.each([
+    ['authorizedRequest', () => authorizedRequest('/orders', { method: 'POST', body: {} })],
+    ['requestBlob', () => requestBlob('/orders')],
+  ])('[BW-TAB-007] 另一個分頁已改登入其他帳號（%s）：原請求不重試', async (_name, send) => {
+    stubBackend()
+    const store = await loginAs('a@example.com')
+    loginAsBInAnotherTab()
+
+    const error = await send().then(
+      () => null,
+      (reason: unknown) => reason,
+    )
+
+    expect(error).toMatchObject(ACCOUNT_CHANGED)
+    expect(isUnknownResult(error)).toBe(false)
+    expect(countRequests('/api/orders')).toBe(1)
+    expect(store.member?.id).toBe('m2')
+  })
+
+  it('[BW-TAB-008] 本分頁改登入後，較早的請求才收到 401：不換發也不重試', async () => {
+    const backend = stubBackend()
+    const store = await loginAs('a@example.com')
+    backend.holdNextOrder()
+    const outcome = placeOrder()
+    await loginAs('b@example.com')
+    const accessTokenOfB = store.accessToken
+
+    backend.respondHeldOrder()
+
+    expect(await outcome).toMatchObject(ACCOUNT_CHANGED)
+    expect(countRequests('/api/orders')).toBe(1)
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+    expect(store.accessToken).toBe(accessTokenOfB)
+    expect(store.member?.id).toBe('m2')
+    expect(localStorage.getItem(KEY)).toBe('refresh-m2')
+  })
+
+  it('[BW-TAB-009] 送出時沒有登入帳號：換發成功後重試原請求', async () => {
+    stubBackend()
+    loginAsBInAnotherTab()
+    useAuthStore()
+
+    expect(await placeOrder()).toEqual({ ok: true })
+    expect(countRequests('/api/orders')).toBe(2)
+  })
+
+  it('[BW-TAB-011] 換發為另一個帳號但會員資料查詢暫時失敗：原請求不重試', async () => {
+    stubBackend({ profileStatusAfterRefresh: 500 })
+    const store = await loginAs('a@example.com')
+    loginAsBInAnotherTab()
+
+    expect(await placeOrder()).toMatchObject({ status: 503, problem: { title: 'SessionRenewalUnavailable' } })
+    expect(countRequests('/api/orders')).toBe(1)
+    expect(store.member?.id).toBe('m1')
+  })
+
+  it('[BW-TAB-013] 本分頁登出後，較早的請求才收到 401：以 401 結束且不換發', async () => {
+    const backend = stubBackend()
+    const store = await loginAs('a@example.com')
+    backend.holdNextOrder()
+    const outcome = placeOrder()
+    await store.logout()
+    loginAsBInAnotherTab()
+
+    backend.respondHeldOrder()
+
+    expect(await outcome).toMatchObject({ status: 401 })
+    expect(countRequests('/api/orders')).toBe(1)
+    expect(countRequests('/api/auth/refresh')).toBe(0)
+    expect(store.isAuthenticated).toBe(false)
+    expect(localStorage.getItem(KEY)).toBe('refresh-m2')
   })
 })

@@ -714,6 +714,26 @@ describe('EventDetailPage 座位選購（既有行為的基礎測試覆蓋）', 
     expect(pushMock).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/events/event-1' } })
     expect(ordersApi.placeOrder).not.toHaveBeenCalled()
   })
+
+  it('[BW-TAB-007] 下單時登入的帳號已變更：顯示訊息，不視為結果不明也不導向登入頁', async () => {
+    mockIsAuthenticated = true
+    vi.mocked(eventsApi.getEventById).mockResolvedValue(buildEvent())
+    vi.mocked(eventsApi.getEventSeats).mockResolvedValue([buildSeat()])
+    vi.mocked(eventsApi.getTicketTypes).mockResolvedValue([buildSeatTicketType()])
+    const detail = '登入的帳號已變更，請確認目前帳號後重新操作。'
+    vi.mocked(ordersApi.placeOrder).mockRejectedValue(
+      new ApiError(503, { status: 503, title: 'SessionAccountChanged', detail }),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.find('.seat-btn').trigger('click')
+    await submitOrder(wrapper)
+
+    expect(wrapper.text()).toContain(detail)
+    expect(wrapper.text()).not.toContain('未收到下單結果')
+    expect(pushMock.mock.calls).not.toContainEqual([expect.objectContaining({ path: '/login' })])
+  })
 })
 
 describe('EventDetailPage 純計數票種購買（本次新增）', () => {

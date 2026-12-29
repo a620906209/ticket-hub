@@ -30,7 +30,7 @@
 
 ## Impact
 
-- 前端：`stores/auth.ts`、`api/httpClient.ts`、`api/auth.ts`、`utils/jwt.ts`、新增的 `utils/crossTabLock.ts`、`MyOrganizersPage.vue`、`OrganizerApplyPage.vue` 與對應測試；新增一個雙分頁的瀏覽器測試。所有共用 `httpClient` 的買家端與後台頁面一併生效。
+- 前端：`stores/auth.ts`、`api/httpClient.ts`、`api/auth.ts`、`utils/jwt.ts`、新增的 `utils/crossTabLock.ts`、`MyOrganizersPage.vue` 與對應測試（含 `OrganizerApplyPage.test.ts`）；新增一個雙分頁的瀏覽器測試。所有共用 `httpClient` 的買家端與後台頁面一併生效。
 - 文件：`docs/api-conventions.md` 的前端認證與結果不明說明、`docs/adr/0030`～`0033`、來源待辦。
 - 後端、API、資料庫、相依套件：無變更。
 - 規模：2 個 capability、12 項 task，未達拆分門檻。後端對剛輪替的 Refresh Token 提供寬限期，依使用者選擇的拆法另開 change。

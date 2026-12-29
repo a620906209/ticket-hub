@@ -21,3 +21,9 @@ export function decodeJwtPayload<T>(token: string): T | null {
     return null
   }
 }
+
+/** 兩邊都解不出 sub 時視為同一帳號；只有一邊解得出時視為不同。 */
+export function isSameAccount(token: string, otherToken: string): boolean {
+  const readSubject = (value: string) => decodeJwtPayload<{ sub?: string }>(value)?.sub
+  return readSubject(token) === readSubject(otherToken)
+}

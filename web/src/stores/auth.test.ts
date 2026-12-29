@@ -1,9 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
+import { watch } from 'vue'
 import { useAuthStore } from './auth'
 import { ApiError, RequestTimeoutError } from '../api/httpClient'
 import * as authApi from '../api/auth'
+import { runExclusively } from '../utils/crossTabLock'
+import { installFakeLockManager, uninstallFakeLockManager } from '../utils/fakeLockManager'
 
 vi.mock('../api/auth')
 
@@ -103,8 +106,13 @@ describe('auth store', () => {
     expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-2')
   })
 
-  async function loginAsMember() {
-    vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+  // 只有 payload 有意義的假 JWT；帳號以 sub 區分，nonce 讓同一帳號的兩個 Token 不相等
+  function fakeJwt(sub: string, nonce = 1) {
+    return `header.${btoa(JSON.stringify({ sub, nonce }))}.signature`
+  }
+
+  async function loginAsMember(accessToken = 'access-1') {
+    vi.mocked(authApi.login).mockResolvedValue({ accessToken, refreshToken: 'refresh-1' })
     vi.mocked(authApi.getMyProfile).mockResolvedValue(member)
     const store = useAuthStore()
     await store.login('a@example.com', 'password123', 'token-1', 'TEST')
@@ -169,13 +177,13 @@ describe('auth store', () => {
     ['網路中斷', new TypeError('Failed to fetch')],
     ['500', new ApiError(500, null)],
   ])('[BW-RENEW-003] 已取得新 Token、會員資料查詢暫時失敗（%s）時視為換發成功', async (_kind, error) => {
-    const store = await loginAsMember()
-    vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+    const store = await loginAsMember(fakeJwt('m1'))
+    vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: fakeJwt('m1', 2), refreshToken: 'refresh-2' })
     vi.mocked(authApi.getMyProfile).mockRejectedValue(error)
 
     await expect(store.refreshSession()).resolves.toBe('renewed')
 
-    expectSessionKept(store, 'access-2', 'refresh-2')
+    expectSessionKept(store, fakeJwt('m1', 2), 'refresh-2')
   })
 
   it.each([401, 404])('[BW-RENEW-004] 會員資料查詢回應 %s 時清除登入狀態', async (status) => {
@@ -265,6 +273,94 @@ describe('auth store', () => {
     await useAuthStore().login('a@example.com', 'password123', 'token-1', 'TEST')
 
     expect(storedDuringQuery).toBeNull()
+  })
+
+  it.each([
+    ['500', new ApiError(500, { status: 500 })],
+    ['逾時', new RequestTimeoutError()],
+  ])(
+    '[BW-TAB-012] 會員資料查詢失敗（%s）時，保留另一個分頁寫入的 Refresh Token',
+    async (_kind, error) => {
+      vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+      vi.mocked(authApi.getMyProfile).mockImplementationOnce(async () => {
+        localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-other')
+        throw error
+      })
+      const store = useAuthStore()
+
+      await expect(store.login('a@example.com', 'password123', 'token-1', 'TEST')).rejects.toBe(error)
+
+      expect(store.accessToken).toBeNull()
+      expect(store.member).toBeNull()
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-other')
+
+      const otherMember = { ...member, id: 'm2', email: 'b@example.com', displayName: 'B' }
+      vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: 'access-b', refreshToken: 'refresh-b' })
+      vi.mocked(authApi.getMyProfile).mockResolvedValue(otherMember)
+      const reloaded = useAuthStore(createPinia())
+      await reloaded.bootstrapAsync()
+
+      expect(authApi.refresh).toHaveBeenCalledWith('refresh-other')
+      expect(reloaded.member).toEqual(otherMember)
+    },
+  )
+
+  it('[BW-TAB-012] 查詢期間的換發已寫入 Access Token 後登入才失敗，不清除換發取得的登入狀態', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-1', refreshToken: 'refresh-1' })
+    let failLogin!: (error: unknown) => void
+    let finishRenewal!: (profile: typeof member) => void
+    vi.mocked(authApi.getMyProfile)
+      .mockReturnValueOnce(new Promise((_resolve, reject) => (failLogin = reject)))
+      .mockReturnValueOnce(new Promise((resolve) => (finishRenewal = resolve)))
+    vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+    const store = useAuthStore()
+    const login = store.login('a@example.com', 'password123', 'token-1', 'TEST')
+    await flushPromises()
+
+    localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-other')
+    const renewal = store.refreshSession()
+    await flushPromises()
+    const error = new ApiError(500, { status: 500 })
+    failLogin(error)
+    await expect(login).rejects.toBe(error)
+    finishRenewal(member)
+    await renewal
+
+    expect(store.accessToken).toBe('access-2')
+    expect(store.isAuthenticated).toBe(true)
+    expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-2')
+  })
+
+  describe('套用切換主辦方取得的 Access Token（AWU-LIST-006～008）', () => {
+    it('[AWU-LIST-006] 與目前帳號相同時套用並回傳 true', async () => {
+      const store = await loginAsMember(fakeJwt('m1'))
+      const switched = fakeJwt('m1', 2)
+
+      expect(store.applySwitchedAccessToken(switched)).toBe(true)
+
+      expect(store.accessToken).toBe(switched)
+    })
+
+    it('[AWU-LIST-006／008] 目前已改為其他帳號時不套用並回傳 false', async () => {
+      const current = fakeJwt('m2')
+      const store = await loginAsMember(current)
+
+      const isApplied = store.applySwitchedAccessToken(fakeJwt('m1', 2))
+
+      expect(store.accessToken).toBe(current)
+      expect(isApplied).toBe(false)
+    })
+
+    it('[AWU-LIST-007] 已登出時不套用並回傳 false', async () => {
+      const store = await loginAsMember(fakeJwt('m1'))
+      vi.mocked(authApi.logout).mockResolvedValue(undefined)
+      await store.logout()
+
+      const isApplied = store.applySwitchedAccessToken(fakeJwt('m1', 2))
+
+      expect(store.accessToken).toBeNull()
+      expect(isApplied).toBe(false)
+    })
   })
 
   describe('作廢的換發結果（BW-RENEW-006～014）', () => {
@@ -570,6 +666,393 @@ describe('auth store', () => {
       await expect(login.result).rejects.toMatchObject(LOGIN_CANCELLED)
       expectSessionCleared(store)
       expect(revokedTokens()).toEqual(expect.arrayContaining(['refresh-1', 'refresh-b']))
+    })
+  })
+
+  describe('多個分頁依序換發（BW-TAB-001～006、014、015）', () => {
+    const memberB = { ...member, id: 'm2', email: 'b@example.com', displayName: 'B' }
+    type Store = ReturnType<typeof useAuthStore>
+
+    beforeEach(() => {
+      installFakeLockManager()
+      vi.mocked(authApi.logout).mockResolvedValue(undefined)
+    })
+
+    afterEach(() => {
+      uninstallFakeLockManager()
+      vi.useRealTimers()
+    })
+
+    function deferred<T = void>() {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((onResolve) => {
+        resolve = onResolve
+      })
+      return { promise, resolve }
+    }
+
+    // 模擬另一個分頁的換發遲遲沒有結束
+    async function holdLock() {
+      const release = deferred()
+      const holder = runExclusively(() => release.promise)
+      await Promise.resolve()
+      return async () => {
+        release.resolve()
+        await holder
+      }
+    }
+
+    // 後端每次換發都輪替 Token，只接受目前有效的那一個
+    function fakeRotatingBackend() {
+      const backend = { validToken: 'refresh-0', issued: 0, inFlight: 0, maxInFlight: 0 }
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, backend.validToken)
+      vi.mocked(authApi.refresh).mockImplementation(async (token) => {
+        backend.inFlight++
+        backend.maxInFlight = Math.max(backend.maxInFlight, backend.inFlight)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        backend.inFlight--
+        if (token !== backend.validToken) throw new ApiError(401, null)
+        backend.issued++
+        backend.validToken = `refresh-${backend.issued}`
+        return { accessToken: `access-${backend.issued}`, refreshToken: backend.validToken }
+      })
+      vi.mocked(authApi.getMyProfile).mockResolvedValue(member)
+      return backend
+    }
+
+    async function loginAsB(store: Store) {
+      vi.mocked(authApi.login).mockResolvedValue({ accessToken: 'access-b', refreshToken: 'refresh-b' })
+      vi.mocked(authApi.getMyProfile).mockResolvedValueOnce(memberB)
+      await store.login('b@example.com', 'password123', 'token-1', 'TEST')
+    }
+
+    it('[BW-TAB-001] 兩個分頁同時換發時依序進行，後者使用前者取得的 Token', async () => {
+      const backend = fakeRotatingBackend()
+      const tabA = useAuthStore(createPinia())
+      const tabB = useAuthStore(createPinia())
+      await tabA.refreshSession()
+      await tabB.refreshSession()
+      backend.maxInFlight = 0
+
+      const outcomes = await Promise.all([tabA.refreshSession(), tabB.refreshSession()])
+
+      expect(backend.maxInFlight).toBe(1)
+      expect(outcomes).toEqual(['renewed', 'renewed'])
+      expect(vi.mocked(authApi.refresh).mock.calls.map(([token]) => token).slice(-2)).toEqual(['refresh-2', 'refresh-3'])
+      expect(tabA.isAuthenticated).toBe(true)
+      expect(tabB.isAuthenticated).toBe(true)
+    })
+
+    it('[BW-TAB-001] 第一個分頁的會員資料查詢結束前，第二個分頁不送出換發', async () => {
+      fakeRotatingBackend()
+      const profile = deferred<typeof member>()
+      vi.mocked(authApi.getMyProfile).mockReturnValueOnce(profile.promise)
+      const tabA = useAuthStore(createPinia())
+      const tabB = useAuthStore(createPinia())
+
+      const first = tabA.refreshSession()
+      await vi.waitFor(() => expect(authApi.getMyProfile).toHaveBeenCalled())
+      const second = tabB.refreshSession()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(authApi.refresh).toHaveBeenCalledTimes(1)
+      profile.resolve(member)
+
+      await expect(first).resolves.toBe('renewed')
+      await expect(second).resolves.toBe('renewed')
+    })
+
+    it('[BW-TAB-002] 等候期間保存的 Token 被移除：不換發並清除登入狀態', async () => {
+      const store = await loginAsMember()
+      const release = await holdLock()
+      const outcome = store.refreshSession()
+
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+      await release()
+
+      await expect(outcome).resolves.toBe('rejected')
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expectSessionCleared(store)
+    })
+
+    it('[BW-TAB-003] 請求的換發等候滿 30 秒：維持登入且之後不補送', async () => {
+      vi.useFakeTimers()
+      const store = await loginAsMember()
+      const release = await holdLock()
+      const outcome = store.refreshSession()
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+
+      await expect(outcome).resolves.toBe('unavailable')
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expect(store.isAuthenticated).toBe(true)
+      expectSessionKept(store, 'access-1', 'refresh-1')
+    })
+
+    it('[BW-TAB-003] App 啟動的恢復等候滿 30 秒：顯示無法確認登入狀態且之後不補送', async () => {
+      vi.useFakeTimers()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+      const release = await holdLock()
+      const store = useAuthStore()
+      const bootstrap = store.bootstrapAsync()
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+      await bootstrap
+
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expect(store.bootstrapError).toBe(true)
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-1')
+    })
+
+    it('[BW-TAB-003] 等候期間 Token 被移除後逾時：清除登入狀態', async () => {
+      vi.useFakeTimers()
+      const store = await loginAsMember()
+      const release = await holdLock()
+      const outcome = store.refreshSession()
+
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+
+      await expect(outcome).resolves.toBe('rejected')
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expectSessionCleared(store)
+    })
+
+    it('[BW-TAB-003] 恢復等候期間 Token 被移除後逾時：不顯示無法確認登入狀態', async () => {
+      vi.useFakeTimers()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+      const release = await holdLock()
+      const store = useAuthStore()
+      const bootstrap = store.bootstrapAsync()
+
+      localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+      await bootstrap
+
+      expect(store.bootstrapError).toBe(false)
+      expectSessionCleared(store)
+    })
+
+    it('[BW-TAB-004] 等候期間本分頁登出：登出立即完成，輪到時不換發', async () => {
+      const store = await loginAsMember()
+      const release = await holdLock()
+      const outcome = store.refreshSession()
+
+      await store.logout()
+      expectSessionCleared(store)
+      await release()
+
+      await expect(outcome).resolves.toBe('rejected')
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expectSessionCleared(store)
+    })
+
+    it('[BW-TAB-004] 等候期間登出後改登入：登入立即完成，輪到時不換發', async () => {
+      const store = await loginAsMember()
+      const release = await holdLock()
+      const outcome = store.refreshSession()
+
+      await store.logout()
+      await loginAsB(store)
+      expect(store.member).toEqual(memberB)
+      await release()
+
+      await expect(outcome).resolves.toBe('unavailable')
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expect(store.accessToken).toBe('access-b')
+      expect(store.member).toEqual(memberB)
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-b')
+    })
+
+    it('[BW-TAB-004] 恢復等候期間改登入後逾時：維持新帳號且不顯示提示', async () => {
+      vi.useFakeTimers()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+      const release = await holdLock()
+      const store = useAuthStore()
+      const bootstrap = store.bootstrapAsync()
+
+      await loginAsB(store)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+      await bootstrap
+
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expect(store.member).toEqual(memberB)
+      expect(store.bootstrapError).toBe(false)
+    })
+
+    it('[BW-TAB-004] 恢復等候期間登出、另一個分頁登入後逾時：維持登出且不顯示提示', async () => {
+      vi.useFakeTimers()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+      const release = await holdLock()
+      const store = useAuthStore()
+      const bootstrap = store.bootstrapAsync()
+
+      await store.logout()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-other-tab')
+      await vi.advanceTimersByTimeAsync(30_000)
+      await release()
+      await bootstrap
+
+      expect(authApi.refresh).not.toHaveBeenCalled()
+      expect(store.isAuthenticated).toBe(false)
+      expect(store.bootstrapError).toBe(false)
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe('refresh-other-tab')
+    })
+
+    it('[BW-TAB-002] 一開始就沒有保存 Token：不等候其他分頁的換發', async () => {
+      vi.useFakeTimers()
+      const release = await holdLock()
+      const store = useAuthStore()
+      const onBootstrapped = vi.fn()
+      const onRefreshed = vi.fn()
+
+      const bootstrap = store.bootstrapAsync().then(onBootstrapped)
+      const refresh = store.refreshSession().then(onRefreshed)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(onBootstrapped).toHaveBeenCalled()
+      expect(onRefreshed).toHaveBeenCalledWith('rejected')
+      await release()
+      await Promise.all([bootstrap, refresh])
+    })
+
+    it.each(['恢復先', '換發先'])('[BW-TAB-006] 同一分頁的恢復與換發重疊（%s）：依序完成並維持登入', async (order) => {
+      fakeRotatingBackend()
+      const store = useAuthStore()
+      await store.refreshSession()
+
+      let bootstrap: Promise<void>
+      let refresh: ReturnType<Store['refreshSession']>
+      if (order === '恢復先') {
+        bootstrap = store.bootstrapAsync()
+        refresh = store.refreshSession()
+      } else {
+        refresh = store.refreshSession()
+        bootstrap = store.bootstrapAsync()
+      }
+      await bootstrap
+
+      await expect(refresh).resolves.toBe('renewed')
+      expect(store.isAuthenticated).toBe(true)
+      expect(store.bootstrapError).toBe(false)
+    })
+
+    it('[BW-TAB-014] 恢復等候逾時、換發之後成功：成為已登入且不顯示提示', async () => {
+      vi.useFakeTimers()
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, 'refresh-1')
+      const profile = deferred<typeof member>()
+      vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+      vi.mocked(authApi.getMyProfile).mockReturnValueOnce(profile.promise).mockResolvedValue(member)
+      const store = useAuthStore()
+      const refresh = store.refreshSession()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const bootstrap = store.bootstrapAsync()
+      await vi.advanceTimersByTimeAsync(30_000)
+      await bootstrap
+      profile.resolve(member)
+
+      await expect(refresh).resolves.toBe('renewed')
+      expect(authApi.refresh).toHaveBeenCalledTimes(1)
+      expect(store.isAuthenticated).toBe(true)
+      expect(store.accessToken).toBe('access-2')
+      expect(store.bootstrapError).toBe(false)
+    })
+
+    const FAILURES: Array<[string, unknown]> = [
+      ['逾時', new RequestTimeoutError()],
+      ['網路中斷', new TypeError('Failed to fetch')],
+      ['500', new ApiError(500, null)],
+    ]
+
+    it.each(
+      ['換發請求', '會員資料查詢'].flatMap((step) => FAILURES.map(([kind, error]) => [step, kind, error] as const)),
+    )('[BW-TAB-015] 換發成功後的恢復在%s失敗（%s）：維持登入', async (step, _kind, error) => {
+      const store = await loginAsMember()
+      vi.mocked(authApi.refresh).mockResolvedValueOnce({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+      await store.refreshSession()
+      if (step === '換發請求') {
+        vi.mocked(authApi.refresh).mockRejectedValueOnce(error)
+      } else {
+        vi.mocked(authApi.refresh).mockResolvedValueOnce({ accessToken: 'access-3', refreshToken: 'refresh-3' })
+        vi.mocked(authApi.getMyProfile).mockRejectedValueOnce(error)
+      }
+
+      await store.bootstrapAsync()
+
+      expect(store.isAuthenticated).toBe(true)
+      expect(store.member).toEqual(member)
+      expect(localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY)).toBe(step === '換發請求' ? 'refresh-2' : 'refresh-3')
+      expect(store.bootstrapError).toBe(false)
+    })
+  })
+
+  describe('換發為另一個帳號（BW-TAB-010、011）', () => {
+    const memberB = { ...member, id: 'm2', email: 'b@example.com', displayName: 'B' }
+    const tokenA = fakeJwt('m1')
+    const tokenB = fakeJwt('m2')
+
+    async function loginAsAThenRefreshReturnsB() {
+      const store = await loginAsMember(tokenA)
+      vi.mocked(authApi.refresh).mockResolvedValue({ accessToken: tokenB, refreshToken: 'refresh-b2' })
+      vi.mocked(authApi.getMyProfile).mockReset()
+      return store
+    }
+
+    it('[BW-TAB-010] 會員資料查詢完成前仍是原帳號，完成後一起換成新帳號', async () => {
+      const store = await loginAsAThenRefreshReturnsB()
+      let respond!: (profile: typeof member) => void
+      vi.mocked(authApi.getMyProfile).mockReturnValueOnce(
+        new Promise((resolve) => {
+          respond = resolve
+        }),
+      )
+      const authenticatedChanges: boolean[] = []
+      watch(() => store.isAuthenticated, (value) => authenticatedChanges.push(value), { flush: 'sync' })
+
+      const outcome = store.refreshSession()
+      await flushPromises()
+
+      expect(store.accessToken).toBe(tokenA)
+      expect(store.member).toEqual(member)
+      expect(authApi.getMyProfile).toHaveBeenCalledWith(tokenB)
+      respond(memberB)
+
+      await expect(outcome).resolves.toBe('renewed')
+      expect(store.accessToken).toBe(tokenB)
+      expect(store.member).toEqual(memberB)
+      expect(authenticatedChanges).toEqual([])
+    })
+
+    it.each([
+      ['逾時', new RequestTimeoutError()],
+      ['網路中斷', new TypeError('Failed to fetch')],
+      ['500', new ApiError(500, null)],
+    ])('[BW-TAB-011] 會員資料查詢暫時失敗（%s）時維持原帳號，之後可重新換發', async (_kind, error) => {
+      const store = await loginAsAThenRefreshReturnsB()
+      vi.mocked(authApi.getMyProfile).mockRejectedValueOnce(error).mockResolvedValue(memberB)
+
+      await expect(store.refreshSession()).resolves.toBe('unavailable')
+
+      expectSessionKept(store, tokenA, 'refresh-b2')
+
+      await expect(store.refreshSession()).resolves.toBe('renewed')
+      expect(authApi.refresh).toHaveBeenLastCalledWith('refresh-b2')
+      expect(store.accessToken).toBe(tokenB)
+      expect(store.member).toEqual(memberB)
+    })
+
+    it.each([401, 404])('[BW-TAB-011] 會員資料查詢回應 %s 時清除登入狀態', async (status) => {
+      const store = await loginAsAThenRefreshReturnsB()
+      vi.mocked(authApi.getMyProfile).mockRejectedValue(new ApiError(status, null))
+
+      await expect(store.refreshSession()).resolves.toBe('rejected')
+
+      expectSessionCleared(store)
     })
   })
 })

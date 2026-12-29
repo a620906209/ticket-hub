@@ -140,13 +140,16 @@
 
 ## 登入狀態延續（auth-session-continuity 提出）
 
-- [ ] 以 Web Locks 讓各分頁依序換發 Refresh Token，避免兩個分頁以同一 Token 換發時，敗方的 401 先到而讓兩個分頁都須重新登入。
-- [ ] 換發後的帳號與換發前不同時（另一分頁改登入其他帳號），不以新帳號重試原請求。
-- [ ] 切換主辦方的回應在改登入其他帳號後才到達時，不覆蓋新帳號的 Access Token。
+- [x] 以 Web Locks 讓各分頁依序換發 Refresh Token，避免兩個分頁以同一 Token 換發時，敗方的 401 先到而讓兩個分頁都須重新登入。（2026-12-29 完成，multi-tab-session-consistency）
+- [x] 換發後的帳號與換發前不同時（另一分頁改登入其他帳號），不以新帳號重試原請求。（2026-12-29 完成，multi-tab-session-consistency）
+- [x] 切換主辦方的回應在改登入其他帳號後才到達時，不覆蓋新帳號的 Access Token。（2026-12-29 完成，multi-tab-session-consistency）
 - [ ] 後端對剛輪替的 Refresh Token 提供短暫寬限期：換發已在後端完成但回應遺失時，下次換發會被判定為重複使用，撤銷該會員所有裝置的 Token。
 - [ ] `useCaptcha.refresh()` 換圖期間不清空舊的 token，新圖回來前送出仍會帶已用過的驗證碼（審查讀碼發現、既有行為）。
-- [ ] 同一分頁恢復登入與換發重疊、另一方先成功時，可能誤顯示恢復登入失敗（審查讀碼推論）。
-- [ ] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。
+- [x] 同一分頁恢復登入與換發重疊、另一方先成功時，可能誤顯示恢復登入失敗（審查讀碼推論）。（2026-12-29 完成，multi-tab-session-consistency）
+- [x] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。（2026-12-29 完成，multi-tab-session-consistency）
+- [ ] 另一個分頁登入時，保存的 Refresh Token 在會員資料查詢完成前會暫時消失；本分頁若在這段期間換發，會清除登入狀態（multi-tab-session-consistency 不處理的既有行為）。
+- [ ] Access Token 過期後第一次切換主辦方會失敗：重試仍帶換發前的 Refresh Token，後端回 401，再按一次即可（同上）。
+- [ ] 同一帳號在另一個分頁切換到別的主辦方後，本分頁換發會取得該主辦方的 Token，並以它重試原請求（同上）。
 - [ ] 在帶 `redirect` 的登入頁登出會丟失返回位置，且要等撤銷請求結束才導頁（審查讀碼發現、既有行為）。
 
 ## 密碼重設（backend-text-and-cache-robustness 提出）

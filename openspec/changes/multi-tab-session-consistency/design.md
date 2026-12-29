@@ -33,7 +33,7 @@
 
 `refreshSession` 與 `bootstrapAsync` 都改為在鎖內執行，順序為：
 
-1. 等鎖前記下 `sessionEpoch`。
+1. 等鎖前記下 `sessionEpoch`。此時沒有保存 Refresh Token 就依既有規則清除並結束，不等鎖，避免未登入的頁面被另一個分頁的換發拖住。
 2. 取得鎖後先比對 `sessionEpoch`，已改變即為作廢，不送出換發。
 3. **此時才**讀取保存的 Refresh Token；沒有就清除登入狀態。
 4. 換發、保存、查詢會員資料，完成後釋放鎖。

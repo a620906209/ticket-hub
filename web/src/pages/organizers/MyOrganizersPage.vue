@@ -47,7 +47,10 @@ async function handleSwitch(organizer: OrganizerSummary): Promise<void> {
   switchingId.value = organizer.id
   try {
     const result = await switchOrganizerContext(organizer.id, refreshToken)
-    authStore.applySwitchedAccessToken(result.accessToken)
+    if (!authStore.applySwitchedAccessToken(result.accessToken)) {
+      ElMessage.warning('登入狀態已變更，這次切換沒有套用。')
+      return
+    }
     await router.push('/admin')
   } catch (switchError) {
     ElMessage.error(toWriteErrorMessage(switchError, '切換主辦方失敗', '未收到切換結果，請再切換一次。'))

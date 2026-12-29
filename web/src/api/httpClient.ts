@@ -1,3 +1,5 @@
+import { isSameAccount } from '../utils/jwt'
+
 export interface ProblemDetails {
   status?: number
   title?: string
@@ -48,6 +50,8 @@ export interface RequestOptions {
   signal?: AbortSignal
   /** 略過 Authorization Header（登入/註冊等不需要既有 token 的請求） */
   skipAuth?: boolean
+  /** 改用指定的 Access Token，不用目前的；換發為另一個帳號時，查到會員資料前不能讓其他請求用到新 Token */
+  accessToken?: string
   /** 內部旗標：這個請求是不是「401 換發後的重試」，呼叫端不要自己設定，見 authorizedRequest() */
   _retriedAfterRefresh?: boolean
 }
@@ -99,7 +103,7 @@ async function fetchResponse(path: string, options: RequestOptions): Promise<Res
   const headers: Record<string, string> = { Accept: 'application/json' }
 
   if (!options.skipAuth) {
-    const token = getAccessToken()
+    const token = options.accessToken ?? getAccessToken()
     if (token) {
       headers.Authorization = `Bearer ${token}`
     }
@@ -169,6 +173,17 @@ function refreshOnce(): Promise<RefreshOutcome> {
   return inFlightRefresh
 }
 
+// 重試會以目前的 Token 送出；帳號不同時，原請求會記到另一個帳號名下
+function throwIfAccountChanged(sentAccessToken: string | null): void {
+  const currentAccessToken = getAccessToken()
+  if (!sentAccessToken || !currentAccessToken || isSameAccount(sentAccessToken, currentAccessToken)) return
+  throw new ApiError(503, {
+    status: 503,
+    title: 'SessionAccountChanged',
+    detail: '登入的帳號已變更，請確認目前帳號後重新操作。',
+  })
+}
+
 /**
  * 一般業務 API 呼叫要用這個，不要直接用 request()。收到 401 時嘗試換發一次並重放原請求；
  * 換發本身呼叫的是 refreshSession()（內部用 authApi.refresh，走 request() 不掛這個攔截器，
@@ -180,12 +195,18 @@ async function requestWithRefresh<T>(
   path: string,
   options: RequestOptions,
 ): Promise<T> {
+  const sentAccessToken = getAccessToken()
   try {
     return await requestFunction(path, options)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401 && !options._retriedAfterRefresh) {
+      // 本分頁已沒有登入帳號時不換發，否則剛登出的分頁會以另一個分頁保存的 Token 變成已登入
+      if (sentAccessToken && !getAccessToken()) throw error
+      throwIfAccountChanged(sentAccessToken)
       const outcome = await refreshOnce()
       if (outcome === 'renewed') {
+        if (sentAccessToken && !getAccessToken()) throw error
+        throwIfAccountChanged(sentAccessToken)
         return requestWithRefresh(requestFunction, path, { ...options, _retriedAfterRefresh: true })
       }
       // 原請求的 401 會讓頁面以為登入已失效而導向登入頁；另以 503 表示「這次無法確認」，也不會被當成寫入結果不明
