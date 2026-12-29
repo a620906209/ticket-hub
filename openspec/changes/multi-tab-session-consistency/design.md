@@ -46,6 +46,9 @@
 
 - 未取得鎖：不呼叫 `clearSession()`；`isAuthenticated` 為 `false` 時才設定 `bootstrapError`。另一次換發可能已寫入 Access Token、還在查詢會員資料，清掉後就會只剩會員資料。該換發成功時會把 `bootstrapError` 設回 `false`（決策 2）。
 - 取得鎖後暫時失敗：失敗當下 `isAuthenticated` 為 `true` 就維持原狀、不設定 `bootstrapError`；否則依既有規則清除並提示。
+- 結果作廢時沿用既有規則，不看 `isAuthenticated`：另一個分頁改了 Token 就提示重試。
+
+等候期間本分頁登出、另一個分頁又登入時，瀏覽器仍保存 Token，原請求依既有的作廢規則以暫時無法確認結束；BW-TAB-004 的 `401` 指沒有其他分頁登入。
 
 ### 2. 帳號改變時的換發（ADR 0032）
 
@@ -76,7 +79,9 @@
 
 ### 5. 登入未完成時不刪除保存的 Token
 
-登入 API 成功時已移除舊 Token，這次的 Token 要到會員資料查詢成功後才保存。因此查詢失敗時若有保存的 Token，不會是這次登入寫入的，而是來自另一個分頁，或本分頁另一次重疊且已成功的登入，都不應刪除；移除該處的 `clearStoredRefreshToken()` 即可。
+登入 API 成功時已移除舊 Token，這次的 Token 要到會員資料查詢成功後才保存。因此查詢失敗時若有保存的 Token，不會是這次登入寫入的，而是來自另一個分頁，或本分頁另一次重疊且已成功的登入，都不應刪除；因此移除該處的 `clearStoredRefreshToken()`。
+
+登入失敗時也只在 Access Token 仍是這次登入的值時清除登入狀態。查詢期間若另一個分頁已登入、本分頁又按「重試」，換發可能已寫入自己的 Access Token，清掉會只剩會員資料。這時換發成功後本分頁會改為保存的 Token 所屬帳號，與重新整理的結果相同，可以接受。不以 `sessionEpoch` 使該換發作廢，因為作廢會撤銷它剛保存的 Token。
 
 ## 跨模組慣例對照
 

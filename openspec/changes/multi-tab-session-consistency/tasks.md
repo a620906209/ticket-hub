@@ -16,8 +16,8 @@
     - BW-TAB-004：登出、登出後改登入各一個案例；斷言操作在鎖釋放前就完成、鎖釋放後沒有換發、最終登入狀態與原請求的錯誤。
     - BW-TAB-005：移除 `navigator.locks`，斷言換發並重試成功（既有行為的回歸保護，預期一開始就通過）。
     - BW-TAB-006：恢復與換發重疊，兩種先後各一個案例；斷言原請求成功、`isAuthenticated` 為 `true` 且 `bootstrapError` 為 `false`。
-    - BW-TAB-014：換發的會員資料查詢暫不回應時呼叫恢復，推進 30 秒後才回應；斷言 `isAuthenticated` 為 `true`、Access Token 為換發取得的值、`bootstrapError` 為 `false`、恢復沒有送出換發。原請求重試成功在 `api/httpClient.test.ts` 斷言。
-    - BW-TAB-015：換發成功後，排在後面的恢復分別在換發請求與會員資料查詢失敗，逾時、網路中斷、`500` 各一個案例；斷言 `isAuthenticated` 為 `true`、會員資料不變、保存的是最新的 Token、`bootstrapError` 為 `false`。
+    - BW-TAB-014：換發的會員資料查詢暫不回應時呼叫恢復，推進 30 秒後才回應；斷言 `isAuthenticated` 為 `true`、Access Token 為換發取得的值、`bootstrapError` 為 `false`、恢復沒有送出換發。原請求重試成功在 `api/httpClient.test.ts` 斷言，該檔改為讓換發請求（上限 90 秒）暫不回應，因為會員資料查詢 30 秒就會逾時。
+    - BW-TAB-015：換發完成後才開始恢復，恢復分別在換發請求與會員資料查詢失敗，逾時、網路中斷、`500` 各一個案例；斷言 `isAuthenticated` 為 `true`、會員資料不變、保存的是最新的 Token、`bootstrapError` 為 `false`。
   - 預期 RED：001 同時換發數為 2；002、004 換發次數為 1；003 沒有等候就換發；006 其中一方以作廢結束；014 恢復沒有等候就換發；015 登入狀態被清除。另以 `verify-test-evidence.sh mutate` 分兩次證明 014、015 能驗到清除規則：各把未取得鎖、取得鎖後失敗的分支改回一律 `clearSession()`，對應測試須失敗。
   - 實作：依 `design.md` 決策 1。
   - 紀錄（RED／GREEN／重構／還原驗證）：
@@ -46,8 +46,8 @@
 ## 3. 登入未完成
 
 - [ ] 3.1 會員資料查詢失敗時不刪除保存的 Refresh Token（BW-TAB-012）
-  - 測試 `stores/auth.test.ts`：查詢期間由另一個分頁寫入 Token，查詢以 `500` 與逾時失敗各一個案例；斷言該 Token 不變、本分頁未登入、錯誤原樣拋出。既有 BW-AUTH-UNKNOWN-003、004 的測試須維持通過（沒有另一個分頁寫入時，不保存任何 Token）。
-  - 預期 RED：保存的 Token 為 `null`。
+  - 測試 `stores/auth.test.ts`：查詢期間由另一個分頁寫入 Token，查詢以 `500` 與逾時失敗各一個案例；斷言該 Token 不變、本分頁未登入、錯誤原樣拋出，且以新的 pinia 執行恢復後登入另一個分頁的帳號。另測查詢期間同帳號的換發已寫入 Access Token 後登入才失敗：換發完成後 `isAuthenticated` 為 `true`，保存的 Token 為換發取得的值。既有 BW-AUTH-UNKNOWN-003、004 的測試須維持通過（沒有另一個分頁寫入時，不保存任何 Token）。
+  - 預期 RED：保存的 Token 為 `null`；重疊換發的案例 Access Token 為 `null`。
   - 實作：依 `design.md` 決策 5。
   - 紀錄（RED／GREEN／重構／還原驗證）：
 
