@@ -104,14 +104,14 @@
    ```
 
    結束碼 `0` 表示沒有，`2` 表示有（列出清單，不含下架原因），`1` 表示查詢失敗。腳本會印出實際使用的執行前綴，請核對是目標環境。
-2. 對要繼續隱藏的活動，先備份 `Id` 與 `PosterUrl`（直接從資料庫取，不要抄腳本輸出，其中的控制字元已換成空白），再以參數化更新把網址清空（psql 變數，以 stdin 或互動模式執行，`-c` 不會代換變數）：`UPDATE "Events" SET "PosterUrl" = NULL WHERE "Id" = :'event_id';`
+2. 對要繼續隱藏的活動，先備份 `Id` 與 `PosterUrl`（直接從資料庫取，不要抄腳本輸出，其中的控制字元已換成空白），再以參數化更新把網址清空（psql 變數，以 stdin 或互動模式執行，`-c` 不會代換變數；先執行 `\set event_id <活動 Id>`）：`UPDATE "Events" SET "PosterUrl" = NULL WHERE "Id" = :'event_id';`
 3. 重跑第 1 步的指令直到結束碼為 `0`（決定讓某些海報重新顯示時，確認清單只剩這些）。
 4. 部署上一版。
 5. 刪除活動列表快取：Redis `DEL query-cache:events:list:v4`。
 
 升回新版後：
 
-- 以備份把網址寫回：`UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id';`。活動仍是下架狀態，可從「海報管理」頁恢復顯示。寫回後同樣刪除活動列表快取。
+- 以備份把網址寫回（先執行 `\set event_id <活動 Id>` 與 `\set poster_url '<網址>'`）：`UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id';`。活動仍是下架狀態，可從「海報管理」頁恢復顯示。寫回後同樣刪除活動列表快取。
 - 沒有寫回的活動不會出現在「海報管理」頁（該頁只列出有海報網址的活動）。
 
 ## 海報下架歷史紀錄的升版與回滾（2026-12-28，poster-takedown-history）
@@ -144,6 +144,7 @@ kubectl exec -i -n projectc deploy/db -- sh -c 'exec psql -v ON_ERROR_STOP=1 -U 
 沒有查詢端點或畫面，由維運直接查資料庫（psql 變數須以 stdin 或互動模式執行）：
 
 ```sql
+\set event_id <活動 Id>
 SELECT "OccurredAtUtc", "Action", "OperatorMemberId", "Reason"
 FROM "PosterTakedownRecords"
 WHERE "EventId" = :'event_id'
@@ -201,3 +202,128 @@ ORDER BY "SeatMapVersion", "ZoneCode", "NewRowLabel";
 - 開賣期間不要修改既有的排（補空白的排不受限）：改掉既有的排會鎖住使用該座位圖的全部活動，修改提交前這些活動的下單、加入排隊、排隊入場等都會等待；大量修改時等待中的下單可能占滿連線池而影響整個網站，超過資料庫指令逾時的下單回 `503`。
 - 取不到活動鎖時排端點立即回 `409`，請管理員稍後再試；此時 EF Core 可能同時以 Error 層級記錄指令失敗（`55P03`），屬預期行為，不是故障。
 - `SeatMapRowChanges` 沒有清理機制，排端點也沒有限流（僅限 `Admin`），資料表會持續成長。
+
+## 海報存到本站的升版、回滾與維運（2026-12-29，poster-rehosting）
+
+建立活動時 API 會下載外站海報存進資料庫（`PosterImages`），買家只從本站讀圖。以下 SQL 中的 psql 變數須以 stdin 或互動模式執行（`-c` 不會代換變數），進入方式：
+
+```bash
+# 開發用 compose（正式 compose 加上 -f <正式 compose 檔> -p <專案名稱>）
+docker compose exec db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# K8s
+kubectl exec -it -n projectc deploy/db -- sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+### 升版前
+
+1. **確認 API 可對外連線**：需要 DNS 解析與 TCP 443。**必須經由代理才能對外的環境不支援**（下載器不使用代理，否則無法檢查目的位址）。
+2. **盤點既有外站海報**，以「待補存筆數 × 2 MB」比對資料庫磁碟的可用空間，不足時先擴充磁碟：
+
+   ```sql
+   -- ws 是與應用程式 Trim() 相同的空白字元集合；下方各句都要在同一個 psql 連線執行。
+   SELECT E' \t\n\x0B\f\r\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000' AS ws \gset
+
+   SELECT count(*) AS pending, pg_size_pretty(count(*) * 2 * 1024 * 1024) AS worst_case
+   FROM "Events" WHERE btrim("PosterUrl", :'ws') ILIKE 'https://%';
+
+   -- 逐筆檢查用。網址可能帶存取權杖，轉貼前先遮蔽。
+   SELECT "Id", "OrganizerId", "PosterUrl" FROM "Events" WHERE btrim("PosterUrl", :'ws') ILIKE 'https://%';
+   ```
+
+   前後帶空白的外站網址不會被補存，前面帶空白的站內路徑不會顯示，須先更新為去除空白後的值（沿用上面的 `ws`；升版前後皆可執行，升版後執行須再重啟 API）：
+
+   ```sql
+   UPDATE "Events" SET "PosterUrl" = btrim("PosterUrl", :'ws')
+   WHERE (btrim("PosterUrl", :'ws') ILIKE 'https://%' OR btrim("PosterUrl", :'ws') LIKE '/%')
+     AND "PosterUrl" <> btrim("PosterUrl", :'ws');
+   ```
+
+   ```bash
+   docker compose exec db df -h /var/lib/postgresql/data
+   kubectl exec -n projectc deploy/db -- df -h /var/lib/postgresql/data
+   ```
+
+   超過 2 MB、不是 JPEG／PNG／WebP、帶帳號資訊或非 443 連接埠、圖床拒絕伺服器下載的海報，升版後會持續不顯示，且沒有修改海報的功能，須先通知主辦方或依下方「補存失敗的處理」準備替代網址。`http://` 與 `//` 開頭的舊值同樣不顯示。
+
+### 升版順序
+
+1. 套用 migration `AddPosterImages`（只新增資料表 `PosterImages` 與可為 null 的 `Events.PosterImageId`，舊版可繼續運作）。順序相反時新版的活動查詢會失敗。
+2. 部署 API，確認可對外連線，等補存完成的日誌出現，依失敗數量處理。
+3. 部署 web（CSP 的 `img-src` 移除 `https:`）。先部署 web 時只是海報暫時不顯示。
+4. 舊版 API 在補存之後建立的活動不會被存到，**所有舊版實例停止後再重啟一次 API**。
+
+升版後最多 30 秒內，活動列表快取仍可能含外站網址，到期後自行正確。
+
+### 補存確認與失敗處理
+
+API 啟動後會補存一次尚未儲存的外站海報。查看日誌：
+
+```bash
+docker compose logs api | grep "Poster image backfill"
+kubectl logs -n projectc -l app=api --prefix --tail=-1 | grep "Poster image backfill"
+```
+
+- 完成：`Poster image backfill completed: N pending, N succeeded, N failed.`
+- 單筆失敗：`Poster image backfill failed for event {EventId}: {FailureCategory}`，分類為 `Unavailable`（連不到、非公開位址、轉址不合規則、逾時、HTTP 錯誤）、`TooLarge`、`UnsupportedFormat`、`PosterUrlChanged`（下載期間 `PosterUrl` 被更換或清空，舊圖不會存下；改成新網址者重啟 API 即可補存）、`UnexpectedError`。
+- 整批無法執行：`Poster image backfill could not run`。
+- 多副本各自執行一次，每個活動只會存一份。
+
+失敗處理：來源暫時故障時重啟 API 即可再試（永久失效的來源每次啟動都會再試一次）。永久失敗者，取得主辦方提供的合規圖片網址後更新 `PosterUrl`（確認 `PosterImageId` 為 null），再重啟 API：
+
+```sql
+\set event_id <活動 Id>
+\set poster_url '<網址>'
+UPDATE "Events" SET "PosterUrl" = :'poster_url' WHERE "Id" = :'event_id' AND "PosterImageId" IS NULL;
+```
+
+**直接修改任何活動的 `PosterUrl` 時，須一併清空 `PosterImageId`**，否則買家看到的仍是舊圖，且不會重新下載；舊圖依下方步驟刪除。
+
+### 容量、監看與上限
+
+- 每張最多 2 MB。單一主辦方上限預設 100 張（約 200 MB），以 `PosterImageStorage__MaxImagesPerOrganizer` 調整，重啟 API 生效；調低不會刪除已存的圖。補存不受此上限限制。沒有全站上限。
+- K8s 範例 PVC 為 1Gi，扣除其他資料前約可放 400 張最大尺寸的海報。
+- **監看資料庫磁碟使用率**：70% 告警、80% 前須完成清除或擴充，必須在寫滿前處理。圖片隨資料庫備份，備份空間一併估算。
+
+  ```sql
+  SELECT count(*), pg_size_pretty(pg_total_relation_size('"PosterImages"')) FROM "PosterImages";
+  ```
+
+### 清除海報釋放空間
+
+**磁碟已寫滿時，`UPDATE`／`DELETE` 本身也會失敗，須先擴充磁碟。**
+
+1. 先匯出原網址留存（沒有其他地方可找回）。以下各步在同一個 psql 連線執行，變數才會保留：
+
+   ```sql
+   \set event_id <活動 Id>
+   SELECT "Id", "PosterUrl", "PosterImageId" FROM "Events" WHERE "Id" = :'event_id';
+   ```
+
+2. 同一交易內清空 `PosterImageId` 與 `PosterUrl`，再刪除圖片。活動沒有海報圖片時 `\gset` 不會設定變數，`DELETE` 會出錯並使整個交易不生效：
+
+   ```sql
+   \set ON_ERROR_STOP on
+   BEGIN;
+   SELECT "PosterImageId" AS image_id FROM "Events" WHERE "Id" = :'event_id' FOR UPDATE \gset
+   UPDATE "Events" SET "PosterImageId" = NULL, "PosterUrl" = NULL WHERE "Id" = :'event_id';
+   DELETE FROM "PosterImages" WHERE "Id" = :'image_id';
+   COMMIT;
+   ```
+
+   **只清 `PosterImageId` 會在下次啟動時被補存重新下載。**
+3. 刪除活動列表快取：Redis `DEL query-cache:events:list:v4`。
+
+刪除後的空間由 PostgreSQL 重複使用；要把磁碟空間還給作業系統須執行 `VACUUM FULL "PosterImages";`（期間鎖住該表，海報讀取會等待，且需要額外的暫存空間）。
+
+### 限流
+
+- 限流由各 API 副本各自計數，2 個副本時實際額度最多約為設定值的 2 倍。
+- web nginx 前有外層代理且尚未還原用戶端位址時（見上方第 4 項），全站買家共用同一個 `poster-image` 額度（預設 600 次／60 秒，一頁列表最多 20 次），須先還原用戶端位址，或暫時調高 `PosterImageRateLimiting__PermitLimit`。
+
+### 對外連線的限制
+
+下載器只連公開位址的 443。使用公開位址的內部主機擋不到；有這種主機時另以網路政策限制 API 的對外連線（須保留 DNS、資料庫、Redis、Seq 與公開網際網路的 443）。
+
+### 回滾
+
+API 與 web 都退回前一版即可，不需要退回 migration。退回後刪除 `query-cache:events:list:v4` 或等待 30 秒，海報即恢復顯示外站原圖（依上方步驟人工清除者除外）。**只退回 API 而不退回 web，海報會被 CSP 擋下。** 再次升版後，期間建立的活動由補存處理。

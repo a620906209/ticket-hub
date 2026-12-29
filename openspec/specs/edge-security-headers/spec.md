@@ -24,21 +24,6 @@
 - **WHEN** 請求 `/assets/` 下不存在的檔案而得到 404
 - **THEN** 該 404 回應仍帶上述五個安全標頭
 
-### Requirement: CSP 限縮資源來源且禁止嵌入
-`Content-Security-Policy` 的值 SHALL 為：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`。`script-src` MUST NOT 含 `'unsafe-inline'`、`'unsafe-eval'` 或任何外部來源；`img-src` 允許任何 `https:` 來源以顯示主辦方指定的外站海報，MUST NOT 允許 `http:` 來源；`style-src` 允許 `'unsafe-inline'` 的理由與限制見 design.md。
-
-#### Scenario: ESH-005 CSP 值逐字相符
-- **WHEN** 請求任一 location 內的路徑（`/`、`/assets/...`、`/api/...`）
-- **THEN** `Content-Security-Policy` 標頭值與本 Requirement 所列字串逐字相同
-
-#### Scenario: ESH-006 買家、後台與核銷頁在 CSP 下正常運作
-- **WHEN** 在真實瀏覽器經邊界 nginx 載入買家端頁面、後台頁面與核銷掃描頁並完成其主要操作
-- **THEN** 瀏覽器 console 沒有任何 CSP 違規訊息，頁面功能（含核銷頁相機啟用）正常
-
-#### Scenario: ESH-014 只有圖片可來自外站
-- **WHEN** 請求任一 location 內的路徑，解析 `Content-Security-Policy` 的各個指令
-- **THEN** `img-src` 含 `https:`，不含 `http:` 與 `*`；其他指令都不含 `https:`、`http:`、`*`
-
 ### Requirement: 僅在請求經 HTTPS 抵達時送 HSTS
 系統 SHALL 僅在入站請求帶 `X-Forwarded-Proto: https`（TLS 由前方代理終結）時，於回應附加 `Strict-Transport-Security: max-age=15552000`，不含 `includeSubDomains` 與 `preload`；其他情況 MUST NOT 送出該標頭。API 應用程式本身 MUST NOT 送出 `Strict-Transport-Security`，避免標頭重複。
 
@@ -75,3 +60,18 @@
 #### Scenario: ESH-013 跨來源請求得不到 CORS 許可標頭
 - **WHEN** API 收到帶 `Origin: https://evil.example` 的請求，或對同一路徑的 `OPTIONS` 預檢請求（帶 `Access-Control-Request-Method`）
 - **THEN** 回應沒有任何 `Access-Control-Allow-*` 標頭
+
+### Requirement: CSP 只允許同源資源且禁止嵌入
+`Content-Security-Policy` 的值 SHALL 為：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`。`script-src` MUST NOT 含 `'unsafe-inline'`、`'unsafe-eval'` 或任何外部來源；`img-src` MUST NOT 允許外站來源；`style-src` 允許 `'unsafe-inline'` 是因為頁面與 Element Plus 以 `style` 屬性設定樣式。
+
+#### Scenario: ESH-005 CSP 值逐字相符
+- **WHEN** 請求任一 location 內的路徑（`/`、`/assets/...`、`/api/...`）
+- **THEN** `Content-Security-Policy` 標頭值與本 Requirement 所列字串逐字相同
+
+#### Scenario: ESH-006 買家、後台與核銷頁在 CSP 下正常運作
+- **WHEN** 在真實瀏覽器以邊界 nginx 所送的 CSP 載入買家端頁面、後台頁面與核銷掃描頁並完成其主要操作
+- **THEN** 瀏覽器 console 沒有任何 CSP 違規訊息，頁面功能（含核銷頁相機啟用）正常
+
+#### Scenario: ESH-014 任何資源都不可來自外站
+- **WHEN** 請求任一 location 內的路徑，解析 `Content-Security-Policy` 的各個指令
+- **THEN** 所有指令都不含 `https:`、`http:`、`*` 或任何主機名稱

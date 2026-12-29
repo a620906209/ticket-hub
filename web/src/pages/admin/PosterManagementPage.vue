@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getPosters, restorePoster, takeDownPoster } from '../../api/posters'
+import { getPosterImage, getPosters, restorePoster, takeDownPoster } from '../../api/posters'
 import { ApiError } from '../../api/httpClient'
 import type { AdminPoster } from '../../types/apiResponses'
 import { isUnknownResult, toErrorMessage } from '../../utils/errors'
@@ -25,6 +25,41 @@ const totalCount = ref(0)
 let latestRequestSequence = 0
 let latestLoad: Promise<boolean> = Promise.resolve(true)
 
+const adminImageUrls = ref(new Map<string, string>())
+// 重新載入或離開頁面時遞增，讓晚到的圖片回應直接丟棄、不建立 blob: 資源
+let imageGeneration = 0
+let isUnmounted = false
+
+// 已下架的海報公開端點讀不到，而 <img> 不能帶登入資訊，只能改用 API 取得後轉成 blob: 網址
+function needsAdminImage(poster: AdminPoster): boolean {
+  return poster.isTakenDown && poster.imageUrl?.startsWith('/api/posters/') === true
+}
+
+function thumbnailSource(poster: AdminPoster): string | undefined {
+  return needsAdminImage(poster) ? adminImageUrls.value.get(poster.eventId) : (poster.imageUrl ?? undefined)
+}
+
+function releaseAdminImages(): void {
+  imageGeneration++
+  adminImageUrls.value.forEach((url) => URL.revokeObjectURL(url))
+  adminImageUrls.value = new Map()
+}
+
+async function loadAdminImage(eventId: string): Promise<void> {
+  const generation = imageGeneration
+  try {
+    const blob = await getPosterImage(eventId)
+    if (generation === imageGeneration) adminImageUrls.value.set(eventId, URL.createObjectURL(blob))
+  } catch {
+    if (generation === imageGeneration) failedImageEventIds.value.add(eventId)
+  }
+}
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  releaseAdminImages()
+})
+
 // 以遞增序號丟棄過期回應；失敗時頁碼退回上一個成功載入的頁，避免分頁元件與表格內容不一致。
 async function fetchPage(page: number): Promise<boolean> {
   const requestSequence = ++latestRequestSequence
@@ -34,6 +69,8 @@ async function fetchPage(page: number): Promise<boolean> {
     const result = await getPosters(page)
     // 被較新的查詢取代時，清單是否更新成功由較新的那次決定
     if (requestSequence !== latestRequestSequence) return latestLoad
+    if (isUnmounted) return true
+    releaseAdminImages()
     loadedAtMs.value = Date.now()
     hasLoaded.value = true
     failedImageEventIds.value = new Set()
@@ -42,6 +79,7 @@ async function fetchPage(page: number): Promise<boolean> {
     totalCount.value = result.totalCount
     loadedPage.value = page
     currentPage.value = page
+    result.items.filter(needsAdminImage).forEach((poster) => void loadAdminImage(poster.eventId))
     return true
   } catch (error) {
     if (requestSequence !== latestRequestSequence) return latestLoad
@@ -166,14 +204,15 @@ async function submit(): Promise<void> {
         <el-table-column label="海報" width="120">
           <template #default="{ row }">
             <!-- 圖片的 src 必須排在最後：WebKit 在設定 src 當下就發出請求，之後才設定的 referrerpolicy、loading 來不及生效。 -->
-            <span v-if="failedImageEventIds.has(row.eventId)" class="image-failed">圖片無法載入</span>
+            <span v-if="!row.imageUrl" class="image-failed">圖片沒有存到本站，買家看不到</span>
+            <span v-else-if="failedImageEventIds.has(row.eventId)" class="image-failed">圖片無法載入</span>
             <img
-              v-else
+              v-else-if="thumbnailSource(row)"
               class="thumbnail"
               :alt="`${row.title} 的海報`"
               referrerpolicy="no-referrer"
               loading="lazy"
-              :src="row.posterUrl"
+              :src="thumbnailSource(row)"
               @error="failedImageEventIds.add(row.eventId)"
             />
           </template>

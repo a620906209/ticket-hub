@@ -1,3 +1,4 @@
+using ProjectC.Domain.Events;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -285,6 +286,55 @@ public class QueryCachingComponentTests
             (await redis.KeyExistsAsync(LegacyEventListCacheKey)).Should().BeFalse();
             (await redis.KeyExistsAsync(PreviousEventListCacheKeyV2)).Should().BeFalse();
             (await redis.KeyExistsAsync(PreviousEventListCacheKeyV3)).Should().BeFalse();
+        }
+        finally
+        {
+            await ((IAsyncLifetime)factory).DisposeAsync();
+        }
+    }
+
+    // QC-EVT-VER-006：前一版與本版共用 v4；前一版寫入的外站海報網址在快取到期後不再出現。到期以移除快取項目模擬。
+    [Fact]
+    public async Task GetEvents_WhenV4HoldsExternalPosterUrl_ReturnsSiteUrlAfterExpiry()
+    {
+        var factory = new CachingComponentTestWebApplicationFactory();
+        await factory.InitializeAsync();
+        try
+        {
+            const string externalUrl = "https://example.com/poster.png";
+            var (eventId, venueId, _) = await SeedEventAsync(factory);
+            var imageId = Guid.NewGuid();
+            using (var scope = factory.Services.CreateScope())
+            {
+                var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                PosterImage.TryCreate(imageId, FakePosterImageDownloader.Png, DateTime.UtcNow, out var image).Should().BeNull();
+                dbContext.PosterImages.Add(image!);
+                await dbContext.SaveChangesAsync();
+                await dbContext.Events.Where(e => e.Id == eventId).ExecuteUpdateAsync(setters => setters
+                    .SetProperty(e => e.PosterUrl, externalUrl)
+                    .SetProperty(e => e.PosterImageId, (Guid?)imageId));
+            }
+            var redis = GetRedisDatabase(factory);
+            var previousVersionValue = JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    Id = eventId, Title = "Concert", StartAtUtc = DateTime.UtcNow.AddDays(30), VenueId = venueId, SeatMapId = Guid.NewGuid(),
+                    Description = (string?)null, PosterUrl = externalUrl, MaxTicketsPerOrder = (int?)null, IsQueueModeEnabled = false,
+                    IsRealNameRequired = false, SalesStartAtUtc = (DateTime?)null, SalesEndAtUtc = (DateTime?)null,
+                    VenueName = "Test Venue", MinTicketPrice = (decimal?)null, MaxTicketPrice = (decimal?)null,
+                },
+            });
+            await redis.StringSetAsync(EventListCacheKeyV4, previousVersionValue);
+            var client = factory.CreateClient();
+            async Task<string?> ReadPosterUrlAsync()
+                => (await client.GetFromJsonAsync<PagedResultDto<EventDto>>("/api/events"))!.Items.Single(e => e.Id == eventId).PosterUrl;
+
+            (await ReadPosterUrlAsync()).Should().Be(externalUrl);
+            await redis.KeyDeleteAsync(EventListCacheKeyV4);
+            (await ReadPosterUrlAsync()).Should().Be($"/api/posters/{imageId}");
+
+            ((string?)await redis.StringGetAsync(EventListCacheKeyV4)).Should().NotContain("example.com");
         }
         finally
         {

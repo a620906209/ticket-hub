@@ -124,6 +124,9 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("OrganizerId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PosterImageId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("PosterTakedownReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -163,6 +166,9 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                     b.HasIndex("CreatedByMemberId");
 
                     b.HasIndex("OrganizerId");
+
+                    b.HasIndex("PosterImageId")
+                        .IsUnique();
 
                     b.HasIndex("PosterTakenDownByMemberId");
 
@@ -205,6 +211,29 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("EventSeats", (string)null);
+                });
+
+            modelBuilder.Entity("ProjectC.Domain.Events.PosterImage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PosterImages", (string)null);
                 });
 
             modelBuilder.Entity("ProjectC.Domain.Events.PosterTakedownRecord", b =>
@@ -640,6 +669,11 @@ namespace ProjectC.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OrganizerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("ProjectC.Domain.Events.PosterImage", null)
+                        .WithMany()
+                        .HasForeignKey("PosterImageId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ProjectC.Domain.Members.Member", null)
                         .WithMany()

@@ -63,6 +63,11 @@ public static class EagerOptionsValidationExtensions
         // PublicReadRateLimitingOptions 同樣沒有 ValidateOnStart()，理由與上面相同（reverse-proxy-forwarded-headers design.md 決策 6）。
         app.Services.GetRequiredService<PublicReadRateLimitingOptions>();
 
+        // 建立活動限流與海報張數上限同樣沒有 ValidateOnStart()，理由與上面相同（poster-rehosting design.md 決策 14）。
+        app.Services.GetRequiredService<CreateEventRateLimitingOptions>();
+        app.Services.GetRequiredService<PosterImageStorageOptions>();
+        app.Services.GetRequiredService<PosterImageRateLimitingOptions>();
+
         // DatabaseOptions 同樣沒有 ValidateOnStart()，理由與上面相同（db-timeout-pool-tuning design.md 決策 1）。
         app.Services.GetRequiredService<DatabaseOptions>();
 

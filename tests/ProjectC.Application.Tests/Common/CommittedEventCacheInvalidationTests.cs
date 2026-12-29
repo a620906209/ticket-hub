@@ -89,7 +89,8 @@ public class CommittedEventCacheInvalidationTests
     {
         var handler = new CreateEventHandler(
             _venueRepository, _seatMapRepository, _eventRepository, _eventSeatRepository, _unitOfWork,
-            new CreateEventRequestValidator(), new FakeDateTimeProvider(), _queryCache);
+            new CreateEventRequestValidator(), new FakeDateTimeProvider(), _queryCache,
+            new FakePosterImageDownloader(), new FakePosterImageRepository(), new PosterImageStorageOptions());
         var request = new CreateEventRequest("Concert", DateTime.UtcNow.AddDays(30), venueId, seatMapId);
 
         return handler.HandleAsync(Guid.NewGuid(), _organizerId, request, _cancellation.Token);

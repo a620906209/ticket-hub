@@ -6,6 +6,7 @@ import type { FormInstance, FormItemRule } from 'element-plus'
 import { createEvent, getVenueById, getVenues } from '../../api/admin'
 import type { VenueSummary } from '../../types/apiResponses'
 import { maxLengthRule, optionalPositiveIntegerRule, posterUrlRule, requiredRule } from '../../utils/validators'
+import { ApiError } from '../../api/httpClient'
 import { toErrorMessage, toWriteErrorMessage } from '../../utils/errors'
 import { buildSeatMapOptions, type SeatMapOption } from '../../utils/seatMapLabel'
 import { SYSTEM_MAX_TICKETS_PER_ORDER } from '../../utils/orderLimits'
@@ -118,7 +119,7 @@ const eventRules = {
   venueId: [requiredRule('請選擇場館')],
   seatMapId: [requiredRule('請選擇座位圖')],
   description: [maxLengthRule(2000, '活動說明長度不可超過 2000 字')],
-  posterUrl: [maxLengthRule(500, '海報網址長度不可超過 500 字'), posterUrlRule('海報網址須以 https:// 開頭')],
+  posterUrl: [maxLengthRule(500, '海報網址長度不可超過 500 字'), posterUrlRule('海報網址須以 https:// 開頭', '海報網址不可指定連接埠')],
   maxTicketsPerOrder: [optionalPositiveIntegerRule('每筆訂單限購張數須為正整數')],
   salesStartAt: [salesStartAtRule],
   salesEndAt: [salesEndAtRule],
@@ -167,7 +168,11 @@ async function handleCreateEvent(): Promise<void> {
     ElMessage.success('活動建立成功')
     await router.push({ name: 'admin-events' })
   } catch (error) {
-    eventError.value = toWriteErrorMessage(error, '建立活動失敗，請確認場館/座位圖是否存在', UNKNOWN_RESULT_MESSAGE)
+    // 限流回應沒有說明文字，直接顯示的話只剩狀態碼
+    eventError.value =
+      error instanceof ApiError && error.status === 429
+        ? '請求過於頻繁，請稍後再試'
+        : toWriteErrorMessage(error, '建立活動失敗，請確認場館/座位圖是否存在', UNKNOWN_RESULT_MESSAGE)
   } finally {
     eventSubmitting.value = false
   }
@@ -230,6 +235,7 @@ async function handleCreateEvent(): Promise<void> {
       </el-form-item>
       <el-form-item label="海報網址" prop="posterUrl">
         <el-input v-model="eventForm.posterUrl" maxlength="500" placeholder="選填，貼圖片網址" />
+        <span class="field-hint">圖片會存到本站供買家觀看，支援 JPEG、PNG、WebP，大小 2 MB 以下。</span>
       </el-form-item>
       <el-form-item label="每筆訂單限購" prop="maxTicketsPerOrder">
         <el-input-number

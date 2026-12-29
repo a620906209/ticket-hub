@@ -62,6 +62,7 @@ try
     builder.Services.AddClientAddressResolution();
     builder.Services.AddDevelopmentSeeding(builder.Configuration);
     builder.Services.AddAdminBootstrap(builder.Configuration);
+    builder.Services.AddPosterImageStorage(builder.Configuration);
     builder.Services.AddApplicationHandlers();
     builder.Services.AddBackgroundServices(builder.Environment);
     builder.Services.AddApiHealthChecks();

@@ -1,6 +1,7 @@
 using FluentValidation;
 using ProjectC.Application.Common.Validation;
 using ProjectC.Application.Orders.PlaceOrder;
+using ProjectC.Domain.Events;
 
 namespace ProjectC.Application.Events.CreateEvent;
 
@@ -13,7 +14,13 @@ public sealed class CreateEventRequestValidator : AbstractValidator<CreateEventR
         RuleFor(x => x.VenueId).NotEqual(Guid.Empty);
         RuleFor(x => x.SeatMapId).NotEqual(Guid.Empty);
         RuleFor(x => x.Description).MaximumLength(2000).MustNotContainNullCharacter();
-        RuleFor(x => x.PosterUrl).MaximumLength(500).MustNotContainNullCharacter();
+        // 規則套用在去除前後空白後的值（實際儲存的值），空白視為沒有海報。
+        RuleFor(x => x.PosterUrl == null ? null : x.PosterUrl.Trim())
+            .MaximumLength(500)
+            .MustNotContainNullCharacter()
+            .Must(value => string.IsNullOrEmpty(value) || PosterUrlRule.IsAllowed(value))
+            .WithMessage("PosterUrl must be a site path starting with '/' or an https URL on port 443.")
+            .OverridePropertyName(nameof(CreateEventRequest.PosterUrl));
         // 不得大於下單系統上限，否則買家頁顯示的限購值大於實際可下單張數（place-order-request-limits design.md 決策 3）。
         RuleFor(x => x.MaxTicketsPerOrder)
             .GreaterThan(0)

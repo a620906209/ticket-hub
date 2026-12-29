@@ -352,6 +352,46 @@ public class PosterAdminEndpointTests
         shown.TakedownReason.Should().BeNull();
     });
 
+    // EPT-PUBLIC-004、EPT-LIST-006：兩個公開端點只回傳本站網址；管理清單另外給不受下架影響的 imageUrl。
+    [Fact]
+    public Task PublicQueriesAndAdminList_ForEachPosterKind_ReturnOnlySiteHostedUrls() => WithFactoryAsync(async factory =>
+    {
+        var (organizerClient, _) = await AuthTestHelper.CreateAuthenticatedApprovedOrganizerClientAsync(factory);
+        var (storedEventId, _) = await SeedEventAsync(organizerClient);
+        var (takenDownEventId, _) = await SeedEventAsync(organizerClient);
+        var (sitePathEventId, _) = await SeedEventAsync(organizerClient, "/posters/a.jpg");
+        var (unstoredEventId, _) = await SeedEventAsync(organizerClient);
+        var (httpEventId, _) = await SeedEventAsync(organizerClient, posterUrl: null);
+        await QueryDatabaseAsync(factory, db => db.Events.Where(e => e.Id == unstoredEventId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.PosterImageId, (Guid?)null)));
+        await QueryDatabaseAsync(factory, db => db.Events.Where(e => e.Id == httpEventId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(e => e.PosterUrl, "http://example.com/a.jpg")));
+        var storedImageUrl = $"/api/posters/{(await ReadEventAsync(factory, storedEventId)).PosterImageId}";
+        var takenDownImageUrl = $"/api/posters/{(await ReadEventAsync(factory, takenDownEventId)).PosterImageId}";
+        var admin = await AuthTestHelper.CreateAuthenticatedAdminClientAsync(factory);
+        (await TakeDownAsync(admin, takenDownEventId)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var anonymous = factory.CreateClient();
+        (Guid EventId, string? Expected)[] cases =
+            [(storedEventId, storedImageUrl), (sitePathEventId, "/posters/a.jpg"), (unstoredEventId, null), (httpEventId, null)];
+
+        foreach (var (eventId, expected) in cases)
+        {
+            (await ReadPublicListItemAsync(anonymous, eventId)).GetProperty("posterUrl").GetString().Should().Be(expected);
+            (await anonymous.GetFromJsonAsync<JsonElement>($"/api/events/{eventId}")).GetProperty("posterUrl").GetString().Should().Be(expected);
+        }
+
+        var page = await admin.GetFromJsonAsync<PagedResultDto<AdminPosterDto>>(PostersPath);
+        var items = page!.Items.ToDictionary(item => item.EventId);
+        items[storedEventId].ImageUrl.Should().Be(storedImageUrl);
+        items[takenDownEventId].ImageUrl.Should().Be(takenDownImageUrl);
+        items[sitePathEventId].ImageUrl.Should().Be("/posters/a.jpg");
+        items[unstoredEventId].ImageUrl.Should().BeNull();
+        items[storedEventId].PosterUrl.Should().Be(PosterUrl);
+        items[takenDownEventId].PosterUrl.Should().Be(PosterUrl);
+        items[sitePathEventId].PosterUrl.Should().Be("/posters/a.jpg");
+        items[unstoredEventId].PosterUrl.Should().Be(PosterUrl);
+    });
+
     // EPT-LIST-004
     [Theory]
     [InlineData("page=0", "page")]

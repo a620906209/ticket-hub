@@ -53,6 +53,18 @@ public static class RateLimitingServiceCollectionExtensions
             .ValidateDataAnnotations();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<PublicReadRateLimitingOptions>>().Value);
 
+        services
+            .AddOptions<CreateEventRateLimitingOptions>()
+            .Bind(configuration.GetSection(CreateEventRateLimitingOptions.SectionName))
+            .ValidateDataAnnotations();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<CreateEventRateLimitingOptions>>().Value);
+
+        services
+            .AddOptions<PosterImageRateLimitingOptions>()
+            .Bind(configuration.GetSection(PosterImageRateLimitingOptions.SectionName))
+            .ValidateDataAnnotations();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<PosterImageRateLimitingOptions>>().Value);
+
         // place-order/confirm-order 是分區鍵為會員 Id 的獨立命名 Fixed Window policy，各自累計、不共用計數
         // （rate-limiting-queue design.md 決策 1）；login 呼叫當下使用者尚未通過驗證，改以來源 IP 分區
         // （login-rate-limiting design.md 決策 1）。三個 policy 各自獨立計數，皆共用下方同一個 OnRejected。
@@ -70,6 +82,13 @@ public static class RateLimitingServiceCollectionExtensions
             // 建立座位圖放寬到 10MB 本文，以 Organizer 分區限制單一 Organizer 的頻率
             // （request-body-size-limits design.md 決策 8）。
             rateLimiterOptions.AddPolicy("create-seat-map", httpContext => CreateOrganizerPartition(httpContext));
+            // 建立活動會觸發對外下載並寫入圖片，以 Organizer 分區、與座位圖各自計數。
+            rateLimiterOptions.AddPolicy("create-event", httpContext => CreateEventPartition(httpContext));
+
+            // 海報圖片以來源 IP 分區，一頁列表就讀 20 張，不與 public-read 共用額度。
+            rateLimiterOptions.AddPolicy(PosterImageRateLimiting.PolicyName, httpContext => CreatePosterImagePartition(httpContext));
+            // 並行上限只套用在帶標記的圖片端點（兩個端點合計），其他端點不受限制。
+            rateLimiterOptions.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(CreatePosterImageConcurrencyPartition);
 
             rateLimiterOptions.OnRejected = async (context, cancellationToken) =>
             {
@@ -155,14 +174,53 @@ public static class RateLimitingServiceCollectionExtensions
             static RateLimitPartition<string> CreateOrganizerPartition(HttpContext httpContext)
             {
                 var options = httpContext.RequestServices.GetRequiredService<SeatMapRateLimitingOptions>();
+                return CreateOrganizerFixedWindow(httpContext, options.PermitLimit, options.WindowSeconds);
+            }
+
+            static RateLimitPartition<string> CreateEventPartition(HttpContext httpContext)
+            {
+                var options = httpContext.RequestServices.GetRequiredService<CreateEventRateLimitingOptions>();
+                return CreateOrganizerFixedWindow(httpContext, options.PermitLimit, options.WindowSeconds);
+            }
+
+            static RateLimitPartition<string> CreatePosterImagePartition(HttpContext httpContext)
+            {
+                var options = httpContext.RequestServices.GetRequiredService<PosterImageRateLimitingOptions>();
+                var partitionKey = LoginRateLimiterPartitioning.GetPartitionKey(httpContext);
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = options.PermitLimit,
+                    Window = TimeSpan.FromSeconds(options.WindowSeconds),
+                    QueueLimit = 0,
+                });
+            }
+
+            static RateLimitPartition<string> CreatePosterImageConcurrencyPartition(HttpContext httpContext)
+            {
+                if (httpContext.GetEndpoint()?.Metadata.GetMetadata<PosterImageConcurrencyAttribute>() is null)
+                {
+                    return RateLimitPartition.GetNoLimiter(string.Empty);
+                }
+
+                return RateLimitPartition.GetConcurrencyLimiter(PosterImageRateLimiting.PolicyName, _ => new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = PosterImageRateLimiting.ConcurrentRequestLimit,
+                    QueueLimit = PosterImageRateLimiting.QueuedRequestLimit,
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                });
+            }
+
+            static RateLimitPartition<string> CreateOrganizerFixedWindow(HttpContext httpContext, int permitLimit, int windowSeconds)
+            {
                 var partitionKey = httpContext.User.TryGetOrganizerId(out var organizerId)
                     ? organizerId.ToString()
                     : "no-organizer";
 
                 return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
                 {
-                    PermitLimit = options.PermitLimit,
-                    Window = TimeSpan.FromSeconds(options.WindowSeconds),
+                    PermitLimit = permitLimit,
+                    Window = TimeSpan.FromSeconds(windowSeconds),
                     QueueLimit = 0,
                 });
             }

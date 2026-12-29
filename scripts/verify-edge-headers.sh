@@ -19,7 +19,7 @@ readonly NGINX_DIR="deploy/nginx"
 readonly SNIPPET_SOURCE="$NGINX_DIR/security-headers.conf"
 readonly SNIPPET_TARGET="etc/nginx/snippets/security-headers.conf"
 
-readonly EXPECTED_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+readonly EXPECTED_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 readonly EXPECTED_HEADERS=(
   "Content-Security-Policy|$EXPECTED_CSP"
   "X-Content-Type-Options|nosniff"
@@ -136,7 +136,8 @@ assert_security_headers() {
 }
 
 # 逐指令檢查來源清單；以 read 拆字而非未加引號的展開，避免 CSP 內的 * 被 shell 展開成檔名。
-assert_only_images_allow_external() {
+# 採白名單：只放行引號關鍵字與 data:、blob:，協定、萬用字元與任何主機名稱都會被擋下。
+assert_no_external_sources() {
   local url="$1"
   local csp
   csp="$(header_value "$(fetch_headers "$url")" Content-Security-Policy)"
@@ -144,37 +145,22 @@ assert_only_images_allow_external() {
     fail "ESH-014" "$url 沒有 Content-Security-Policy"
     return
   fi
-  local directives=() tokens=() directive source has_img_https=0 all_ok=1
+  local directives=() tokens=() directive source all_ok=1
   IFS=';' read -r -a directives <<< "$csp"
   for directive in "${directives[@]}"; do
     read -r -a tokens <<< "$directive"
     [ "${#tokens[@]}" -gt 0 ] || continue
-    if [ "${tokens[0]}" = "img-src" ]; then
-      for source in "${tokens[@]:1}"; do
-        case "$source" in
-          https:) has_img_https=1 ;;
-          http:* | *'*'*)
-            fail "ESH-014" "$url 的 img-src 不應含 $source"
-            all_ok=0
-            ;;
-        esac
-      done
-    else
-      for source in "${tokens[@]:1}"; do
-        case "$source" in
-          *https:* | *http:* | *'*'*)
-            fail "ESH-014" "$url 的 ${tokens[0]} 不應含 $source"
-            all_ok=0
-            ;;
-        esac
-      done
-    fi
+    for source in "${tokens[@]:1}"; do
+      case "$source" in
+        "'"*"'" | data: | blob:) ;;
+        *)
+          fail "ESH-014" "$url 的 ${tokens[0]} 不應含 $source"
+          all_ok=0
+          ;;
+      esac
+    done
   done
-  if [ "$has_img_https" -ne 1 ]; then
-    fail "ESH-014" "$url 的 img-src 沒有 https:"
-    all_ok=0
-  fi
-  [ "$all_ok" -eq 1 ] && pass "ESH-014" "$url 只有 img-src 允許外站 https 來源"
+  [ "$all_ok" -eq 1 ] && pass "ESH-014" "$url 沒有任何指令允許外站來源"
 }
 
 # 實際映像由 Dockerfile 組出；本腳本以 docker cp 注入工作樹的設定，所以另以靜態斷言確認 Dockerfile 有複製 snippet。
@@ -202,7 +188,7 @@ assert_security_headers "ESH-003" "$base/api/server-error" 500
 
 # ESH-014：三個 location 各取一個路徑。
 for path in "/" "/assets/$js_asset" "/api/ok"; do
-  assert_only_images_allow_external "$base$path"
+  assert_no_external_sources "$base$path"
 done
 
 asset_headers="$(fetch_headers "$base/assets/$js_asset")"

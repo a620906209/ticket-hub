@@ -35,7 +35,6 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.Property(e => e.PosterTakenDownByMemberId);
         builder.Property(e => e.PosterTakedownReason).HasMaxLength(500);
         builder.Ignore(e => e.IsPosterTakenDown);
-        builder.Ignore(e => e.PublicPosterUrl);
 
         // Event 只用純量欄位參照 Venue／SeatMap，沒有 navigation，一樣用 HasOne<T>().WithMany() 建立 FK 約束。
         builder.HasOne<Venue>()
@@ -59,6 +58,13 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.HasOne<Member>()
             .WithMany()
             .HasForeignKey(e => e.CreatedByMemberId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // 一張圖片只屬於一個活動；唯一索引允許多個 null（沒有存到本站的活動）。
+        builder.HasIndex(e => e.PosterImageId).IsUnique();
+        builder.HasOne<PosterImage>()
+            .WithMany()
+            .HasForeignKey(e => e.PosterImageId)
             .OnDelete(DeleteBehavior.Restrict);
 
         // 下架紀錄同屬稽核資料，理由同上。
