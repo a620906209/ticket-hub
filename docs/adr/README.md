@@ -38,7 +38,7 @@
 | [0005](0005-seat-map-client-side-draft.md) | 前端先編輯草稿，再一次儲存 | `seat-map-editing` | 待確認 |
 | [0006](0006-seat-map-edit-limits.md) | 座位圖編輯沿用 10 MB 上限、不另設頻率限制 | `seat-map-editing` | 待確認 |
 | [0007](0007-row-lock-by-order-items.md) | 「有訂單」以訂單明細判斷，含已取消的訂單 | `seat-map-row-correction` | 待確認 |
-| [0008](0008-row-correction-nowait-event-lock.md) | 改排以活動列鎖與下單互斥，取不到就立即拒絕 | `seat-map-row-correction` | 待確認 |
+| [0008](0008-row-correction-nowait-event-lock.md) | 改排以活動列鎖與下單互斥，取不到就立即拒絕 | `seat-map-row-correction` | 已確認 |
 | [0009](0009-row-change-merged-records.md) | 改排紀錄依「同分區、同前後排」合併 | `seat-map-row-correction` | 待確認 |
 | [0010](0010-row-change-audit-scope.md) | 整張修改不寫紀錄，也不提供查詢畫面與清理 | `seat-map-row-correction` | 待確認 |
 | [0011](0011-allow-move-into-ordered-row.md) | 允許把座位改到另一個已有訂單的排 | `seat-map-row-correction` | 待確認 |

@@ -20,6 +20,11 @@ model: sonnet
 問題只要情境成立即為 blocking。違反下方明文「一律 blocking」的規則,其失敗情境是該規則
 要防止的結果(例如 TDD 證據無效時,測試可能在實作錯誤時仍通過),不因此放寬。
 
+例外:邊界案例(只在少見輸入、時序或故障下才發生,正常流程不受影響)若已在該 change 的 `design.md`
+「Risks / Trade-offs」寫明什麼情況會發生、會有什麼結果、為什麼接受,且不影響金流、超賣、權限或個資,
+不列為 blocking(`docs/2026-12-31-design-principles.md` P9)。提出這類 issue 前先讀該小節;實作的實際
+影響超出備註所寫的範圍時,仍為 blocking。本例外不適用於下方明文「一律 blocking」的規則。
+
 ## 審查流程
 
 開始前用 `Read` 讀取 `CLAUDE.md` 與符合變更路徑的 `.claude/rules/*.md`（`.cs`／`.csproj` 讀

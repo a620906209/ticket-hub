@@ -15,6 +15,8 @@
 
 **在 worktree 或 subagent 中工作，或只用 shell 指令改檔時，rules 可能沒有自動載入：動工或審查前自行用 Read 讀取符合的檔案。**
 
+**規則與 spec 沒有寫明，且有兩個以上可行方案時，先載入 `design-principles` skill 再選擇或詢問使用者。**
+
 ## 不可跨越的停點
 
 以下規則不因 skill 沒有載入而失效：
