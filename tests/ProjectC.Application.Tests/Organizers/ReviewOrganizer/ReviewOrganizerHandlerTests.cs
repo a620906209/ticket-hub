@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using ProjectC.Application.Common;
 using ProjectC.Application.Organizers.ReviewOrganizer;
 using ProjectC.Application.Tests.TestSupport;
@@ -108,5 +109,39 @@ public class ReviewOrganizerHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error!.Type.Should().Be(ErrorType.NotFound);
+    }
+
+    // ORG-REVIEW-007、ORG-REVIEW-008
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReviewAsync_WhenSaveHitsConcurrencyConflict_ReturnsConflict(bool isApprove)
+    {
+        var organizer = SeedOrganizer(OrganizerStatus.Pending);
+        _dbContext.ExceptionToThrowOnNextSaveChanges = new DbUpdateConcurrencyException("並發衝突");
+
+        var result = isApprove
+            ? await _handler.ApproveAsync(organizer.Id, Guid.NewGuid(), CancellationToken.None)
+            : await _handler.RejectAsync(organizer.Id, Guid.NewGuid(), CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error!.Type.Should().Be(ErrorType.Conflict);
+        result.Error.Message.Should().Be("這筆主辦方資料剛被其他操作更新，請重新整理後確認最新狀態。");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReviewAsync_WhenSaveFailsForOtherReason_PropagatesException(bool isApprove)
+    {
+        var organizer = SeedOrganizer(OrganizerStatus.Pending);
+        var failure = new DbUpdateException("寫入失敗");
+        _dbContext.ExceptionToThrowOnNextSaveChanges = failure;
+
+        Func<Task> act = () => isApprove
+            ? _handler.ApproveAsync(organizer.Id, Guid.NewGuid(), CancellationToken.None)
+            : _handler.RejectAsync(organizer.Id, Guid.NewGuid(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DbUpdateException>()).Which.Should().BeSameAs(failure);
     }
 }

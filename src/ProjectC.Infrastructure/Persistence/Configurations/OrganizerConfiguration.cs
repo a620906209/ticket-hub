@@ -29,5 +29,8 @@ public class OrganizerConfiguration : IEntityTypeConfiguration<Organizer>
             .WithMany()
             .HasForeignKey(o => o.ReviewedByMemberId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // 審核與停權是先讀後寫，靠 xmin 讓後寫入者衝突，避免覆蓋先完成的結果（organizer-review-concurrency design.md 決策 1）。
+        builder.Property<uint>("xmin").HasColumnName("xmin").IsRowVersion();
     }
 }
