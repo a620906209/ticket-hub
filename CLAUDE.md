@@ -392,7 +392,7 @@
 
 適用範圍：訊息開頭是 [remote]，或任務來自 Remote Control。我在終端機直接操作、且訊息沒有 [remote] 前綴時不受此限。
 
-- 子代理一律前景執行，不用背景模式；執行順序仍依「開發流程總覽」（例如第 6 步依序跑，不平行）。
+- 子代理一律前景執行：Agent 工具的 `run_in_background` 必須為 false，不得省略或設為 true；執行順序仍依「開發流程總覽」（例如第 6 步依序跑，不平行）。
 - 使用 `apply-in-pane`、`cross-review` 等把工作交給其他 herdr pane 或 Devin 時，主 session 須持續確認 `agent_status` 並等到收回結果，才結束這一輪。
 - 只在以下情況結束這一輪：整件任務完成、到了流程中需要我審查或決定的停點（例如第 3 步兩個審查都 PASS 後）、或遇到 blocking 需要我處理。
 - 最後一則訊息完整回報：做了什麼、各審查的 verdict、commit hash（如果有）、下一步需要我決定什麼。
