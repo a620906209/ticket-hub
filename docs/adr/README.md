@@ -83,3 +83,4 @@
 | [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 已確認 |
 | [0051](0051-organizer-review-conflict-message.md) | 主辦方審核衝突的回應內容 | `organizer-review-concurrency` | 已確認 |
 | [0052](0052-organizer-review-conflict-logging.md) | 主辦方審核衝突不另外記錄日誌 | `organizer-review-concurrency` | 已確認 |
+| [0053](0053-join-queue-above-loading-mask.md) | 重新查詢期間讓加入排隊區塊與頂端訊息疊在載入遮罩之上 | 無（輕量流程） | 待確認 |

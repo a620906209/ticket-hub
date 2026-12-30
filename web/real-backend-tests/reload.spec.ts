@@ -26,7 +26,7 @@ import {
   readQueueStatus,
   readServerTime,
   selectSeat,
-  submitJoinByKeyboard,
+  submitJoin,
   waitForPageToSettle,
   waitUntilAdmitted,
   type ReloadScenario,
@@ -134,7 +134,7 @@ async function joinAndExpectSalesClosed({ page, event, salesEndAt }: ReloadScena
   }
   const { pathname } = joinRequest(event)
   const response = page.waitForResponse((candidate) => candidate.request().method() === 'POST' && pathname.test(new URL(candidate.url()).pathname))
-  await submitJoinByKeyboard(page)
+  await submitJoin(page)
   expect((await response).status(), '加入排隊的回應').toBe(409)
   expect((await (await response).json()).title).toBe('SalesClosed')
   await expect(page.getByText('本活動已停售').first()).toBeVisible()
@@ -174,7 +174,7 @@ test('RBT-RELOAD-003 訊息移回結帳列（BW-ORDER-UNKNOWN-027）', async ({ 
 /** 送出加入排隊，後端已受理但回應扣住。 */
 async function holdJoinResponse({ page, event }: ReloadScenario): Promise<HeldResponse> {
   const join = await holdResponse(page, joinRequest(event))
-  await submitJoinByKeyboard(page)
+  await submitJoin(page)
   expect((await join.waitForBackend()).status, '後端受理加入排隊').toBe(201)
   return join
 }

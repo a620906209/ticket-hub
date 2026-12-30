@@ -189,7 +189,7 @@
      ```
   4. 對待付款訂單的「確認付款」與「取消訂單」重複步驟 2、3（這兩項約 120 秒後、重新查詢結束才有訊息）。重新整理後的狀態應與資料庫一致；已付款的訂單票券張數等於購買張數，沒有重複出票。
   - 2026-12-30 完成：`bash scripts/run-real-backend-tests.sh timeout`（`RBT-TIMEOUT-001／002`、`RBT-CONSIST-001／002`）與 `bash scripts/run-real-backend-tests.sh reload`（`RBT-RELOAD-001～004`，即 `BW-ORDER-UNKNOWN-025～028`）。取消訂單由訂單詳情頁操作（「我的訂單」列表沒有取消按鈕）。出票數以資料庫的 `Tickets` 實際列數核對。
-  - 未涵蓋：下單與取消的「實際已生效」「實際未生效」沒有各自的固定情境，只驗證恢復後畫面與資料庫一致（付款兩種結果各有固定情境）。`reload` 組因重新查詢的遮罩擋住滑鼠，以鍵盤與程式觸發「加入排隊」與訊息關閉鈕，見 `docs/todo/2026-12-30-reload-mask-blocks-actions-todo.md`。
+  - 未涵蓋：下單與取消的「實際已生效」「實際未生效」沒有各自的固定情境，只驗證恢復後畫面與資料庫一致（付款兩種結果各有固定情境）。`reload` 組當時因遮罩擋住滑鼠，以鍵盤與程式觸發「加入排隊」與訊息關閉鈕；2026-12-31 修正後已改為滑鼠點擊，見 `docs/adr/0053-join-queue-above-loading-mask.md`。
 - [x] 閘道逾時（504）：以正式的 nginx 映像轉送到開發環境的 `api`。2026-12-26 已確認暫停 `api` 時，經這個 nginx 的寫入請求 60 秒後得到 504；瀏覽器畫面尚未驗證。
   1. 建置並啟動（Git Bash 須先執行 `export MSYS_NO_PATHCONV=1`）：
      ```bash
