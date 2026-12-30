@@ -69,6 +69,23 @@ public class CaptchaImageGeneratorTests
         hasNonBackgroundPixel.Should().BeTrue("字型載入失敗時只會產出純背景色的空白圖片");
     }
 
+    // CAPTCHA-GEN-003：干擾線兩端點相同時繪圖套件會拋出例外。隨機重現的機率約 1/1600，
+    // 因此以固定回傳最小值或最大值的亂數，讓「兩端點選到同一點」必定發生（ADR 0046）。
+    // 角落沒有文字，像素變色代表干擾線確實畫出，跳過干擾線的做法無法通過。
+    [Theory]
+    [InlineData(false, 0, 0)]
+    [InlineData(true, 158, 59)]
+    public void Generate_WhenNoisePositionsAreExtreme_DrawsNoiseLinesWithoutThrowing(
+        bool returnsMaximum, int noisePixelX, int noisePixelY)
+    {
+        var generator = new CaptchaImageGenerator(new ExtremeValueRandom(returnsMaximum));
+
+        var result = generator.Generate();
+
+        using var image = Image.Load<Rgba32>(result.ImageBytes);
+        image[noisePixelX, noisePixelY].Should().NotBe(new Rgba32(255, 255, 255), "干擾線必須畫在這個位置");
+    }
+
     // 驗證碼答案是防機器人安全邊界的核心秘密，MUST 使用密碼學安全亂數（RandomNumberGenerator），
     // 不得使用一般用途 PRNG（Random.Shared）——後者是可預測的演算法（.NET 目前為 xoshiro256**），
     // 若答案產生器的內部狀態被推測，會降低猜測驗證碼答案的成本。這條規則只限「答案內容」：
@@ -110,5 +127,12 @@ public class CaptchaImageGeneratorTests
         var testsRootDir = Path.GetDirectoryName(testProjectDir)!;
         var srcRootDir = Path.Combine(Path.GetDirectoryName(testsRootDir)!, "src");
         return Path.GetFullPath(Path.Combine(srcRootDir, "ProjectC.Infrastructure", "Captcha", "CaptchaImageGenerator.cs"));
+    }
+
+    private sealed class ExtremeValueRandom(bool returnsMaximum) : Random
+    {
+        public override int Next(int maxValue) => Next(0, maxValue);
+
+        public override int Next(int minValue, int maxValue) => returnsMaximum ? maxValue - 1 : minValue;
     }
 }

@@ -1,6 +1,6 @@
 # 0046 以建構子傳入干擾線的亂數來源
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-30）
 - 日期：2026-12-30
 - 來源：change `captcha-noise-line-distinct-endpoints`
 
