@@ -79,5 +79,5 @@
 | [0046](0046-captcha-noise-random-injection.md) | 以建構子傳入干擾線的亂數來源 | `captcha-noise-line-distinct-endpoints` | 已確認 |
 | [0047](0047-review-loop-design.md) | 審查迴圈的設計理由 | 無（流程規則） | 既有規則 |
 | [0048](0048-test-evidence-and-worktree-isolation.md) | 測試證據與 worktree 隔離的理由 | 無（流程規則） | 既有規則 |
-| [0049](0049-small-change-flow.md) | 小改動流程的門檻與瀏覽器驗證退回規則 | 無（流程規則） | 待確認 |
-| [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 待確認 |
+| [0049](0049-small-change-flow.md) | 小改動流程的門檻與瀏覽器驗證退回規則 | 無（流程規則） | 已確認 |
+| [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 已確認 |
