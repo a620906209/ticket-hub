@@ -135,7 +135,7 @@
 
 ## 結果不明訊息（unknown-result-message-polish 審查提出）
 
-- [ ] 後台主辦方審核清單 `AdminOrganizersPage.vue` 的 `loadPending` 沒有請求序號，較早的回應晚到時會蓋掉較新的清單（讀碼推論、既有行為）。
+- [x] 後台主辦方審核清單 `AdminOrganizersPage.vue` 的 `loadPending` 沒有請求序號，較早的回應晚到時會蓋掉較新的清單（讀碼推論、既有行為）。（2026-12-31 完成，`fix/admin-organizers-stale-list`）
 - [ ] 補測試：`EventDetailPage.vue` 中 `resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`，刪掉後測試仍全部通過（對抗式審查以 mutation 證實）。前者另須在規格寫明：緊接的查詢失敗、較晚的載入才查得已加入時是否解除。
 
 ## 登入狀態延續（auth-session-continuity 提出）
