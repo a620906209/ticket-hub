@@ -175,9 +175,9 @@
 
 ## 真實測試
 
-自動化測試以假回應涵蓋以下情境；以真實後端跑完整流程須登入買家與後台帳號，並在請求途中暫停後端，目前未自動化，須人工執行。登入的圖形驗證碼可照常輸入，或在本機 `docker-compose.override.yml` 的 `api.environment` 設定 `Captcha__VerificationMode: AcceptAny` 後重建 `api` 容器（只寫在 `.env` 不會生效；Production 禁止）。
+以下情境原本只有假回應的自動化測試。前四項自 2026-12-30 起由 `real-backend-timeout-tests` 以拋棄式的真實後端與瀏覽器驗證（`bash scripts/run-real-backend-tests.sh [timeout|gateway|reload|poster]`，不帶參數為全部；不進 CI，前置需求見 README），各項下方寫明未涵蓋的部分。項目中的步驟保留供手動重現；手動時登入的圖形驗證碼可照常輸入，或在本機 `docker-compose.override.yml` 的 `api.environment` 設定 `Captcha__VerificationMode: AcceptAny` 後重建 `api` 容器（只寫在 `.env` 不會生效；Production 禁止）。
 
-- [ ] 下單、付款、取消結果不明（逾時）。執行時一併確認 `BW-ORDER-UNKNOWN-025`～`028` 與付款以外的取消訂單路徑，這兩項目前只有元件測試、未在瀏覽器驗證。
+- [x] 下單、付款、取消結果不明（逾時）。執行時一併確認 `BW-ORDER-UNKNOWN-025`～`028` 與付款以外的取消訂單路徑，這兩項目前只有元件測試、未在瀏覽器驗證。
   1. 啟動全部服務，以買家帳號登入，開啟販售中的活動並選好座位，停在確認步驟。
   2. 執行 `docker compose pause api`，按「確認訂單」。按鈕維持處理中約 90 秒，接著回到選位步驟，立即顯示「未收到下單結果，訂單可能已成立…」，不可顯示為失敗；重新載入最多再 30 秒，合計約 120 秒後訊息仍應保留。載入結束之前不要恢復 `api`，否則付款與取消可能在重新查詢時就得到實際結果，測不到這個情況。
   3. 看到訊息後執行 `docker compose unpause api`，到「我的訂單」查看，並查詢最近的訂單、狀態與票券張數，兩邊應一致（訂單可能成立，也可能沒有）。`Status` 為 0＝待付款、1＝已付款、2＝已取消；「已過期」只在讀取時推導，逾期未清理的訂單在資料庫仍為 0：
@@ -185,7 +185,9 @@
      echo 'select o."Id", o."CreatedAtUtc", o."Status", count(t."Id") as tickets from "Orders" o left join "OrderItems" i on i."OrderId" = o."Id" left join "Tickets" t on t."OrderItemId" = i."Id" group by o."Id" order by o."CreatedAtUtc" desc limit 5;' | docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
      ```
   4. 對待付款訂單的「確認付款」與「取消訂單」重複步驟 2、3（這兩項約 120 秒後、重新查詢結束才有訊息）。重新整理後的狀態應與資料庫一致；已付款的訂單票券張數等於購買張數，沒有重複出票。
-- [ ] 閘道逾時（504）：以正式的 nginx 映像轉送到開發環境的 `api`。2026-12-26 已確認暫停 `api` 時，經這個 nginx 的寫入請求 60 秒後得到 504；瀏覽器畫面尚未驗證。
+  - 2026-12-30 完成：`bash scripts/run-real-backend-tests.sh timeout`（`RBT-TIMEOUT-001／002`、`RBT-CONSIST-001／002`）與 `bash scripts/run-real-backend-tests.sh reload`（`RBT-RELOAD-001～004`，即 `BW-ORDER-UNKNOWN-025～028`）。取消訂單由訂單詳情頁操作（「我的訂單」列表沒有取消按鈕）。出票數以資料庫的 `Tickets` 實際列數核對。
+  - 未涵蓋：下單與取消的「實際已生效」「實際未生效」沒有各自的固定情境，只驗證恢復後畫面與資料庫一致（付款兩種結果各有固定情境）。`reload` 組因重新查詢的遮罩擋住滑鼠，以鍵盤與程式觸發「加入排隊」與訊息關閉鈕，見 `docs/todo/2026-12-30-reload-mask-blocks-actions-todo.md`。
+- [x] 閘道逾時（504）：以正式的 nginx 映像轉送到開發環境的 `api`。2026-12-26 已確認暫停 `api` 時，經這個 nginx 的寫入請求 60 秒後得到 504；瀏覽器畫面尚未驗證。
   1. 建置並啟動（Git Bash 須先執行 `export MSYS_NO_PATHCONV=1`）：
      ```bash
      docker build -f deploy/web.Dockerfile --build-context deploy=deploy -t projectc-verify/web:test web
@@ -193,7 +195,12 @@
      ```
   2. 開啟 `http://localhost:15180`，重複上一項的步驟。寫入約 60 秒後得到 504：下單立即顯示與逾時相同的訊息，付款與取消則在重新查詢結束後（合計約 90 秒內）顯示。
   3. 結束後執行 `docker stop projectc-gateway-check`，並確認 `api` 已恢復。
-- [ ] 核銷、登入、註冊、實名登記、申請主辦方、切換主辦方、審核主辦方、建立場館／座位圖／活動／票種：各自在送出前暫停 `api`，約 90 秒後（會先重新查詢的頁面最多再加 30 秒）確認顯示「未收到…結果」的專屬訊息，看到訊息後才恢復，再依訊息的指示確認實際結果。
-- [ ] 海報下架：以真實平台管理員登入，在「海報管理」下架與恢復一張海報，確認買家端約 30 秒內跟著隱藏與重現（先前只以模擬登入與回應驗證）。
+  - 2026-12-30 完成：`bash scripts/run-real-backend-tests.sh gateway`（`RBT-GATEWAY-001／002／003`），下單、付款、取消各驗證瀏覽器畫面與恢復後的訂單、出票數。以正式的 nginx 映像轉送到拋棄式環境的 `api`，不是開發環境。
+- [x] 核銷、登入、註冊、實名登記、申請主辦方、切換主辦方、審核主辦方、建立場館／座位圖／活動／票種：各自在送出前暫停 `api`，約 90 秒後（會先重新查詢的頁面最多再加 30 秒）確認顯示「未收到…結果」的專屬訊息，看到訊息後才恢復，再依訊息的指示確認實際結果。
+  - 2026-12-30 完成：`bash scripts/run-real-backend-tests.sh timeout`（`RBT-TIMEOUT-003／004／005`），11 項操作各驗證逾時訊息、恢復後與後端一致，以及請求沒有送達後端時可再執行一次。
+  - 未涵蓋：審核主辦方只驗證核准，駁回與停權未驗證；建立場館後第二段建立座位圖失敗；核銷以手動輸入 Ticket ID，相機掃描未驗證。
+- [x] 海報下架：以真實平台管理員登入，在「海報管理」下架與恢復一張海報，確認買家端約 30 秒內跟著隱藏與重現（先前只以模擬登入與回應驗證）。
+  - 2026-12-30 完成：`bash scripts/run-real-backend-tests.sh poster`（`RBT-POSTER-001／002`）。以真實平台管理員在「海報管理」下架與恢復，未登入的活動列表與活動詳情各自在 35 秒內跟著隱藏與重現，另一張對照海報全程顯示。
+  - 未涵蓋：下架／恢復請求本身結果不明、下架後圖檔網址回應 404、外站海報下載。
 - [x] 外站海報在 Safari 不送出來源網址：以真實 iPhone 或 Mac 的 Safari 開啟有外站海報的活動列表、活動詳情與海報管理頁，從圖床的存取記錄確認請求沒有 `Referer`（站台與圖床都須為 HTTPS，否則本來就不會送出）。`src` 與 `referrerpolicy` 的順序已修正並有單元測試，修正後的頁面尚未以 Safari 核對。
   - 不再適用（2026-12-29，poster-rehosting）：瀏覽器只向本站讀圖，不再對圖床發出請求。

@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "test:bundle": "BUNDLE_REPORT=1 vite build && vitest run --config vitest.bundle.config.ts",
     "test:browser": "playwright test",
+    "test:real-backend": "playwright test --config playwright.real-backend.config.ts",
     "generate:api-types": "openapi-typescript http://api:8080/openapi/v1.json -o src/types/api.generated.ts"
   },
   "dependencies": {

@@ -22,7 +22,7 @@ compose 專案名固定為 `projectc-real-backend`，檔案為 `deploy/docker-co
 1. 檢查組別、Docker、`web/node_modules` 與 Chromium。缺少時說明安裝指令並失敗，不自動安裝。
 2. 取得執行鎖：以 `docker container create --pull never --name projectc-real-backend-lock redis:7-alpine` 建立一個不啟動的容器。同名時 Docker 會拒絕，所以同時啟動的兩次只有一次成功，即使先到的還在建置映像、尚無其他資源。建立失敗就拒絕執行，並分辨是同名還是其他原因（例如缺少映像）。鎖不帶 compose 專案標籤，不會被 `--remove-orphans` 提早移除。
 3. 取得鎖之後，以 compose 專案標籤查詢容器、網路、資料卷，有任何一個就拒絕；查詢本身失敗也拒絕。這兩種情況只移除自己剛建立的鎖，不執行 `unpause`、`down`。
-4. 通過後才啟用環境清除，避免清掉別次執行的環境。EXIT、INT、TERM 都執行：`unpause`（沒有暫停時忽略錯誤）→ `down -v --remove-orphans` → 刪除測試產物目錄 → 最後才移除鎖（`docker container rm -v`，以建立時取得的容器 ID 指定）。`down` 失敗時保留鎖並顯示清除方式；產物目錄刪除失敗同樣視為清除失敗。
+4. 通過後才啟用環境清除，避免清掉別次執行的環境。EXIT、INT、TERM 都執行：`unpause`（沒有暫停時忽略錯誤）→ `down -v --remove-orphans` → 刪除測試產物目錄 → 最後才移除鎖（`docker container rm -v`，以建立時取得的容器 ID 指定）。`down` 失敗時重做一次，仍失敗才保留鎖並顯示清除方式；產物目錄刪除失敗同樣視為清除失敗。重做的原因：Windows 的 `docker` 是原生程式，清除中再按一次 Ctrl+C 仍會收到，bash 忽略訊號擋不住（按第三次仍可能殘留）。
 5. 建置三個映像、套用 migration、啟動、等待就緒（上限 120 秒）。就緒檢查直接對 `api` 的 `127.0.0.1` 埠請求 `/health/ready`，不可經 `web`：`web` 只代理 `/api/`，其他路徑會回首頁的 200，後端沒有就緒也會通過。之後再各經 `web`、`web-direct` 請求 `/api/events`，確認回 200 且內容類型是 JSON。
 6. 執行 Playwright。任何一步失敗、收到中斷或清除失敗，結束碼都非 0；清除成功不會蓋掉先前的失敗。失敗時輸出是哪一步。
 
@@ -51,7 +51,7 @@ compose 專案名固定為 `projectc-real-backend`，檔案為 `deploy/docker-co
 測試放在 `web/real-backend-tests/`，有自己的 Playwright 設定：`workers: 1`、`retries: 0`、`forbidOnly: true`、關閉 trace／影片／截圖（會含 Token）。
 
 - 站台位址由執行腳本以環境變數傳入；缺少或主機不是 `127.0.0.1` 時設定檔直接丟錯（RBT-ENV-002）。
-- 測試失敗時，Playwright 預設另寫 `error-context.md`，內含頁面快照，密碼欄的值也在裡面。防護有兩層：設定檔設定 `process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'`，不擷取頁面層級的快照；locator 斷言失敗時附帶的快照不受此變數影響，所以 `outputDir` 固定為 `web/node_modules/.tmp/real-backend-test-results`，由執行腳本在結束時整個刪除（決策 1 步驟 4）。需要的失敗資訊都在 `list` 的輸出。
+- 測試失敗時，Playwright 預設另寫 `error-context.md`，內含頁面快照，密碼欄的值也在裡面。防護有兩層：設定檔設定 `process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'`，不擷取測試失敗後另外產生的頁面快照；locator 斷言與 `toHaveTitle` 等頁面 matcher 失敗時自帶的快照不受此變數影響（`toHaveTitle` 的快照涵蓋整頁，會含密碼欄的值），只能靠刪除產物目錄防護，所以 `outputDir` 固定為 `web/node_modules/.tmp/real-backend-test-results`，由執行腳本在結束時整個刪除（決策 1 步驟 4）。需要的失敗資訊都在 `list` 的輸出。
 - 不對密碼欄做值的斷言，失敗訊息會印出實際值。
 - 自訂 reporter 只做一件事：有測試被略過，或執行數為 0 時讓結果失敗（RBT-RUN-003）。逐項成敗用內建 `list`。
 - vitest 的 `exclude` 與 `tsconfig.browser.json` 的 `include` 加入新目錄。
@@ -178,7 +178,7 @@ compose 專案名固定為 `projectc-real-backend`，檔案為 `deploy/docker-co
 
 ### 9. 測試資料與登入
 
-帳號、主辦方、場館、活動經真實 API 建立，密碼每次隨機產生，只存在記憶體（例外有二：task 2.3 的遮蔽驗證，值暫存於系統暫存目錄，比對後立即刪除；locator 斷言失敗時 Playwright 寫入產物目錄的快照，結束時刪除）。斷言與錯誤訊息不輸出請求本文與 Token。Playwright 的填入動作失敗時會把填入值寫進錯誤，所以密碼欄一律經共用函式填入，失敗時改丟不含值的錯誤。只有「登入」「註冊」與海報組的管理員使用登入表單；其他由 API 取得登入狀態後放進瀏覽器，因為登入不是該項的測試對象。
+帳號、主辦方、場館、活動經真實 API 建立，密碼每次隨機產生，只存在記憶體（例外有二：task 2.3 的遮蔽驗證，值暫存於系統暫存目錄，比對後立即刪除；locator 斷言或頁面 matcher 失敗時 Playwright 寫入產物目錄的快照，結束時刪除）。斷言與錯誤訊息不輸出請求本文與 Token。Playwright 的填入動作失敗時會把填入值寫進錯誤，所以密碼欄一律經共用函式填入，失敗時改丟不含值的錯誤。只有「登入」「註冊」與海報組的管理員使用登入表單；其他由 API 取得登入狀態後放進瀏覽器，因為登入不是該項的測試對象。
 
 ### 10. 驗證方式與測試種類
 
