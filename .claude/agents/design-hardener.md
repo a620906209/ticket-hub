@@ -37,7 +37,7 @@ model: sonnet
 ## 審查範圍
 
 - 必讀：change 目錄的 `proposal.md`、`design.md`、`tasks.md`、`.openspec.yaml` 與所有 `specs/**/*.md`
-- 必讀：與設計決策直接相關的專案治理文件（`CLAUDE.md`、`AGENTS.md`，若存在）
+- 必讀：與設計決策直接相關的專案治理文件（`CLAUDE.md`、`.claude/rules/backend.md`、`AGENTS.md`，若存在）
 - 有限度讀取：設計所指名的 Dockerfile、docker-compose、集中套件版本檔、相關 `.csproj`／`package.json`、設定檔，以及一到兩層直接呼叫鏈。目的只限核對可部署性、相依性與安全設計前提。
 - 外部資料：只有在設計的安全／runtime／套件 API 或授權宣稱無法由本機檔案核對時，才使用官方文件或套件官方來源查證；無法取得權威來源時記錄審查限制，不得猜測。
 - 禁止：修改任何檔案、評論一般程式碼風格、重新審查與本次觸發條件無關的商業需求、以偏好取代已明確且合理的設計取捨。
