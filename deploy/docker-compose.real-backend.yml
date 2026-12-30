@@ -1,0 +1,99 @@
+# 真實後端瀏覽器測試專用（scripts/run-real-backend-tests.sh 使用，見 real-backend-timeout-tests design.md 決策 1～3）。
+# 不共用開發環境 projectc_default 網路、資料卷與固定 port，也不掛載原始碼。
+# 變數一律用 ${VAR:-}：清理指令要能在沒有任何相關環境變數的新終端機執行，${VAR:?} 會讓 down 在解析階段就失敗。
+name: projectc-real-backend
+
+services:
+  db:
+    image: postgres:16-alpine
+    # 只用本機已有的映像，缺少時直接失敗，不在測試途中下載。
+    pull_policy: never
+    environment:
+      POSTGRES_USER: ${REAL_BACKEND_POSTGRES_USER:-}
+      POSTGRES_PASSWORD: ${REAL_BACKEND_POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${REAL_BACKEND_POSTGRES_DB:-}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${REAL_BACKEND_POSTGRES_USER:-} -d ${REAL_BACKEND_POSTGRES_DB:-}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    pull_policy: never
+
+  migrator:
+    image: projectc-real-backend/migrator:test
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+      target: migrator
+    profiles: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["--connection", "Host=db;Port=5432;Database=${REAL_BACKEND_POSTGRES_DB:-};Username=${REAL_BACKEND_POSTGRES_USER:-};Password=${REAL_BACKEND_POSTGRES_PASSWORD:-}"]
+
+  api:
+    image: projectc-real-backend/api:test
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+      target: runtime
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      # Production 會拒絕固定通過的驗證碼，Development 會啟用示範資料種子。
+      ASPNETCORE_ENVIRONMENT: Staging
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${REAL_BACKEND_POSTGRES_DB:-};Username=${REAL_BACKEND_POSTGRES_USER:-};Password=${REAL_BACKEND_POSTGRES_PASSWORD:-}"
+      ConnectionStrings__Redis: "redis:6379"
+      Jwt__Issuer: real-backend-issuer
+      Jwt__Audience: real-backend-audience
+      Jwt__SigningKey: ${REAL_BACKEND_JWT_SIGNING_KEY:-}
+      TicketSigning__SigningKey: ${REAL_BACKEND_TICKET_SIGNING_KEY:-}
+      AdminBootstrap__Email: ${REAL_BACKEND_ADMIN_EMAIL:-}
+      AdminBootstrap__Password: ${REAL_BACKEND_ADMIN_PASSWORD:-}
+      Captcha__VerificationMode: AcceptAny
+      # 入場有效期限須長於前端寫入逾時（90 秒以下的查詢情境）又短到能等到到期；上限 2 人讓排隊可以被塞滿。
+      PurchaseQueue__AdmissionTtlSeconds: "40"
+      PurchaseQueue__MaxConcurrentAdmittedBuyers: "2"
+      PurchaseQueue__PollingIntervalSeconds: "1"
+      # 所有測試來自同一位址，任何一項限流都會讓測試互相干擾。
+      RateLimiting__PermitLimit: "100000"
+      LoginRateLimiting__PermitLimit: "100000"
+      PasswordResetRateLimiting__PermitLimit: "100000"
+      CaptchaRateLimiting__PermitLimit: "100000"
+      PublicReadRateLimiting__PermitLimit: "100000"
+      SeatMapRateLimiting__PermitLimit: "100000"
+      CreateEventRateLimiting__PermitLimit: "100000"
+      PosterImageRateLimiting__PermitLimit: "100000"
+    ports:
+      - "127.0.0.1::8080"
+
+  web:
+    image: projectc-real-backend/web:test
+    build:
+      context: ../web
+      dockerfile: ../deploy/web.Dockerfile
+      additional_contexts:
+        deploy: .
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "127.0.0.1::8080"
+
+  # 與 web 同一映像，只把代理等待時間拉長，讓瀏覽器端自己的逾時先發生。
+  web-direct:
+    image: projectc-real-backend/web:test
+    pull_policy: never
+    depends_on:
+      api:
+        condition: service_started
+    volumes:
+      - ./nginx/real-backend-direct.conf:/etc/nginx/conf.d/real-backend-direct.conf:ro
+    ports:
+      - "127.0.0.1::8080"

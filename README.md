@@ -197,6 +197,39 @@ docker compose exec web npm run test
 
 GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 push 到 master 與 PR 時自動執行同一組後端測試，以及前端 lint、Vitest、build、版面測試。
 
+#### 真實後端瀏覽器測試（不進 CI，需手動執行）
+
+用真實的後端、資料庫、Redis、nginx 與瀏覽器，確認「寫入結果不明」（前端逾時、閘道 504、連線中斷）時畫面顯示的訊息與後端實際狀態相符，以及海報下架與恢復在買家端生效。腳本另外建立一套用完即刪的 Compose 環境（專案名 `projectc-real-backend`，不掛載原始碼、不使用開發資料庫），測試期間會暫停其中的後端。
+
+```bash
+# 全部四組
+bash scripts/run-real-backend-tests.sh
+
+# 只跑一組：timeout（前端逾時）、gateway（504）、reload（重新載入的時序）、poster（海報下架）
+bash scripts/run-real-backend-tests.sh poster
+```
+
+所需時間（2026-12-30 實測，映像已建置過）：全部約 12 分鐘（696～704 秒）；單組約 timeout 6 分鐘、reload 5 分鐘、gateway 2～3 分鐘、poster 1～2 分鐘。
+
+已知問題：`GET /api/captcha` 偶爾回 500（[待辦](docs/todo/2026-12-30-captcha-zero-length-line-todo.md)），測試會因此失敗；輸出是這個訊息時重跑即可。
+
+前置需求：
+
+- Docker Desktop 已啟動，在 Git Bash（或其他 bash）執行
+- 本機已有 `redis:7-alpine` 與 `postgres:16-alpine` 映像。腳本不會下載這兩個，缺少時請自行 `docker pull`
+- `web/node_modules` 已安裝（`npm --prefix web ci`）與 Playwright 的 Chromium（`cd web && npx playwright install chromium`）
+- 第一次建置映像時會下載 [`deploy/api.Dockerfile`](deploy/api.Dockerfile)、[`deploy/web.Dockerfile`](deploy/web.Dockerfile) 指定的基底映像與 NuGet、npm 套件，需要網路，時間較長
+
+清除：正常結束、測試失敗或按 Ctrl+C 時腳本自行清除（清除中請勿連續再按；清不完時會印出清除指令）。同一時間只能有一次執行。若前次執行被強制終止（關閉終端機、關機），腳本會拒絕開始並印出清除指令；確認沒有另一次執行正在進行後，在專案根目錄執行：
+
+```bash
+docker compose -p projectc-real-backend -f deploy/docker-compose.real-backend.yml unpause api
+docker compose -p projectc-real-backend -f deploy/docker-compose.real-backend.yml --profile migrate down -v --remove-orphans
+docker container rm -v projectc-real-backend-lock
+```
+
+失敗時的頁面快照可能含測試帳號的密碼，產物目錄 `web/node_modules/.tmp/real-backend-test-results` 仍存在時請刪除。
+
 ## 6. 開發流程：Spec-First + AI 協作
 
 這個專案刻意採用**先寫規格、審查通過再實作**的流程，而非直接讓 AI 產生程式碼——目的是控制 AI 輔助開發常見的風險（規格漂移、審查盲點、樣板程式碼掩蓋邏輯錯誤）。以下是實際使用的工具與分工，不是通用的「有用 Copilot」描述。

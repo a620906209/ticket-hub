@@ -87,6 +87,7 @@ jobs:
       # --with-deps 一併安裝系統函式庫與中文字型；沒有中文字型時量到的文字寬度不準。
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser
+      - run: bash ../scripts/tests/real-backend-playwright-config.test.sh
 
   docs:
     name: Docs path references
@@ -102,3 +103,6 @@ jobs:
 
       # 回滾檢查腳本：查詢沒有完整執行時不得回報成「沒有已下架的海報」。以替代指令模擬，不需要資料庫。
       - run: bash scripts/tests/list-taken-down-posters.test.sh
+
+      # 真實後端測試腳本：沒有清乾淨或沒有完整執行不得回報成成功。以替代指令模擬，不需要 Docker 與瀏覽器。
+      - run: bash scripts/tests/run-real-backend-tests.test.sh

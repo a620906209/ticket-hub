@@ -67,3 +67,10 @@
 | [0035](0035-refresh-token-grace-reissue.md) | 寬限期內重複使用時發新的一組，並撤銷尚未使用的接替 Token | `refresh-token-grace-period` | 已確認 |
 | [0036](0036-refresh-token-grace-storage.md) | 輪替時間存在資料庫，由應用程式時鐘判斷寬限期 | `refresh-token-grace-period` | 已確認 |
 | [0037](0037-logout-revokes-successor.md) | 以已輪替的 Token 登出時，一併撤銷接替 Token | `refresh-token-grace-period` | 已確認 |
+| [0038](0038-disposable-real-backend-environment.md) | 以用完即刪的獨立環境與真實瀏覽器自動化執行逾時實測 | `real-backend-timeout-tests` | 已確認 |
+| [0039](0039-real-backend-staging-environment.md) | 實測環境以 Staging 執行並接受任意驗證碼 | `real-backend-timeout-tests` | 已確認 |
+| [0040](0040-second-nginx-for-client-timeout.md) | 以延長逾時的第二個 nginx 服務測試前端 90 秒逾時 | `real-backend-timeout-tests` | 已確認 |
+| [0041](0041-real-backend-tests-outside-ci.md) | 真實後端實測不進 CI，與既有瀏覽器測試分開 | `real-backend-timeout-tests` | 已確認 |
+| [0042](0042-hold-or-drop-real-responses.md) | 以扣住或丟棄真實回應重現重新查詢期間的時序 | `real-backend-timeout-tests` | 已確認 |
+| [0043](0043-in-site-poster-for-real-backend-test.md) | 海報實測使用站內圖片 | `real-backend-timeout-tests` | 已確認 |
+| [0044](0044-operate-under-loading-overlay.md) | 載入遮罩下以鍵盤與直接觸發操作，產品問題另立待辦 | `real-backend-timeout-tests` | 已確認 |
