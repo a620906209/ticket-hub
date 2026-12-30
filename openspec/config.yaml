@@ -66,7 +66,7 @@ operations:
         未通過或未確認時停止並回報，不得先歸檔再補審查。
       # 不自動 commit。
       - >-
-        歸檔後依 CLAUDE.md 不自動 commit，等使用者明確指示。
+        歸檔後依 CLAUDE.md 不自動 commit，等使用者明確指示（輕量流程的例外不適用於歸檔）。
       # 合併後提醒 push。
       - >-
         合併回本機 master 後移除該 change 的 worktree，並明確提醒使用者 push，不自行 push。

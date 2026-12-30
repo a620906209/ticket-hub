@@ -9,6 +9,8 @@ description: 透過 herdr 另開 pane，以 Claude Code (Opus) 或 Devin CLI 跑
 
 觸發時機：使用者要求時；或同一模型審查 2 輪仍 FAIL 時（CLAUDE.md「審查輪數上限」）。
 
+**因 2 輪 FAIL 而觸發時，模型必須不同**：先列出前兩輪每個 reviewer（含對抗式 subagent）實際用過的模型，外部 reviewer 不得使用其中任何一個；用過 Opus 就不能選 Claude Code (Opus)。選 Devin 時也要確認它實際使用的模型。沒有可用的不同模型就停下回報，不以相同模型續審。
+
 ## 前置
 
 1. `test "${HERDR_ENV:-}" = 1`，失敗就告知不在 herdr 內並停止。
@@ -32,7 +34,7 @@ description: 透過 herdr 另開 pane，以 Claude Code (Opus) 或 Devin CLI 跑
 
 問題內容：
 
-- 工具：Claude Code (Opus) ／ Devin CLI
+- 工具：Claude Code (Opus) ／ Devin CLI（因 2 輪 FAIL 觸發時，只列出模型與前兩輪不同的選項）
 - 審查對象：spec-reviewer（規格階段，PASS 後同一輪接著跑 design-hardener）／ strict-reviewer（程式碼階段）
 - change 名稱（能從對話推得就帶預設，不另問）
 - 若為重審：是否附上前輪 blocking 編號與位置

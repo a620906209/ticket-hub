@@ -300,4 +300,4 @@ docker compose exec api dotnet build
 docker compose exec api dotnet test
 ```
 
-若套用本 Skill 導致任何程式碼變更，完成後必須呼叫 `strict-reviewer` agent 審查（CLAUDE.md 明確規則：任何程式碼變更完成後必須呼叫）。若只是檢查過一遍、確認既有程式碼已經符合檢查清單、沒有任何修改，不需要重複呼叫。
+若套用本 Skill 導致任何程式碼變更，改完再呼叫 `strict-reviewer`。沒有任何修改時，也必須照常進入 CLAUDE.md「開發流程總覽」步驟 6 的審查，不得因為本 Skill 沒有改動而略過。
