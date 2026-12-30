@@ -4,6 +4,7 @@ import ElementPlus, { ElMessage } from 'element-plus'
 import AdminOrganizersPage from './AdminOrganizersPage.vue'
 import * as organizersApi from '../../api/organizers'
 import { ApiError, RequestTimeoutError } from '../../api/httpClient'
+import type { PendingOrganizer } from '../../types/apiResponses'
 
 vi.mock('../../api/organizers')
 
@@ -153,5 +154,125 @@ describe('AdminOrganizersPage 審核結果不明（api-request-timeout）', () =
       expect(warningSpy).not.toHaveBeenCalled()
       expect(organizersApi.getPendingOrganizers).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+describe('AdminOrganizersPage 清單查詢重疊', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.mocked(organizersApi.getPendingOrganizers).mockReset()
+    vi.mocked(organizersApi.approveOrganizer).mockReset()
+    vi.mocked(organizersApi.rejectOrganizer).mockReset()
+  })
+
+  // 連續核准兩筆，讓兩次重新查詢同時進行中；有傳入錯誤時，第一筆核准以該錯誤失敗。
+  async function approveBothWithOverlappingReloads(firstApprovalError?: Error) {
+    const earlierReload = createDeferred<PendingOrganizer[]>()
+    const laterReload = createDeferred<PendingOrganizer[]>()
+    const secondApproval = createDeferred<void>()
+    vi.mocked(organizersApi.getPendingOrganizers)
+      .mockResolvedValueOnce([pendingOrg, otherPendingOrg])
+      .mockReturnValueOnce(earlierReload.promise)
+      .mockReturnValueOnce(laterReload.promise)
+    vi.mocked(organizersApi.approveOrganizer)
+      .mockImplementationOnce(async () => {
+        if (firstApprovalError) throw firstApprovalError
+      })
+      .mockReturnValueOnce(secondApproval.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const approveButtons = findButtonsByText(wrapper, '核准')
+    void approveButtons[0].trigger('click')
+    void approveButtons[1].trigger('click')
+    await flushPromises()
+    secondApproval.resolve()
+    await flushPromises()
+    expect(organizersApi.getPendingOrganizers).toHaveBeenCalledTimes(3)
+    return { wrapper, earlierReload, laterReload }
+  }
+
+  it('[AWU-REVIEW-002] loadPending_WhenEarlierResponseArrivesLast_KeepsLatestList', async () => {
+    const { wrapper, earlierReload, laterReload } = await approveBothWithOverlappingReloads()
+
+    laterReload.resolve([])
+    await flushPromises()
+    earlierReload.resolve([otherPendingOrg])
+    await flushPromises()
+
+    // 第二筆已核准，不得因較早的查詢晚到而重新出現。
+    expect(wrapper.text()).not.toContain('Other Org')
+    expect(wrapper.text()).toContain('目前沒有待審核的主辦方申請。')
+  })
+
+  it('[AWU-REVIEW-002] loadPending_WhenEarlierResponseArrivesFirst_KeepsLoadingUntilLatestArrives', async () => {
+    const { wrapper, earlierReload, laterReload } = await approveBothWithOverlappingReloads()
+
+    earlierReload.resolve([otherPendingOrg])
+    await flushPromises()
+
+    expect(wrapper.find('.el-skeleton').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Other Org')
+
+    laterReload.resolve([])
+    await flushPromises()
+    expect(wrapper.find('.el-skeleton').exists()).toBe(false)
+    expect(wrapper.text()).toContain('目前沒有待審核的主辦方申請。')
+  })
+
+  it('[AWU-REVIEW-002] loadPending_WhenEarlierRequestFailsLast_DoesNotShowError', async () => {
+    const { wrapper, earlierReload, laterReload } = await approveBothWithOverlappingReloads()
+
+    laterReload.resolve([])
+    await flushPromises()
+    earlierReload.reject(new ApiError(500, { status: 500, detail: '清單查詢失敗。' }))
+    await flushPromises()
+
+    expect(wrapper.find('.el-alert').exists()).toBe(false)
+  })
+
+  it('[AWU-WRITE-UNKNOWN-005] review_WhenReloadSupersededByFailedReload_AsksToReloadPage', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning')
+    const { wrapper, earlierReload, laterReload } = await approveBothWithOverlappingReloads(
+      new RequestTimeoutError(),
+    )
+
+    earlierReload.resolve([otherPendingOrg])
+    await flushPromises()
+    // 畫面上的清單由較新的查詢決定，結果出來前不能先說「依最新清單」。
+    expect(warningSpy).not.toHaveBeenCalled()
+
+    laterReload.reject(new ApiError(500, { status: 500, detail: '清單查詢失敗。' }))
+    await flushPromises()
+    expect(warningSpy).toHaveBeenCalledExactlyOnceWith(
+      '未收到審核結果，待審核清單也更新失敗。請重新整理頁面，確認申請是否仍在清單中再決定是否重新審核。',
+    )
+    expect(wrapper.find('.el-alert').text()).toContain('清單查詢失敗。')
+  })
+
+  it('[AWU-WRITE-UNKNOWN-003] review_WhenFailedReloadSupersededBySuccessfulReload_AsksToCheckLatestList', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning')
+    const { earlierReload, laterReload } = await approveBothWithOverlappingReloads(
+      new RequestTimeoutError(),
+    )
+
+    earlierReload.reject(new ApiError(500, { status: 500, detail: '清單查詢失敗。' }))
+    await flushPromises()
+    laterReload.resolve([pendingOrg])
+    await flushPromises()
+
+    expect(warningSpy).toHaveBeenCalledExactlyOnceWith(
+      '未收到審核結果，請依最新清單確認；申請仍在清單中時可再審核一次。',
+    )
   })
 })

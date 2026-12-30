@@ -9,20 +9,32 @@ const organizers = ref<PendingOrganizer[]>([])
 const loading = ref(false)
 const error = ref('')
 const actingId = ref('')
+let latestRequestSequence = 0
+let latestLoad: Promise<boolean> = Promise.resolve(true)
 
 // 回傳清單是否已更新：審核結果不明時，提示內容取決於畫面上是不是最新清單。
-async function loadPending(): Promise<boolean> {
+async function fetchPending(): Promise<boolean> {
+  const requestSequence = ++latestRequestSequence
   loading.value = true
   error.value = ''
   try {
-    organizers.value = await getPendingOrganizers()
+    const pendingOrganizers = await getPendingOrganizers()
+    // 被較新的查詢取代時，清單是否更新成功由較新的那次決定
+    if (requestSequence !== latestRequestSequence) return latestLoad
+    organizers.value = pendingOrganizers
     return true
   } catch (loadError) {
+    if (requestSequence !== latestRequestSequence) return latestLoad
     error.value = toErrorMessage(loadError, '載入待審核主辦方清單失敗')
     return false
   } finally {
-    loading.value = false
+    if (requestSequence === latestRequestSequence) loading.value = false
   }
+}
+
+function loadPending(): Promise<boolean> {
+  latestLoad = fetchPending()
+  return latestLoad
 }
 
 onMounted(loadPending)
