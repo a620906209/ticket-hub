@@ -19,12 +19,22 @@ public sealed class CaptchaImageGenerator : ICaptchaImageGenerator
     private const int ContentLength = 4;
     private const int ImageWidth = 160;
     private const int ImageHeight = 60;
+    private const int PixelCount = ImageWidth * ImageHeight;
     private const int NoiseLineCount = 6;
 
     private readonly Font _font;
+    private readonly Random _noiseRandom;
 
     public CaptchaImageGenerator()
+        : this(Random.Shared)
     {
+    }
+
+    /// <summary>指定干擾線位置的亂數來源，讓測試能固定重現特定位置；不得用於驗證碼答案。</summary>
+    public CaptchaImageGenerator(Random noiseRandom)
+    {
+        _noiseRandom = noiseRandom;
+
         var assembly = typeof(CaptchaImageGenerator).Assembly;
         using var fontStream = assembly.GetManifestResourceStream("ProjectC.Infrastructure.Captcha.Fonts.DejaVuSans.ttf")
             ?? throw new InvalidOperationException("Embedded captcha font resource 'DejaVuSans.ttf' was not found.");
@@ -60,8 +70,7 @@ public sealed class CaptchaImageGenerator : ICaptchaImageGenerator
         {
             for (var i = 0; i < NoiseLineCount; i++)
             {
-                var start = new PointF(Random.Shared.Next(ImageWidth), Random.Shared.Next(ImageHeight));
-                var end = new PointF(Random.Shared.Next(ImageWidth), Random.Shared.Next(ImageHeight));
+                var (start, end) = PickNoiseLineEndpoints();
                 ctx.DrawLine(Color.LightGray, 1f, start, end);
             }
 
@@ -79,4 +88,16 @@ public sealed class CaptchaImageGenerator : ICaptchaImageGenerator
         image.SaveAsPng(memoryStream);
         return memoryStream.ToArray();
     }
+
+    // 起點與終點相同時 DrawLine 會拋出 ClipperException，因此終點以「起點加上 1～總數-1 的位移」選出，
+    // 兩點必定不同，且不需要重試（ADR 0045）。
+    private (PointF Start, PointF End) PickNoiseLineEndpoints()
+    {
+        var startIndex = _noiseRandom.Next(PixelCount);
+        var endOffset = _noiseRandom.Next(1, PixelCount);
+        var endIndex = (startIndex + endOffset) % PixelCount;
+        return (ToPoint(startIndex), ToPoint(endIndex));
+    }
+
+    private static PointF ToPoint(int pixelIndex) => new(pixelIndex % ImageWidth, pixelIndex / ImageWidth);
 }

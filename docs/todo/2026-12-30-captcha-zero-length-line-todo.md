@@ -1,6 +1,6 @@
 # 待辦：驗證碼偶爾產生失敗（500）
 
-- [ ] `CaptchaImageGenerator` 不再產生起點與終點相同的干擾線，並補測試
+- [x] `CaptchaImageGenerator` 不再產生起點與終點相同的干擾線，並補測試
 
 ## 現況
 
@@ -28,4 +28,4 @@ random non-zero: fail 0/100000
 - 使用者偶爾需要重新取得驗證碼。
 - `scripts/run-real-backend-tests.sh` 每次執行會取得許多次驗證碼，偶爾會因此失敗；修好前遇到 `GET /api/captcha 回應 500` 重跑即可。
 
-無對應 spec 的小型修正，須依 TDD 先補「起點與終點相同時不拋例外」的測試。
+已由 change `captcha-noise-line-distinct-endpoints` 處理：終點改從起點以外的座標中選，測試以固定的亂數重現。

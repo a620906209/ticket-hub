@@ -211,8 +211,6 @@ bash scripts/run-real-backend-tests.sh poster
 
 所需時間（2026-12-30 實測，映像已建置過）：全部約 12 分鐘（696～704 秒）；單組約 timeout 6 分鐘、reload 5 分鐘、gateway 2～3 分鐘、poster 1～2 分鐘。
 
-已知問題：`GET /api/captcha` 偶爾回 500（[待辦](docs/todo/2026-12-30-captcha-zero-length-line-todo.md)），測試會因此失敗；輸出是這個訊息時重跑即可。
-
 前置需求：
 
 - Docker Desktop 已啟動，在 Git Bash（或其他 bash）執行
