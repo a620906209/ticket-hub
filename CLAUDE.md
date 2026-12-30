@@ -7,15 +7,13 @@
 
 ---
 
-## 技術棧預設
-
-> 以下為**預設選擇**，僅在有明確理由時才切換，並須說明原因。
+## 技術棧
 
 - **後端**：C# / .NET 10（ASP.NET Core）
 - **API 路由風格**：Controller-based（MVC）；Minimal API 僅用於極簡單、無需複雜驗證的內部端點
-- **前端**：預設 **Vue 3**（Composition API + `<script setup>`）；React 僅在既有專案已採用時使用
-- **DB**：預設 **PostgreSQL**；既有專案若已使用 SQL Server 則沿用
-- **ORM**：Entity Framework Core（主力）；Dapper 僅用於效能敏感場景（須說明理由）
+- **前端**：Vue 3（Composition API + `<script setup>`）、Element Plus、Pinia
+- **DB**：PostgreSQL；快取與分散式鎖用 Redis
+- **ORM**：Entity Framework Core；目前沒有使用 Dapper，要引入須先說明效能理由
 
 ---
 
@@ -66,14 +64,11 @@
   - **純技術性、不承載業務語意的介面放 `Application/Common/Interfaces`**：例如 `IDateTimeProvider`、`IDistributedLock`、`IQueryCache`、`ICaptchaService`、`ITokenService`、`IPasswordHasher`、`IUnitOfWork`。
   - 判準：換掉這個介面的實作時，業務規則的描述需不需要跟著改？需要就放 `Domain`，不需要就放 `Application`。新增介面時在 design.md 說明歸類理由，不需另立例外。
 - 資料存取：
-  - 會員、主辦方範圍（`Member`、`RefreshToken`、`PasswordResetToken`、`Organizer`、`OrganizerMember`）沿用 `IApplicationDbContext`，Handler 可直接以 EF 查詢。這是 `membership-system` 時期依簡化條款採用的既有做法，2026-10-16 審視後決定不重構（見 `docs/archive/2026-10-16-project-review.md` 3.1）。
+  - 會員、主辦方範圍（`Member`、`RefreshToken`、`PasswordResetToken`、`Organizer`、`OrganizerMember`）沿用 `IApplicationDbContext`，Handler 可直接以 EF 查詢。這是 `membership-system` 時期採用的既有做法，2026-10-16 審視後決定不重構（見 `docs/archive/2026-10-16-project-review.md` 3.1）。
   - 其餘 Entity 一律透過 `Domain` 定義的 Repository 介面存取；**禁止再擴充 `IApplicationDbContext` 的 `DbSet`**（由 `ApplicationDbContextSurfaceTests` 強制，白名單為 2026-10-16 決議，修改需使用者核准），新增 Entity 一律走 Repository。
 - Domain Entity 內部狀態一律 `private set`，外部只能透過方法修改（Rich Domain Model，禁止 Anemic Domain Model；由 `DomainEntityEncapsulationTests` 強制 setter／欄位，集合型屬性的外部修改不在檢查範圍，仍靠 review）。
 - 跨 Entity 的判斷邏輯（需要查詢多個 Entity 或外部條件才能決定的規則）放 `Application`，單一 Entity 自己能判斷的規則放 `Domain`，不得混放。
-
-### 何時可簡化（避免過度設計）
-
-- 新專案 Entity 數量少（< 5 個）時，Application 可直接注入 `DbContext`，不必每個 Entity 都建 Repository 介面；出現重複查詢邏輯時才抽出。本專案已超過此條件，資料存取依上方「架構強制規則」。
+- Controller 只處理 HTTP 邊界（授權、輸入輸出轉換），一個 Controller 處理一個資源，業務邏輯放 Application 的 Handler。
 - Value Object、Domain Event 非必要不用，出現「同一驗證邏輯在多處重複」時才導入 Value Object。
 
 ---
@@ -82,10 +77,10 @@
 
 - 禁止在未確認 spec 對應關係的情況下開始實作
 - 禁止繞過 EF Core 直接寫原生 SQL / raw ADO.NET query（除非有明確說明理由，例如效能考量下改用 Dapper）
-- 禁止在前端直接使用 `innerHTML` 渲染未經處理的使用者輸入
+- 禁止在前端用 `v-html` 或 `innerHTML` 渲染未消毒的使用者輸入
 - 禁止在 Acceptance Criteria 未對應測試任務的情況下開始實作
-- 禁止使用 `async void`（事件處理常式除外）
-- 禁止吞掉例外（空的 `catch` 或僅 log 後不處理而導致靜默失敗）
+- 禁止使用 `async void`
+- 禁止吞掉例外（空的 `catch`，或僅 log 後不處理而導致靜默失敗）；捕捉後必須處理、重拋或明確記錄理由
 
 ---
 
@@ -95,22 +90,22 @@
 
 ### 觸發條件清單
 
-- 接受外部輸入（表單、API 參數、URL query）
-- 資料庫讀寫操作
-- 身份驗證 / 授權邏輯
+- 認證、授權或資料範圍（誰能看到、修改哪些資料）
+- 金流：付款、退款、金額計算
 - 檔案上傳或處理
-- 呼叫外部 API / Webhook
+- 接收 Webhook 或呼叫外部 API
+- 新增 API 端點，或把既有端點改成匿名可用
 
 ### 安全確認問題（觸發後必答）
 
 #### 輸入驗證
 
-- 外部輸入有沒有經過 Validation？在哪一層？（建議使用 FluentValidation 或 DataAnnotations）
+- 外部輸入有沒有經過 Validation？在哪一層？（本專案使用 FluentValidation）
 - 有沒有直接拼接進 SQL 或 shell 指令？
 
 #### 資料庫
 
-- 是否使用 EF Core 或 Dapper 參數化查詢？（禁止使用 raw ADO.NET query，除非有明確理由）
+- 是否使用 EF Core 參數化查詢？
 - 有沒有 N+1 查詢風險？（EF Core 需檢查是否有適當使用 `Include` / `AsSplitQuery`）
 
 #### 權限
@@ -118,7 +113,7 @@
 - 這個操作需要什麼權限？權限檢查在哪一層執行？（Middleware / Authorization Policy / Handler）
 - 有沒有可能被未授權使用者觸發？
 
-#### 前端（Vue/React）
+#### 前端
 
 - 有沒有直接將使用者輸入渲染進 DOM？（XSS 風險）
 - API 呼叫有沒有帶正確的 Auth Header？
@@ -126,7 +121,7 @@
 ### 機敏資訊管理
 
 - 密碼、API Key 等禁止寫死在程式碼或進版控的設定檔中
-- 正式環境建議使用 Secret Manager / Azure Key Vault 等機制注入
+- 正式環境以 K8s Secret 注入
 - 本地開發的環境變數透過 compose 的 env_file 注入，.env 不進版本控制
 
 ---
@@ -145,20 +140,18 @@
 
 ## 命名原則
 
-- 遵循 .NET 官方命名慣例：**public 方法 / 類別 / 屬性用 `PascalCase`**（例如 `GetUserById`），**區域變數 / private 欄位用 `camelCase`**（private 欄位可加 `_` 前綴，例如 `_userRepository`）
-- Function 名必須是動詞片語，且能完整描述其行為（`GetUserById` 而非 `GetUser`）
+- 遵循 .NET 官方命名慣例；private 欄位用 `_camelCase`
 - Boolean 變數 / 屬性以 `Is` / `Has` / `Can` 開頭（`IsActive`、`HasPermission`）
 - 禁止使用縮寫（`usr`、`btn`、`tmp`），除非是業界通用（`id`、`url`、`api`）
-- Class 名是名詞，不帶 `Manager` / `Helper` / `Utils` 等空洞字尾——若需要，代表職責未釐清
-- Interface 名一律加 `I` 前綴（例如 `IUserRepository`），這是 .NET 慣例，非空洞命名
+- Class 名不帶 `Manager` / `Helper` / `Utils` 等空洞字尾——若需要，代表職責未釐清
 
 ---
 
 ## Function 設計原則
 
-- 單一職責：一個 function 只做一件事，能用一句話描述
 - 長度警戒線：**以邏輯複雜度為主要判準**。單純的 LINQ 查詢、guard clause、mapping 即使超過 20 行仍可接受；但若含多層巢狀分支或多個職責，即使未滿 20 行也應拆分
-- 參數上限：超過 3 個參數時，考慮封裝為 DTO（Data Transfer Object）或 Record 型別
+- 參數上限：超過 3 個參數時，考慮封裝為 DTO 或 Record 型別
+- 優先組合而非繼承；繼承層數不超過 2 層
 
 ---
 
@@ -169,17 +162,15 @@
 > 提案階段：涉及 API 端點、錯誤回應、認證、欄位命名或列表端點的 change，`design.md` 須有「跨模組慣例對照」小節（見 `openspec/config.yaml` 的 design 規則）；`spec-reviewer` 檢查該小節，`strict-reviewer` 檢查實作是否偏離此文件。
 
 - **例外拋出時機**：僅在「無法在當層合理處理」時才拋出；可預期的業務失敗優先用 Result 型別 / 明確回傳值，而非以例外控制流程
-- **全域處理**：ASP.NET Core 一律透過全域 `IExceptionHandler` / exception middleware 統一轉換為標準錯誤回應（建議 `ProblemDetails`），Controller 內不散落 try-catch
+- **全域處理**：ASP.NET Core 一律透過全域 `IExceptionHandler` / exception middleware 統一轉換為 `ProblemDetails`，Controller 內不散落 try-catch
 - **例外包裝**：捕捉低層例外後若要重拋，須保留原始堆疊（`throw;` 而非 `throw ex;`），必要時包成領域例外並帶上內部例外
 - **Log 規範**：錯誤一律結構化 log（含 correlation id），且**不得記錄敏感資訊**（密碼、token、個資需遮蔽）
-- **禁止靜默失敗**：不允許空 `catch`；捕捉後必須處理、重拋或明確記錄理由
 
 ---
 
 ## 非同步程式設計
 
 - I/O 操作（DB、HTTP、檔案）一律使用 `async` / `await`
-- 禁止 `async void`（UI 事件處理常式除外）
 - 公開的非同步方法一律接受並向下傳遞 `CancellationToken`
 - 避免在同步情境用 `.Result` / `.Wait()` 阻塞造成死結
 - 方法名以 `Async` 結尾（例如 `GetUserByIdAsync`）
@@ -192,24 +183,6 @@
 - 禁止「描述行為」的註解（`// 遍歷陣列`），只允許「解釋為什麼」的註解（`// 此處使用 X 而非 Y，因為...`）
 - Public API 建議使用 XML Doc Comment（`/// <summary>`）而非一般註解
 - TODO 必須帶 issue 連結或日期，裸露的 TODO 視為技術債
-
----
-
-## SOLID 原則
-
-| 原則 | 實踐方式 |
-| --- | --- |
-| **S** 單一職責 | 每個 Controller 只處理一個資源；業務邏輯下放至 Application 層的 Handler |
-| **O** 開放封閉 | 新增功能透過擴充（新 Class / 新方法），不修改既有邏輯 |
-| **L** 里氏替換 | 子類別可完全替換父類別，不破壞預期行為 |
-| **I** 介面隔離 | 不強迫實作用不到的方法；介面依使用情境拆細 |
-| **D** 依賴反轉 | 依賴抽象（介面 / Contract）而非具體實作；透過 .NET 內建 DI Container（`IServiceCollection`）注入 |
-
-### OOP 規範
-
-- **封裝**：內部狀態不直接暴露，透過方法或屬性存取
-- **繼承**：優先組合（Composition）而非繼承；繼承層數不超過 2 層
-- **多型**：相同介面的不同實作透過 DI binding 切換，不用 `if/switch` 判斷型別
 
 ---
 
@@ -228,7 +201,7 @@
 
 ---
 
-## 前端規範（Vue 3 為主）
+## 前端規範
 
 ### 命名
 
@@ -240,11 +213,10 @@
 
 - 一律使用 Composition API + `<script setup>`
 - API 呼叫集中於獨立的 service / api 層，元件不直接寫 fetch/axios 細節
-- 狀態管理預設 **Pinia**；跨頁共享才進 store，元件區域狀態留在元件內
+- 狀態管理用 Pinia；跨頁共享才進 store，元件區域狀態留在元件內
 
 ### 安全
 
-- 禁止 `v-html` 渲染未消毒的使用者輸入
 - API 呼叫透過統一攔截器帶入 Auth Header
 
 ### UI Skill 路由
@@ -271,7 +243,7 @@
 - **RED 還原驗證**：「RED 發生在修改前」只能自行申報、無法查證，因此 bug fix，以及下單、排隊、座位／庫存等核心業務邏輯的 task，GREEN 後另須證明「測試在沒有這次修改時會失敗」：由主 agent（非 `strict-reviewer`，其維持唯讀）執行 `git stash push -u -- <正式程式碼路徑>` → 在容器內跑相關測試，確認因目標行為不符而失敗 → `git stash pop`，並將命令與失敗輸出記錄於 RED 證據旁。pop 前先以 `git stash list` 確認該 stash 存在；pop 失敗或有衝突時立即停止並回報，不得自行修復工作樹。尚未 commit 的修改一律用 `bash scripts/verify-test-evidence.sh restore` 執行；暫時改動正式程式碼的驗證用同一支腳本的 `mutate`，一次一個改動。理由：手動操作曾連續遺漏命令與 pop 輸出，合併改動也曾遮蔽彼此的結果。
   - **例外：整檔還原會編譯失敗時改用 `mutate`**。只適用於這次修改新增了測試用的注入點（例如建構子可傳入 `Random`），還原整個檔案會連注入點一起移除、測試無法編譯的情況。做法是保留注入點，用 `bash scripts/verify-test-evidence.sh mutate` 只把修正的邏輯改回舊行為，測試必須以預期的錯誤失敗。改回的必須正好是造成 bug 的那幾行，並在 `tasks.md` 寫明使用例外的理由。其他情況一律用 `restore`。
 - **證據貼原文**：RED、還原驗證、全套測試的紀錄一律貼實際輸出——每個失敗測試的名稱與訊息、每個測試專案的摘要行、`git stash` 指令輸出；不得以數字、「全數通過」或「與 X 相同」代替。輸出沒擷取完整就不算驗證過。
-- **測試框架**：xUnit（預設）；斷言可搭配 FluentAssertions；mock 用 Moq / NSubstitute
+- **測試框架**：xUnit、FluentAssertions、Moq；`ProjectC.Infrastructure.Tests` 沒有引用 Moq，不為單一斷言新增
 - 整合測試使用 Testcontainers 啟動獨立 DB 容器，禁止連線至開發用的 db 服務
 
 ---
@@ -329,7 +301,7 @@
 每次執行 task 前，先確認：
 
 1. 這個 task 對應哪一條 spec？（必須能指向具體文件與段落）
-2. Acceptance Criteria 是否已定義且可測量？每一條是否已對應至少一項測試任務（xUnit / NUnit 單元測試或整合測試）？未對應者禁止進入實作階段。
+2. Acceptance Criteria 是否已定義且可測量？每一條是否已對應至少一項測試任務（xUnit／Vitest 單元測試或整合測試）？未對應者禁止進入實作階段。
    - **例外**：若 `design.md` 已正式記錄例外，且例外紀錄經使用者核准，列明適用的 AC 範圍、偏離理由、替代驗證任務與解除條件，該範圍內的 AC 可用替代驗證（例如腳本化的瀏覽器量測）取代上述測試種類。例外只豁免測試種類：替代驗證仍須可重現、有可判定的通過／失敗斷言，並且能在失敗情境下失敗。未核准或範圍不明的例外不得取代此要求。
 3. 涉及可觀察行為且適合自動化測試的 task，是否列出測試先行步驟、預期 RED 失敗條件、GREEN／重構（若有）後的驗證方式，以及完成時記錄證據的位置？提案階段只檢查計畫與紀錄欄位，不要求測試檔或 RED／GREEN 結果已存在。
 4. 這個 task 完成後，哪些 spec 文件需要同步更新？

@@ -72,16 +72,16 @@ thinking: medium
 - [ ] Domain 層是否被 Infrastructure 或 Application 層的具體實作污染(例如
       Domain entity 直接參考 EF Core 型別、直接 new 一個 DbContext)
 - [ ] Application 層是否直接依賴不應出現的 Infrastructure 技術細節;
-      Entity 數量少於 5 個且符合專案既有簡化規則時,直接注入 DbContext
-      不視為違反依賴反轉,但出現重複查詢邏輯後,是否應依既有規範抽出抽象
+      只有 CLAUDE.md「架構強制規則」列出的會員、主辦方範圍 Entity 可直接用
+      `IApplicationDbContext` 查詢,其餘 Entity 必須透過 Repository
 - [ ] 單一 Entity 可自行判斷的業務規則,是否被錯誤放在 Controller、
       Application Service 或 Handler 中
 - [ ] 跨 Entity 或需查詢外部條件才能判斷的規則,是否保留在 Application,
       而非錯誤塞入 Domain Entity
 - [ ] Controller 是否僅處理 HTTP 邊界、授權與輸入輸出轉換,未承載業務規則
 
-**Blocking 標準**:違反分層規則本身即 blocking;Entity < 5 的簡化例外若符合
-專案既有規則,不算違反,不得列為 issue 或 warning。
+**Blocking 標準**:違反分層規則本身即 blocking;會員、主辦方範圍使用
+`IApplicationDbContext` 是既有決議,不得列為 issue 或 warning。
 
 ### EF Core 正確性
 
