@@ -136,6 +136,7 @@ Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Applicatio
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Application.Common.PurchaseQueueOptions] | instance
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Application.Common.QueryCacheOptions] | instance
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Application.Common.RateLimitingOptions] | instance
+Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Application.Common.SeatMapEditRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Application.Common.SeatMapRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Infrastructure.Notifications.MockEmailNotificationServiceOptions] | instance
 Singleton | Microsoft.Extensions.Options.IConfigureOptions`1[ProjectC.Infrastructure.Payments.MockPaymentGatewayOptions] | instance
@@ -159,6 +160,7 @@ Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Ap
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Application.Common.PurchaseQueueOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Application.Common.QueryCacheOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Application.Common.RateLimitingOptions] | instance
+Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Application.Common.SeatMapEditRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Application.Common.SeatMapRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Infrastructure.Notifications.MockEmailNotificationServiceOptions] | instance
 Singleton | Microsoft.Extensions.Options.IOptionsChangeTokenSource`1[ProjectC.Infrastructure.Payments.MockPaymentGatewayOptions] | instance
@@ -182,6 +184,7 @@ Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.PurchaseQueueOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.QueryCacheOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.RateLimitingOptions] | instance
+Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.SeatMapEditRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Application.Common.SeatMapRateLimitingOptions] | instance
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Infrastructure.Persistence.Seeding.AdminBootstrapOptions] | ProjectC.WebApi.Extensions.AdminBootstrapOptionsValidator
 Singleton | Microsoft.Extensions.Options.IValidateOptions`1[ProjectC.Infrastructure.Security.JwtOptions] | instance
@@ -207,6 +210,7 @@ Singleton | ProjectC.Application.Common.PublicReadRateLimitingOptions | factory
 Singleton | ProjectC.Application.Common.PurchaseQueueOptions | factory
 Singleton | ProjectC.Application.Common.QueryCacheOptions | factory
 Singleton | ProjectC.Application.Common.RateLimitingOptions | factory
+Singleton | ProjectC.Application.Common.SeatMapEditRateLimitingOptions | factory
 Singleton | ProjectC.Application.Common.SeatMapRateLimitingOptions | factory
 Singleton | ProjectC.Domain.Notifications.IEmailNotificationService | ProjectC.Infrastructure.Notifications.MockEmailNotificationService
 Singleton | ProjectC.Domain.Payments.IPaymentGateway | ProjectC.Infrastructure.Payments.MockPaymentGateway

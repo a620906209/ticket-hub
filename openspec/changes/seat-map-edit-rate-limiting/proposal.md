@@ -25,7 +25,7 @@
 - `api-rate-limiting`：新增編輯座位圖端點的頻率限制與其設定規則。
 - `admin-web-ui`：「平台管理員可在介面編輯座位圖與排」補上回應 429 時的行為。
 
-規模：2 個 capability、6 項 task，未超過拆分門檻，不拆分。
+規模：2 個 capability、7 項 task，未超過拆分門檻，不拆分。
 
 ## Impact
 

@@ -62,6 +62,7 @@ public static class EagerOptionsValidationExtensions
 
         // SeatMapRateLimitingOptions 同樣沒有 ValidateOnStart()，理由與上面相同（request-body-size-limits design.md 決策 8）。
         app.Services.GetRequiredService<SeatMapRateLimitingOptions>();
+        app.Services.GetRequiredService<SeatMapEditRateLimitingOptions>();
 
         // PublicReadRateLimitingOptions 同樣沒有 ValidateOnStart()，理由與上面相同（reverse-proxy-forwarded-headers design.md 決策 6）。
         app.Services.GetRequiredService<PublicReadRateLimitingOptions>();

@@ -51,6 +51,12 @@ public static class RateLimitingServiceCollectionExtensions
             .ValidateDataAnnotations();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<SeatMapRateLimitingOptions>>().Value);
 
+        services
+            .AddOptions<SeatMapEditRateLimitingOptions>()
+            .Bind(configuration.GetSection(SeatMapEditRateLimitingOptions.SectionName))
+            .ValidateDataAnnotations();
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<SeatMapEditRateLimitingOptions>>().Value);
+
         // PublicReadRateLimitingOptions：公開活動讀取端點的獨立額度，同樣有安全預設值、不需要 ValidateOnStart
         // （reverse-proxy-forwarded-headers design.md 決策 6）。
         services
@@ -90,6 +96,9 @@ public static class RateLimitingServiceCollectionExtensions
             // 建立座位圖放寬到 10MB 本文，以 Organizer 分區限制單一 Organizer 的頻率
             // （request-body-size-limits design.md 決策 8）。
             rateLimiterOptions.AddPolicy("create-seat-map", httpContext => CreateOrganizerPartition(httpContext));
+            // 編輯座位圖可能鎖住使用中的活動到提交為止，以管理員會員 Id 分區限制頻率；兩個修改端點共用
+            // （seat-map-edit-rate-limiting design.md 決策 1～3）。
+            rateLimiterOptions.AddPolicy("edit-seat-map", httpContext => CreateSeatMapEditPartition(httpContext));
             // 建立活動會觸發對外下載並寫入圖片，以 Organizer 分區、與座位圖各自計數。
             rateLimiterOptions.AddPolicy("create-event", httpContext => CreateEventPartition(httpContext));
 
@@ -196,6 +205,20 @@ public static class RateLimitingServiceCollectionExtensions
             {
                 var options = httpContext.RequestServices.GetRequiredService<SeatMapRateLimitingOptions>();
                 return CreateOrganizerFixedWindow(httpContext, options.PermitLimit, options.WindowSeconds);
+            }
+
+            // 編輯端點只要求平台管理員、不要求切換 Organizer，不能沿用建立座位圖的 Organizer 分區。
+            static RateLimitPartition<string> CreateSeatMapEditPartition(HttpContext httpContext)
+            {
+                var options = httpContext.RequestServices.GetRequiredService<SeatMapEditRateLimitingOptions>();
+                var partitionKey = httpContext.User.GetMemberId().ToString();
+
+                return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = options.PermitLimit,
+                    Window = TimeSpan.FromSeconds(options.WindowSeconds),
+                    QueueLimit = 0,
+                });
             }
 
             static RateLimitPartition<string> CreateEventPartition(HttpContext httpContext)

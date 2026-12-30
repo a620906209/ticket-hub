@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ProjectC.Application.Common.Paging;
 using ProjectC.Application.Venues.UpdateSeatMapRows;
 using ProjectC.Application.Venues.GetAdminSeatMapDetail;
@@ -52,6 +53,7 @@ public class SeatMapsController : ControllerBase
     // 整張座位清單與建立座位圖同量級，沿用相同的本文上限。
     [HttpPut("{seatMapId:guid}/seats")]
     [RequestSizeLimit(RequestBodyLimits.CreateSeatMapBytes)]
+    [EnableRateLimiting("edit-seat-map")]
     public async Task<IActionResult> ReplaceSeats(Guid seatMapId, ReplaceSeatMapSeatsRequest request, CancellationToken cancellationToken)
     {
         var result = await _replaceSeatMapSeatsHandler.HandleAsync(seatMapId, User.GetMemberId(), request, cancellationToken);
@@ -60,6 +62,7 @@ public class SeatMapsController : ControllerBase
 
     [HttpPatch("{seatMapId:guid}/rows")]
     [RequestSizeLimit(RequestBodyLimits.CreateSeatMapBytes)]
+    [EnableRateLimiting("edit-seat-map")]
     public async Task<IActionResult> UpdateRows(Guid seatMapId, UpdateSeatMapRowsRequest request, CancellationToken cancellationToken)
     {
         var result = await _updateSeatMapRowsHandler.HandleAsync(seatMapId, User.GetMemberId(), request, cancellationToken);

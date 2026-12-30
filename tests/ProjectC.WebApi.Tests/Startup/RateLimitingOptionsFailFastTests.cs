@@ -55,6 +55,14 @@ public class RateLimitingOptionsFailFastTests
         return configuration;
     }
 
+    private static Dictionary<string, string?> BaseConfigurationWithSeatMapEditRateLimiting(int permitLimit, int windowSeconds)
+    {
+        var configuration = BaseConfiguration(permitLimit: 20, windowSeconds: 60);
+        configuration["SeatMapEditRateLimiting:PermitLimit"] = permitLimit.ToString();
+        configuration["SeatMapEditRateLimiting:WindowSeconds"] = windowSeconds.ToString();
+        return configuration;
+    }
+
     private static Dictionary<string, string?> BaseConfigurationWithPublicReadRateLimiting(int permitLimit, int windowSeconds)
     {
         var configuration = BaseConfiguration(permitLimit: 20, windowSeconds: 60);
@@ -184,6 +192,28 @@ public class RateLimitingOptionsFailFastTests
             builder.UseEnvironment("Testing");
             builder.ConfigureAppConfiguration((_, configBuilder) =>
                 configBuilder.AddInMemoryCollection(BaseConfigurationWithSeatMapRateLimiting(permitLimit, windowSeconds)));
+        });
+
+        var act = () => factory.Server;
+
+        act.Should().Throw<Exception>()
+            .Where(e => e is OptionsValidationException || ContainsOptionsValidationException(e));
+    }
+
+    // seat-map-edit-rate-limiting SRL-013：SRL-012（缺漏時採用預設值）見 SeatMapEditRateLimitingOptionsTests
+    // （Application.Tests）。
+    [Theory]
+    [InlineData(0, 60)]
+    [InlineData(-1, 60)]
+    [InlineData(10, 0)]
+    [InlineData(10, -1)]
+    public void CreatingHost_WithNonPositiveSeatMapEditRateLimitingValues_ThrowsOptionsValidationException(int permitLimit, int windowSeconds)
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configBuilder) =>
+                configBuilder.AddInMemoryCollection(BaseConfigurationWithSeatMapEditRateLimiting(permitLimit, windowSeconds)));
         });
 
         var act = () => factory.Server;

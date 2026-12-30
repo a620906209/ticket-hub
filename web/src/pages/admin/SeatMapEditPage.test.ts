@@ -418,6 +418,31 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     expect(seatMapsApi.replaceSeatMapSeats).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['未使用', false],
+    ['使用中', true],
+  ])('[AWU-SEATMAP-EDIT-025] 超過限流（%s的座位圖）顯示訊息並保留變更，可直接再次儲存', async (_, isUsedByEvents) => {
+    loadWith([seat('A', '1')], { isUsedByEvents })
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '1')
+    const saveApi = vi.mocked(isUsedByEvents ? seatMapsApi.updateSeatMapRows : seatMapsApi.replaceSeatMapSeats)
+    saveApi.mockRejectedValueOnce(new ApiError(429, { status: 429, title: 'TooManyRequests' }))
+
+    await save(wrapper)
+
+    expect(wrapper.find('.save-error').text()).toContain('請求過於頻繁，請稍後再試')
+    expect(changeCount(wrapper)).toContain('1')
+    expect(wrapper.find('button.seatmap-reload').exists()).toBe(false)
+    expect(saveButton(wrapper).element.disabled).toBe(false)
+
+    await save(wrapper)
+
+    expect(saveApi).toHaveBeenCalledTimes(2)
+    expect(saveApi.mock.calls[1]).toEqual(saveApi.mock.calls[0])
+    expect(successSpy).toHaveBeenCalledWith('已儲存座位圖')
+    expect(wrapper.find('.save-error').exists()).toBe(false)
+  })
+
   it('[AWU-SEATMAP-EDIT-011] 儲存中不能再送出或編輯，失敗後顯示原因且可再次儲存', async () => {
     loadWith([seat('A', '1')])
     const wrapper = await openPage()
