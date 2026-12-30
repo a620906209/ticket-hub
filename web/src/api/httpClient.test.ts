@@ -272,6 +272,45 @@ describe('authorizedRequest single-flight 換發', () => {
     await expect(authorizedRequest('/events')).rejects.toMatchObject({ status: 401 })
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+
+  it('有 getBody 時每次送出各呼叫一次，內容以 JSON 序列化並帶 Content-Type', async () => {
+    configureHttpClientAuth(() => 'token')
+    configureHttpClientRefresh(() => Promise.resolve('renewed'))
+    const getBody = vi.fn().mockReturnValueOnce({ value: 'first' }).mockReturnValueOnce({ value: 'second' })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(401, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+
+    await authorizedRequest('/events', { method: 'POST', getBody })
+
+    const sent = vi.mocked(fetch).mock.calls.map(([, init]) => ({
+      body: init?.body,
+      contentType: (init?.headers as Record<string, string>)['Content-Type'],
+    }))
+    expect(sent).toEqual([
+      { body: '{"value":"first"}', contentType: 'application/json' },
+      { body: '{"value":"second"}', contentType: 'application/json' },
+    ])
+    expect(getBody).toHaveBeenCalledTimes(2)
+  })
+
+  it('getBody 丟出錯誤時不呼叫 fetch、不換發，錯誤原樣丟出', async () => {
+    configureHttpClientAuth(() => 'token')
+    const refreshHandler = vi.fn().mockResolvedValue('renewed')
+    configureHttpClientRefresh(refreshHandler)
+    vi.mocked(fetch).mockResolvedValue(jsonResponse(200, { ok: true }))
+    // 用 503：401 本來就會觸發換發
+    const thrown = new ApiError(503, { status: 503, title: 'SessionRenewalUnavailable' })
+    const getBody = () => {
+      throw thrown
+    }
+
+    const outcome = await authorizedRequest('/events', { method: 'POST', getBody }).catch((error: unknown) => error)
+
+    expect.soft(fetch).not.toHaveBeenCalled()
+    expect.soft(outcome).toBe(thrown)
+    expect(refreshHandler).not.toHaveBeenCalled()
+  })
 })
 
 describe('請求逾時與取消', () => {

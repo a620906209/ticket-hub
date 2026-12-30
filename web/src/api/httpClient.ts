@@ -47,6 +47,8 @@ export function configureHttpClientAuth(getter: AccessTokenGetter): void {
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
+  /** 每次送出（含換發後的重試）時才產生請求內容，供含會隨換發改變的值使用；與 body 擇一 */
+  getBody?: () => unknown
   signal?: AbortSignal
   /** 略過 Authorization Header（登入/註冊等不需要既有 token 的請求） */
   skipAuth?: boolean
@@ -109,10 +111,11 @@ async function fetchResponse(path: string, options: RequestOptions): Promise<Res
     }
   }
 
+  const content = options.getBody ? options.getBody() : options.body
   let body: string | undefined
-  if (options.body !== undefined) {
+  if (content !== undefined) {
     headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(options.body)
+    body = JSON.stringify(content)
   }
 
   const response = await fetch(`/api${path}`, {
@@ -173,6 +176,15 @@ function refreshOnce(): Promise<RefreshOutcome> {
   return inFlightRefresh
 }
 
+// 以 503 表示「這次無法確認」：401 會讓頁面以為登入已失效而導向登入頁，503 也不會被當成寫入結果不明
+export function createSessionRenewalUnavailableError(): ApiError {
+  return new ApiError(503, {
+    status: 503,
+    title: 'SessionRenewalUnavailable',
+    detail: '暫時無法確認登入狀態，請稍後再試一次。',
+  })
+}
+
 // 重試會以目前的 Token 送出；帳號不同時，原請求會記到另一個帳號名下
 function throwIfAccountChanged(sentAccessToken: string | null): void {
   const currentAccessToken = getAccessToken()
@@ -209,14 +221,7 @@ async function requestWithRefresh<T>(
         throwIfAccountChanged(sentAccessToken)
         return requestWithRefresh(requestFunction, path, { ...options, _retriedAfterRefresh: true })
       }
-      // 原請求的 401 會讓頁面以為登入已失效而導向登入頁；另以 503 表示「這次無法確認」，也不會被當成寫入結果不明
-      if (outcome === 'unavailable') {
-        throw new ApiError(503, {
-          status: 503,
-          title: 'SessionRenewalUnavailable',
-          detail: '暫時無法確認登入狀態，請稍後再試一次。',
-        })
-      }
+      if (outcome === 'unavailable') throw createSessionRenewalUnavailableError()
     }
     throw error
   }

@@ -151,7 +151,7 @@
 - [x] 同一分頁恢復登入與換發重疊、另一方先成功時，可能誤顯示恢復登入失敗（審查讀碼推論）。（2026-12-29 完成，multi-tab-session-consistency）
 - [x] 登入後的會員資料查詢失敗時，會刪掉期間另一分頁剛存入的 Refresh Token（審查讀碼發現、既有行為）。（2026-12-29 完成，multi-tab-session-consistency）
 - [ ] 另一個分頁登入時，保存的 Refresh Token 在會員資料查詢完成前會暫時消失；本分頁若在這段期間換發，會清除登入狀態（multi-tab-session-consistency 不處理的既有行為）。
-- [ ] Access Token 過期後第一次切換主辦方會失敗：重試仍帶換發前的 Refresh Token，後端回 401，再按一次即可（同上）。
+- [x] Access Token 過期後第一次切換主辦方會失敗：重試仍帶換發前的 Refresh Token，後端回 401，再按一次即可（同上）。（2026-12-31 完成，switch-organizer-expired-token）
 - [ ] 同一帳號在另一個分頁切換到別的主辦方後，本分頁換發會取得該主辦方的 Token，並以它重試原請求（同上）。
 - [ ] 在帶 `redirect` 的登入頁登出會丟失返回位置，且要等撤銷請求結束才導頁（審查讀碼發現、既有行為）。
 
