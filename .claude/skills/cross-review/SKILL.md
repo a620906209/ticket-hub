@@ -7,7 +7,7 @@ description: 透過 herdr 另開 pane，以 Claude Code (Opus) 或 Devin CLI 跑
 
 目的：省主 session token。外部 reviewer 審、主 session 修，迴圈跑到外部 PASS；**迴圈中主 session 不自己跑 reviewer**，最後才做一次主 session 審查。
 
-觸發時機：使用者要求時；或同一模型審查 2 輪仍 FAIL 時（CLAUDE.md「審查輪數上限」）。
+觸發時機：使用者要求時；或同一模型審查 2 輪仍 FAIL 時（`review-loop` skill「審查輪數上限」）。
 
 **因 2 輪 FAIL 而觸發時，模型必須不同**：先列出前兩輪每個 reviewer（含對抗式 subagent）實際用過的模型，外部 reviewer 不得使用其中任何一個；用過 Opus 就不能選 Claude Code (Opus)。選 Devin 時也要確認它實際使用的模型。沒有可用的不同模型就停下回報，不以相同模型續審。
 
@@ -16,7 +16,7 @@ description: 透過 herdr 另開 pane，以 Claude Code (Opus) 或 Devin CLI 跑
 1. `test "${HERDR_ENV:-}" = 1`，失敗就告知不在 herdr 內並停止。
 2. 送審的程式碼／文件必須已 commit（CLAUDE.md 規定；未 commit 先請使用者決定，**不自動 commit**）。記下 `git rev-parse --short HEAD`。
 3. 先用 `herdr agent list` 確認沒有同名殘留 agent。
-4. 送審前先通過 CLAUDE.md「送審前靜態檢查」（規格階段為 `openspec validate <change>` 與 `bash scripts/check-doc-paths.sh`），失敗先修。
+4. 送審前先通過 `review-loop` skill「送審前靜態檢查」（規格階段為 `openspec validate <change>` 與 `bash scripts/check-doc-paths.sh`），失敗先修。
 5. 實作階段在該 change 的 worktree 內執行，reviewer pane 的 `--cwd` 也用該 worktree。用 Devin 時，先從主目錄複製 `.devin/config.local.json`（不進版控，worktree 內沒有）。
 
 ## 步驟 0：先判斷階段，再用 AskUserQuestion 問（一次問完）

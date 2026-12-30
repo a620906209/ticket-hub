@@ -3,7 +3,7 @@ schema: spec-driven
 
 # 各 artifact 的撰寫規則：建立該 artifact 時會一併提供給 AI。
 rules:
-  # tasks.md：TDD 計畫與證據紀錄欄位（對應 CLAUDE.md「測試規範」）。
+  # tasks.md：TDD 計畫與證據紀錄欄位（對應 .claude/rules/testing.md）。
   tasks:
     # 1. 計畫：測試先行、預期 RED、最小實作、GREEN 驗證方式。
     - >-
@@ -16,14 +16,14 @@ rules:
       RED 紀錄須包含失敗的測試／斷言、實際失敗訊息原文摘錄（例如 Expected／Actual）及其目標行為原因，
       並標明是在修改正式程式碼前執行；bug fix 與下單、排隊、座位／庫存等核心業務邏輯的 task，
       另預留還原驗證紀錄（正式程式碼變更暫時還原後測試失敗的命令與輸出）；
-      各紀錄依 CLAUDE.md「證據貼原文」；適用 hardener 的變更另列「hardener 最終檢查」task；
+      各紀錄依 .claude/rules/testing.md「證據貼原文」；適用 hardener 的變更另列「hardener 最終檢查」task；
       GREEN 與重構後紀錄須包含通過結果。提案階段只需定義計畫，不得假設測試檔或執行證據已存在。
     # 3. 例外：純文件或無合理自動化測試的 task 可標 N/A，但只豁免 TDD 步驟。
     - >-
       純文件或沒有合理自動化行為測試的 task，標示 N/A 並說明原因；
       此 N/A 只豁免 TDD 步驟。若 task 對應 Acceptance Criteria，仍須提供測試，
       或依 design.md 中正式核准的範圍與方式採用替代驗證。
-  # proposal.md：顆粒度與拆分選擇（對應 CLAUDE.md「Change 顆粒度」）。
+  # proposal.md：顆粒度與拆分選擇（對應 .claude/rules/openspec.md「Change 顆粒度」）。
   proposal:
     - >-
       列出預計影響的 spec capability 數與 task 數；超過 3 個 capability 或約 30 項 task 時，
@@ -47,7 +47,7 @@ operations:
     guidance:
       # 逐 task 走 RED → GREEN，證據寫入後才能勾選。
       - >-
-        依 CLAUDE.md「TDD 預設」執行每個 task：先寫測試並取得 RED，再做最小實作取得 GREEN；
+        依 .claude/rules/testing.md「TDD 預設」執行每個 task：先寫測試並取得 RED，再做最小實作取得 GREEN；
         證據寫入 tasks.md 該 task 下之後才可將 `- [ ]` 改為 `- [x]`，不得先勾選再補證據。
       # 全部完成後先走審查流程，不直接進 archive。
       - >-
@@ -55,7 +55,7 @@ operations:
         strict-reviewer 與對抗式審查（前端另需真實瀏覽器驗證），全數通過後才進入 archive。
       # 送審前先跑靜態檢查；輪數有上限。
       - >-
-        送審前先通過 CLAUDE.md「送審前靜態檢查」；審查輪數依「審查輪數上限」，
+        送審前先通過 review-loop skill「送審前靜態檢查」；審查輪數依同一 skill「審查輪數上限」，
         在 worktree 內測試一律用 scripts/worktree-test.sh。
   # /opsx:archive：歸檔階段。
   archive:

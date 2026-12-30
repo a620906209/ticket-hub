@@ -4,6 +4,7 @@
 
 - 何時寫：規格中有兩個以上可行選項，且由 Claude 採推薦選項、使用者沒有親自選擇時，在規格階段就寫。使用者親自定案的不用寫。
 - 狀態：`由 Claude 代選，待 Hank 確認` → `已確認`；被推翻時改為 `已由 NNNN 取代` 並新增一份，不改寫原內容。已實作者在狀態中註明。
+- 流程規則的事故經過與長篇理由也放在這裡，狀態寫「既有規則」；規則本身仍以 `CLAUDE.md`、`.claude/rules/` 與 skill 為準。
 - 狀態改變時同步更新下表。
 
 不在此列：使用中座位圖「只能補排」與後來放寬為「沒有訂單的排可以改」，都是使用者定案的規則。
@@ -76,3 +77,7 @@
 | [0044](0044-operate-under-loading-overlay.md) | 載入遮罩下以鍵盤與直接觸發操作，產品問題另立待辦 | `real-backend-timeout-tests` | 已確認 |
 | [0045](0045-captcha-noise-line-end-point.md) | 干擾線終點從起點以外的座標中選 | `captcha-noise-line-distinct-endpoints` | 已確認 |
 | [0046](0046-captcha-noise-random-injection.md) | 以建構子傳入干擾線的亂數來源 | `captcha-noise-line-distinct-endpoints` | 已確認 |
+| [0047](0047-review-loop-design.md) | 審查迴圈的設計理由 | 無（流程規則） | 既有規則 |
+| [0048](0048-test-evidence-and-worktree-isolation.md) | 測試證據與 worktree 隔離的理由 | 無（流程規則） | 既有規則 |
+| [0049](0049-small-change-flow.md) | 小改動流程的門檻與瀏覽器驗證退回規則 | 無（流程規則） | 待確認 |
+| [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 待確認 |

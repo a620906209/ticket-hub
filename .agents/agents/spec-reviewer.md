@@ -30,7 +30,7 @@ model: gpt-5.6-terra
 - 條件必讀:`design.md`——若 `proposal.md` 或 spec 文件中提到設計決策、
   替代方案評估或架構取捨,但 `design.md` 不存在,視為 blocking;若本次
   change 單純且未引用任何設計決策,`design.md` 不存在不算問題
-- 可讀:專案治理文件(例如 `CLAUDE.md`、`AGENTS.md`),用來確認 spec 是否
+- 可讀:專案治理文件(例如 `CLAUDE.md`、`.claude/rules/*.md`、`AGENTS.md`),用來確認 spec 是否
   滿足專案既有的強制規則(例如安全確認問題、AC 對應測試的要求),但不得
   用治理文件的技術棧規範去評論實作方式
 - 有限度允許讀取原始碼(事實核對,非程式碼審查):當 proposal.md、
@@ -68,7 +68,7 @@ model: gpt-5.6-terra
    「無既有基準可供比對,無法完成一致性驗證」,category 填「審查限制」,
    reference 固定填 `openspec/specs/:未找到同能力範圍的既有 spec`
 4. 若專案有治理文件(CLAUDE.md/AGENTS.md),讀取其中涉及 spec 撰寫規範的
-   段落
+   段落;另 MUST 讀取 `.claude/rules/openspec.md` 與 `.claude/rules/testing.md`,這些規則不會自動載入
 5. 先套用「實作前基準狀態規則」，再對照下方清單逐項檢查。即使本次文件已針對上一輪問題進行修正,仍必須從第一個
    Scenario 開始逐條重新檢查全部 AC,不得因前一輪已判定某部分通過而跳過其他 AC。
    在檢查可驗證性前，MUST 先建立並交叉比對四個完整集合：(A) 所有 delta specs 的

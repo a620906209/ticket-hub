@@ -264,7 +264,12 @@ branch-and-propose → openspec-propose（產出 proposal/design/tasks/specs）
 | `cross-review` | Skill | 以 herdr 另開 pane，用 Claude Code (Opus) 或 Devin CLI 跑 spec-reviewer / strict-reviewer；同一模型審 2 輪仍未通過時也改走這裡，外部最多 2 輪；執行端只修正，外部 PASS 後才做最後一次審查（實作情境由實作 pane 跑 strict-reviewer，主 session 不審） |
 | `hardener` | Skill | Application / Repository 層程式碼變更完成後，套用防禦性檢查清單（參數驗證、Entity 存在性、狀態機驗證、並發處理、`CancellationToken` 傳遞、例外邊界、日誌遮蔽） |
 | `strict-reviewer` | Subagent | **實作後**審查 git 變更：測試覆蓋、Clean Architecture 分層、EF Core 使用、安全性、命名慣例，並在容器內實際執行測試 |
+| `review-loop` | Skill | 送審流程：靜態檢查、審查順序與輪數上限、真實瀏覽器驗證與退回規則 |
+| `restore-verification` | Skill | 還原修改後重跑測試，證明測試在沒有這次修改時會失敗 |
+| `change-worktree` | Skill | git worktree 的建立、使用與移除 |
+| `small-change` | Skill | 沒有 OpenSpec change 的小改動與緊急 hotfix 流程 |
 | `openspec-archive-change` | Skill | 完成後歸檔提案、同步正式 specs |
+| `archive-and-merge` | Skill | 歸檔、合併回本機 master、清理 worktree、提醒 push |
 
 規格文件保留在 [`openspec/changes/archive/`](openspec/changes/archive/)（每個功能一份 proposal/design/tasks/specs），可對照 git 歷史逐一檢視每個功能從規劃到實作的完整過程。由 Claude 代選的規格決策另記在 [`docs/adr/`](docs/adr/README.md)。
 
@@ -297,11 +302,13 @@ docs/
   project-scope.md          # 專案宏觀範疇盤點
   api-conventions.md        # 跨模組共用慣例（認證、錯誤格式、資料命名、列表分頁）
   architecture-guide/       # 架構導覽（單一 HTML，瀏覽器直接開 index.html）
+  adr/                      # 由 Claude 代選的決策與流程規則的理由
   todo/                     # 進行中、尚未完成的待辦與前置條件文件
   archive/                  # 已完成或封存的審視與報告（檔名含建立日期）
   load-test/                # 壓測與 P95 優化報告
 .github/workflows/ci.yml    # GitHub Actions：後端測試 + 前端 lint／測試／build
 .claude/agents/             # spec-reviewer / design-hardener / strict-reviewer 審查規則定義
+.claude/rules/              # 依檔案路徑自動載入的規範（後端、前端、測試、OpenSpec）
 .claude/skills/             # 自訂 OpenSpec 工作流 Skill
 .agents/agents/             # Devin 對應的審查規則（人工同步 .claude/agents）
 ```

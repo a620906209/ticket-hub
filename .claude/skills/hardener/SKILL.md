@@ -154,7 +154,7 @@ if (order.Status != OrderStatus.Pending)
 
 ### 4️⃣ CancellationToken：接受並向下傳遞，不發明新 timeout
 
-CLAUDE.md：「公開的非同步方法一律接受並向下傳遞 `CancellationToken`」。**不要**自己包一層 `CancellationTokenSource(TimeSpan.FromSeconds(N))` 憑空發明 timeout——這個數字沒有任何依據，且會讓呼叫端傳入的取消語意跟這個內部 timeout 混在一起，變得難以區分「呼叫端主動取消」跟「內部逾時」（這正是 `email-notification` 這個 change 的決策 2/3 特別處理過的問題，見 `openspec/changes/archive/2026-08-31-email-notification/design.md`）。
+`.claude/rules/backend.md`：「公開的非同步方法一律接受並向下傳遞 `CancellationToken`」。**不要**自己包一層 `CancellationTokenSource(TimeSpan.FromSeconds(N))` 憑空發明 timeout——這個數字沒有任何依據，且會讓呼叫端傳入的取消語意跟這個內部 timeout 混在一起，變得難以區分「呼叫端主動取消」跟「內部逾時」（這正是 `email-notification` 這個 change 的決策 2/3 特別處理過的問題，見 `openspec/changes/archive/2026-08-31-email-notification/design.md`）。
 
 ```csharp
 public async Task<Result<Order>> ConfirmOrderAsync(Guid orderId, Guid requestingBuyerId, CancellationToken cancellationToken)
@@ -267,7 +267,7 @@ _logger.LogWarning("Order {OrderId} confirmation rejected with error type {Error
 
 ### 8️⃣ 測試要求
 
-套用本節之前，先列出這次實際補強的防禦分支；每一個分支至少要有一項單元測試或整合測試覆蓋，缺哪個就明確標注「未覆蓋，原因：...」，不要預設全部都測過。依 CLAUDE.md「TDD 預設」，每個補強分支先寫測試並取得 RED，再修改程式碼取得 GREEN，證據記錄在 `tasks.md`：
+套用本節之前，先列出這次實際補強的防禦分支；每一個分支至少要有一項單元測試或整合測試覆蓋，缺哪個就明確標注「未覆蓋，原因：...」，不要預設全部都測過。依 `.claude/rules/testing.md`「TDD 預設」，每個補強分支先寫測試並取得 RED，再修改程式碼取得 GREEN，證據記錄在 `tasks.md`：
 
 - 參數驗證失敗 → `Validation`，具體要包含：
   - `Guid.Empty`／必要參數為預設值的邊界案例

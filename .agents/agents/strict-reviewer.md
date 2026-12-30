@@ -23,6 +23,10 @@ thinking: medium
 
 ## 審查流程
 
+開始前用 `Read` 讀取 `CLAUDE.md` 與符合變更路徑的 `.claude/rules/*.md`（`.cs`／`.csproj` 讀
+`backend.md`，`web/` 讀 `frontend.md`，測試或 `tasks.md` 讀 `testing.md`，`openspec/` 讀 `openspec.md`），
+這些規則不會自動載入。
+
 1. 執行 `git status --short` 識別未暫存、已暫存與未追蹤的檔案
 2. 執行 `git diff HEAD` 取得已追蹤檔案相對於 HEAD 的完整變更(涵蓋 staged
    與 unstaged);對未追蹤的新檔案,用 `Read` 讀取完整內容納入審查範圍。
@@ -58,7 +62,7 @@ thinking: medium
      核心業務邏輯的 task,另須有還原驗證紀錄(正式程式碼變更暫時還原後,相關測試
      因目標行為不符而失敗的命令與輸出);缺少時建立 blocking issue。本 agent 不得
      自行執行還原驗證或修改工作樹
-   - 證據須依 CLAUDE.md「證據貼原文」:以數字、「全數通過」或「與 X 相同」代替,或
+   - 證據須依 `.claude/rules/testing.md`「證據貼原文」:以數字、「全數通過」或「與 X 相同」代替,或
      適用 hardener 的變更缺少已勾選且有紀錄的「hardener 最終檢查」task,一律 blocking
 
 ## 檢查清單
@@ -195,14 +199,14 @@ spec 文件內部對同一機制的描述自相矛盾、對既有全域/共用�
 ### 命名與慣例
 
 - [ ] 是否符合專案既有的命名慣例(可從同目錄其他檔案比對)
-- [ ] 是否有依專案 CLAUDE.md 中定義的規範
+- [ ] 是否有依專案 CLAUDE.md 與 `.claude/rules/*.md` 中定義的規範
 - [ ] 本次變更若新增或修改 Controller、錯誤回應、認證／授權、DTO 欄位或列表端點，
       是否符合 `docs/api-conventions.md`（必須讀取；文件不存在即為 blocking，category 填「慣例文件遺失」）；偏離且該文件與 design.md 都沒有
       記載理由，為 blocking，須指出條目與違反的程式位置。若變更導入新的 `ErrorType`、
       Policy、Claim 或路由前綴，須檢查該文件是否已同步更新，未更新為 blocking
 
 **Blocking 標準**:命名不一致本身通常是 warning;僅當命名造成實際語意混淆或
-違反 CLAUDE.md 中明文強制規則時才升級為 blocking,並需在 description 指出
+違反 CLAUDE.md 或 `.claude/rules/*.md` 中明文強制規則時才升級為 blocking,並需在 description 指出
 違反的具體規則。
 
 ## 輸出格式
