@@ -13,7 +13,7 @@
 | `.claude/rules/testing.md` | 測試規範、TDD 預設與例外、RED 還原驗證、證據貼原文 |
 | `.claude/rules/openspec.md` | Task 執行前、審查邊界、Spec 條文撰寫、Change 顆粒度 |
 
-**在 worktree、subagent 或其他工具（Devin）中工作，或只用 shell 指令改檔時，rules 可能沒有自動載入：動工或審查前自行用 Read 讀取符合的檔案。**
+**在 worktree 或 subagent 中工作，或只用 shell 指令改檔時，rules 可能沒有自動載入：動工或審查前自行用 Read 讀取符合的檔案。**
 
 ## 不可跨越的停點
 
@@ -37,7 +37,7 @@
 
 所有服務跑在 Docker Compose 容器內（`api`、`web`、`db`、`redis`、`seq`），開發時以 bind mount 掛載原始碼。
 
-- **禁止在本機執行** dotnet / dotnet-ef / psql：不會報錯，而是靜默連到錯誤的 DB（不進版控的 `appsettings.Development.json` 指向 `localhost`），或把 `bin/obj` 寫進原始碼目錄。Claude Code 由 `.claude/hooks/block-host-dotnet.js` 攔截；其他工具（如 Devin）須自行遵守
+- **禁止在本機執行** dotnet / dotnet-ef / psql：不會報錯，而是靜默連到錯誤的 DB（不進版控的 `appsettings.Development.json` 指向 `localhost`），或把 `bin/obj` 寫進原始碼目錄。Claude Code 由 `.claude/hooks/block-host-dotnet.js` 攔截
 - 連線字串一律用 compose **service name**（`Host=db;`），禁止 `localhost` / `127.0.0.1`
 - 新增 .csproj 時，須同步在 `docker-compose.yml` 為其 `bin` / `obj` 加上 named volume；建立新專案（`dotnet new`）一律透過 `docker compose run --rm api`
 - 修改對外 port 映射前確認沒有衝突；新增服務時說明其 `depends_on`
@@ -133,7 +133,7 @@ Clean Architecture，依賴方向由外向內單向：WebApi → Infrastructure 
 適用於訊息開頭是 [remote]，或任務來自 Remote Control；使用者在終端機直接操作且沒有 [remote] 前綴時不受此限。一輪提早結束會讓最終結果收不到，因此：
 
 - 子代理一律前景執行：Agent 工具的 `run_in_background` 必須為 false，依流程順序跑、不平行。
-- 把工作交給其他 herdr pane 或 Devin 時，持續確認 `agent_status` 並等到收回結果，才結束這一輪。
+- 把工作交給其他 herdr pane 時，持續確認 `agent_status` 並等到收回結果，才結束這一輪。
 - 只在整件任務完成、到了需要使用者審查或決定的停點、或遇到 blocking 需要使用者處理時結束。
 - 最後一則訊息完整回報：做了什麼、各審查的 verdict、commit hash、下一步需要使用者決定什麼。
 

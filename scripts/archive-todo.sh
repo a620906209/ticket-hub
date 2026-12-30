@@ -23,7 +23,7 @@ while IFS= read -r file; do
   sed -i "s#$source_path#$target_path#g" "$file"
   echo "已更新引用：$file"
 done < <(grep -rIlF --include='*.md' --include='*.yaml' --include='*.sh' --include='*.html' \
-  "$source_path" CLAUDE.md README.md .claude .agents openspec/config.yaml docs scripts 2>/dev/null || true)
+  "$source_path" CLAUDE.md README.md .claude openspec/config.yaml docs scripts 2>/dev/null || true)
 
 bash scripts/check-doc-paths.sh
 echo "已搬移：$source_path → $target_path（尚未 commit）"

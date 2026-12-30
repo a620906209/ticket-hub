@@ -54,7 +54,7 @@ description: 規格與實作的送審流程：規格審查順序、hardener 最�
 規格與實作分開計算，每個階段同一模型最多審 2 輪。規格一輪為 `spec-reviewer` 加 PASS 後的 `design-hardener`；實作一輪為 `strict-reviewer` 加對抗式審查；只核對證據也算一輪。warning 不需要為了消除而再跑一輪。
 
 - **第 2 輪仍 FAIL**：不再用同一模型重審，改用 `cross-review` skill 換不同模型審查，同樣最多 2 輪。
-  - 外部 reviewer 的模型不得與前兩輪任何 reviewer（含對抗式 subagent）實際用過的模型相同；換工具但模型相同不算換。送審前列出前兩輪與這次的模型，沒有可用的不同模型時停下回報。
+  - 外部 reviewer 的模型不得與前兩輪任何 reviewer（含對抗式 subagent）實際用過的模型相同；只換 session 或 pane、模型相同不算換。送審前列出前兩輪與這次的模型，沒有可用的不同模型時停下回報。
   - 輕量流程不適用這一條，改為升級成完整流程（見 `small-change` skill）。
 - **交叉審查後仍 FAIL，或外部 PASS 後的最後一次審查 FAIL**：停下，列出剩餘 blocking 與失敗情境交給使用者決定。
 - **第 2 輪仍出現新的 blocking**：同時重新評估是否拆分 change（見 `.claude/rules/openspec.md`「Change 顆粒度」）。

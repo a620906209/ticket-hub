@@ -2,7 +2,7 @@
 
 > 本文件整理**目前程式碼實際採用**的跨模組決策（認證、錯誤格式、資料命名），來源以括號標註。
 > 標「不一致」「待決定」者是現況與意圖不一致之處，尚未做決定，不代表已核准的規則。
-> **長期有效的現況文件，請勿刪除或改名。** 被下列位置固定引用：`CLAUDE.md`、`.claude/rules/backend.md`、`.claude/rules/openspec.md`、`README.md`、`openspec/config.yaml`（design 規則）、`.claude/agents/` 與 `.agents/agents/` 的 `spec-reviewer`／`strict-reviewer`；`scripts/check-doc-paths.sh`（CI 的 docs 工作）會在路徑失效時失敗。刪除、改名或移動前須先更新這些引用。
+> **長期有效的現況文件，請勿刪除或改名。** 被下列位置固定引用：`CLAUDE.md`、`.claude/rules/backend.md`、`.claude/rules/openspec.md`、`README.md`、`openspec/config.yaml`（design 規則）、`.claude/agents/` 的 `spec-reviewer`／`strict-reviewer`；`scripts/check-doc-paths.sh`（CI 的 docs 工作）會在路徑失效時失敗。刪除、改名或移動前須先更新這些引用。
 > 2026-11-07 依 `src/` 與 `web/src/api/httpClient.ts` 反推建立。
 
 ## 1. 認證與授權

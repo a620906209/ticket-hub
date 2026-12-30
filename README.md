@@ -235,7 +235,6 @@ docker container rm -v projectc-real-backend-lock
 ### 6.1 使用的 AI 工具
 
 - **Claude Code**：主要的 pair-programming 工具，負責規格撰寫、程式碼實作、測試撰寫、程式碼審查。
-- **Devin**：`.agents/agents/` 放置對應 `.claude/agents/` 的審查規則，作為第二個 AI 工具的交叉查核（兩者規則需人工同步，非自動鏡射）。
 
 ### 6.2 規格驅動流程（OpenSpec）
 
@@ -261,7 +260,7 @@ branch-and-propose → openspec-propose（產出 proposal/design/tasks/specs）
 | `design-hardener` | Subagent | spec-reviewer 通過後、實作前，依條件審查安全、容器 runtime、第三方相依性、加密與失效模式 |
 | `openspec-apply-change` | Skill | 依 tasks 清單逐項實作 |
 | `apply-in-pane` | Skill | 說「幫我實作目前的 change」時另開 herdr pane，在該 change 的 git worktree 內以新 session 執行 `/opsx:apply`，完成後銜接 `cross-review`（實作 pane 保留、自己跑 strict-reviewer 與 cross-review，reviewer pane 往下切；主 session 只下指令與核對） |
-| `cross-review` | Skill | 以 herdr 另開 pane，用 Claude Code (Opus) 或 Devin CLI 跑 spec-reviewer / strict-reviewer；同一模型審 2 輪仍未通過時也改走這裡，外部最多 2 輪；執行端只修正，外部 PASS 後才做最後一次審查（實作情境由實作 pane 跑 strict-reviewer，主 session 不審） |
+| `cross-review` | Skill | 以 herdr 另開 pane，用不同模型的 Claude Code（預設 Opus）跑 spec-reviewer / strict-reviewer；同一模型審 2 輪仍未通過時也改走這裡，外部最多 2 輪；執行端只修正，外部 PASS 後才做最後一次審查（實作情境由實作 pane 跑 strict-reviewer，主 session 不審） |
 | `hardener` | Skill | Application / Repository 層程式碼變更完成後，套用防禦性檢查清單（參數驗證、Entity 存在性、狀態機驗證、並發處理、`CancellationToken` 傳遞、例外邊界、日誌遮蔽） |
 | `strict-reviewer` | Subagent | **實作後**審查 git 變更：測試覆蓋、Clean Architecture 分層、EF Core 使用、安全性、命名慣例，並在容器內實際執行測試 |
 | `review-loop` | Skill | 送審流程：靜態檢查、審查順序與輪數上限、真實瀏覽器驗證與退回規則 |
@@ -310,5 +309,4 @@ docs/
 .claude/agents/             # spec-reviewer / design-hardener / strict-reviewer 審查規則定義
 .claude/rules/              # 依檔案路徑自動載入的規範（後端、前端、測試、OpenSpec）
 .claude/skills/             # 自訂 OpenSpec 工作流 Skill
-.agents/agents/             # Devin 對應的審查規則（人工同步 .claude/agents）
 ```
