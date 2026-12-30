@@ -1,11 +1,11 @@
 ---
 name: cross-review
-description: 透過 herdr 另開 pane，以指定模型的 Claude Code 跑 spec-reviewer / strict-reviewer 交叉審查；主 session 只負責修正，直到外部審查 PASS 才由執行端 session 做最後一次審查（實作情境為實作 pane 跑 strict-reviewer，主 session 不審）。使用者說「交叉審查」「送審」「cross-review」時使用。
+description: 透過 herdr 另開 pane，以指定模型的 Claude Code 跑 spec-reviewer / strict-reviewer 交叉審查；執行端只負責修正，外部審查 PASS 後才做最後一次審查（程式碼由實作 pane 做，規格由主 session 做）。使用者說「交叉審查」「送審」「cross-review」時使用。
 ---
 
 # Cross-Review：herdr 外部交叉審查
 
-目的：省主 session token。外部 reviewer 審、主 session 修，迴圈跑到外部 PASS；**迴圈中主 session 不自己跑 reviewer**，最後才做一次主 session 審查。
+目的：省主 session token。外部 reviewer 審、執行端修，迴圈跑到外部 PASS；**迴圈中執行端不自己跑 reviewer**，外部 PASS 後才做最後一次審查：程式碼由實作 pane 做，規格由主 session 做（步驟 5）。
 
 觸發時機：使用者要求時；或同一模型審查 2 輪仍 FAIL 時（`review-loop` skill「審查輪數上限」）。
 
@@ -93,7 +93,7 @@ herdr agent prompt <name-or-pane> "<prompt>" --wait --timeout 1800000
 
 - 程式碼（實作 pane 執行時）：`strict-reviewer`，**依序**再跑一個全新的對抗式 general-purpose subagent（只給 change 名稱與審查目標，不給前輪結論；不要同時並跑，會執行容器的審查同時進行曾造成大量假失敗），都沒有 blocking 才算 PASS；不由主 session 另審。
 - 規格（主 session 執行時）：`spec-reviewer`，PASS 後接著 `design-hardener`。
-- 只跑這一次。有 blocking 就停下，交給使用者決定，不自行重審。
+- 只跑這一次，不計入「同一模型 2 輪」。有 blocking 就停下，交給使用者決定，不自行重審。
 
 外部審查迴圈中，收到外部 blocking 後只驗證並修正，**不在每輪修正後自行重跑 strict-reviewer**，等外部 PASS 才跑這一次。
 

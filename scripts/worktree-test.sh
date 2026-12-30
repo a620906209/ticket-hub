@@ -3,6 +3,7 @@
 # 用法（在 worktree 內執行）：
 #   bash scripts/worktree-test.sh api test tests/ProjectC.Architecture.Tests   # 等同容器內 dotnet test ...
 #   bash scripts/worktree-test.sh api ef migrations has-pending-model-changes --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi   # 須先跑過一次 api test（還原套件）
+#   bash scripts/worktree-test.sh api ef migrations add <名稱> --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi   # 產生 migration 檔，不連資料庫；同樣須先跑過一次 api test
 #   bash scripts/worktree-test.sh web run lint                                # 等同容器內 npm run lint
 #   bash scripts/worktree-test.sh clean                                       # 刪除本 worktree 的 build volume 與映像
 # 只跑一次性容器，不啟動 db／redis，也不對外開 port：服務名稱會與主環境共用同一個 docker 網路，
@@ -34,8 +35,10 @@ run=(run --rm --no-deps -T
 target="${1:-}"
 [ "$#" -eq 0 ] || shift
 case "$target" in
-  api) [ "${1:-}" = test ] || [ "${1:-} ${2:-} ${3:-}" = "ef migrations has-pending-model-changes" ] ||
-         { echo "api 只接受 test 與 ef migrations has-pending-model-changes" >&2; exit 2; }
+  api) case "${1:-} ${2:-} ${3:-}" in
+         "test "*|"ef migrations has-pending-model-changes"|"ef migrations add") ;;
+         *) echo "api 只接受 test、ef migrations has-pending-model-changes 與 ef migrations add" >&2; exit 2 ;;
+       esac
        "${compose[@]}" "${run[@]}" --entrypoint dotnet -v projectc_nuget_packages:/root/.nuget/packages api "$@" ;;
   web) [ "${1:-}" = run ] || { echo "web 只接受 run" >&2; exit 2; }
        "${compose[@]}" "${run[@]}" --entrypoint npm -v projectc_web_node_modules:/app/node_modules web "$@" ;;

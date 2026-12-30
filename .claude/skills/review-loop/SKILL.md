@@ -43,7 +43,7 @@ description: 規格與實作的送審流程：規格審查順序、hardener 最�
 ### 實作階段
 
 1. 跑 `strict-reviewer`。
-2. 再跑一個**全新的**對抗式 general-purpose subagent：只給 change 名稱與審查目標，不給前一輪結論。
+2. 再跑一個**全新的**對抗式 general-purpose subagent：只給 change 名稱與審查目標，不給前一輪結論。前兩輪一律指定 `model: sonnet`，把 Opus 留給外部審查；不指定會沿用目前 session 的模型。
 3. 修正後重跑，直到兩者都沒有 blocking。
 
 - 兩者**依序**跑，不平行：會執行容器的審查同時進行曾造成大量假失敗。
@@ -55,8 +55,9 @@ description: 規格與實作的送審流程：規格審查順序、hardener 最�
 
 - **第 2 輪仍 FAIL**：不再用同一模型重審，改用 `cross-review` skill 換不同模型審查，同樣最多 2 輪。
   - 外部 reviewer 的模型不得與前兩輪任何 reviewer（含對抗式 subagent）實際用過的模型相同；只換 session 或 pane、模型相同不算換。送審前列出前兩輪與這次的模型，沒有可用的不同模型時停下回報。
-  - 輕量流程不適用這一條，改為升級成完整流程（見 `small-change` skill）。
-- **交叉審查後仍 FAIL，或外部 PASS 後的最後一次審查 FAIL**：停下，列出剩餘 blocking 與失敗情境交給使用者決定。
+  - 輕量流程不適用這一條，改為升級成完整流程，輪數重新計算（見 `small-change` skill）。緊急 hotfix 適用這一條，不升級。
+- **外部 PASS 後的最後一次審查**：不計入「同一模型 2 輪」，只跑一次。
+- **交叉審查後仍 FAIL，或最後一次審查 FAIL**：停下，列出剩餘 blocking 與失敗情境交給使用者決定。
 - **第 2 輪仍出現新的 blocking**：同時重新評估是否拆分 change（見 `.claude/rules/openspec.md`「Change 顆粒度」）。
 - **無法執行 `cross-review`**（例如不在 herdr 內）：停下回報，不以同一模型續審。
 
@@ -64,7 +65,7 @@ description: 規格與實作的送審流程：規格審查順序、hardener 最�
 
 使用者要求、想省主 session token、或第 2 輪仍 FAIL 時，用 `cross-review` skill。操作細節在該 skill，順序如下：
 
-1. 實作 pane 先跑 `strict-reviewer` 到 PASS（外部審查前的第一輪只跑 `strict-reviewer`，是為加速審查的例外）。
+1. `strict-reviewer` PASS，或第 2 輪 FAIL 但 blocking 已修正後，才送外部審查（使用者要求或想省 token 而送外部時，外部審查前只需跑 `strict-reviewer`，是為加速審查的例外）。
 2. 送外部審查。迴圈中執行端只修正、不自審。
 3. 外部 PASS 後，實作 pane 依序再跑最後一次 `strict-reviewer` 與全新的對抗式 subagent，都 PASS 即結束並回報主 session。主 session 不做最終審查，只確保流程走完。
 

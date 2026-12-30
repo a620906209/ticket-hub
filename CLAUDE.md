@@ -6,12 +6,12 @@
 
 主檔只放每個 session 都需要的規則與停點。`.claude/rules/` 依檔案路徑自動載入，skill 用到才載入。
 
-| 檔案 | 內容 |
-| --- | --- |
-| `.claude/rules/backend.md` | EF Core、DI 生命週期原則、錯誤處理與例外、非同步 |
-| `.claude/rules/frontend.md` | Vue 命名與結構、UI skill 路由 |
-| `.claude/rules/testing.md` | 測試規範、TDD 預設與例外、RED 還原驗證、證據貼原文 |
-| `.claude/rules/openspec.md` | Task 執行前、審查邊界、Spec 條文撰寫、Change 顆粒度 |
+| 檔案 | 適用路徑 | 內容 |
+| --- | --- | --- |
+| `.claude/rules/backend.md` | `*.cs`、`*.csproj` | EF Core、DI 生命週期原則、錯誤處理與例外、非同步 |
+| `.claude/rules/frontend.md` | `web/` | Vue 命名與結構、UI skill 路由 |
+| `.claude/rules/testing.md` | `tests/`、`*.test.ts`、`web/browser-tests/`、`web/real-backend-tests/`、change 的 `tasks.md` | 測試規範、TDD 預設與例外、RED 還原驗證、證據貼原文 |
+| `.claude/rules/openspec.md` | `openspec/` | Task 執行前、審查邊界、Spec 條文撰寫、Change 顆粒度 |
 
 **在 worktree 或 subagent 中工作，或只用 shell 指令改檔時，rules 可能沒有自動載入：動工或審查前自行用 Read 讀取符合的檔案。**
 
@@ -21,9 +21,10 @@
 
 - **不自動 commit / push**，等使用者明確指示。唯一例外：輕量流程在審查全部 PASS 後可自動 commit 到 `fix/` 分支，不含合併與 push。
 - **規格的兩個審查（`spec-reviewer`、`design-hardener`）都 PASS 後暫停**，等使用者交叉審查並明確指示才實作。每個階段轉換分開確認。
-- **審查最多 2 輪**：規格與實作分開計算，同一模型最多 2 輪；第 2 輪仍 FAIL 就換不同模型（`cross-review` skill，同樣最多 2 輪），輕量流程則升級為完整流程；之後仍 FAIL 就停下交給使用者決定。
+- **審查最多 2 輪**：規格與實作分開計算，同一模型最多 2 輪；第 2 輪仍 FAIL 就換不同模型（`cross-review` skill，同樣最多 2 輪），輕量流程則升級為完整流程，緊急 hotfix 同樣換不同模型、不升級；之後仍 FAIL 就停下交給使用者決定。
 - **合併回 master 前先取得使用者同意。**
-- **禁止在未確認 spec 對應關係，或 Acceptance Criteria 未對應測試任務的情況下開始實作**；新功能一律先有 spec。
+- **禁止在未確認 spec 對應關係，或 Acceptance Criteria 未對應測試任務的情況下開始實作**；新功能一律先有 spec。例外僅限：`small-change` 判定的輕量流程或緊急 hotfix；`design.md` 中經使用者核准的替代驗證。
+- **適用 TDD 的改動，先有因目標行為失敗的測試，才改正式程式碼**（適用範圍與例外見 `.claude/rules/testing.md`，動工前先讀）。
 - `git stash pop` 失敗或有衝突時立即停止並回報，不得自行修復工作樹。
 
 ## 技術棧
@@ -46,6 +47,8 @@
 | --- | --- | --- |
 | 後端測試 | `docker compose exec api dotnet test tests/<專案>` | `bash scripts/worktree-test.sh api test tests/<專案>` |
 | 前端測試／lint／build | `docker compose exec web npm run test` | `bash scripts/worktree-test.sh web run test` |
+| 新增 migration | `docker compose exec api dotnet ef migrations add <名稱> --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi` | `bash scripts/worktree-test.sh api ef migrations add <名稱> --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi` |
+| 檢查 migration 是否漏產生 | `docker compose exec api dotnet ef migrations has-pending-model-changes --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi` | `bash scripts/worktree-test.sh api ef migrations has-pending-model-changes --project src/ProjectC.Infrastructure --startup-project src/ProjectC.WebApi` |
 | 套用 migration | `docker compose exec api dotnet ef database update` | 不執行 |
 
 ## 架構骨架
@@ -79,7 +82,7 @@ Clean Architecture，依賴方向由外向內單向：WebApi → Infrastructure 
 
 ## 安全強制規則
 
-涉及以下任一項時，實作前必須先回答「安全確認問題」，未回答完畢不得開始實作：認證、授權或資料範圍；金流（付款、退款、金額計算）；檔案上傳或處理；接收 Webhook 或呼叫外部 API；新增 API 端點，或把既有端點改成匿名可用。
+涉及以下任一項時，實作前必須先回答「安全確認問題」，未回答完畢不得開始實作：認證、授權或資料範圍；金流（付款、退款、金額計算）；檔案上傳或處理；接收 Webhook 或呼叫外部 API；新增 API 端點，或把既有端點改成匿名可用。答案寫進 `design.md`；輕量流程與緊急 hotfix 寫在實作交接摘要。
 
 ### 安全確認問題
 
