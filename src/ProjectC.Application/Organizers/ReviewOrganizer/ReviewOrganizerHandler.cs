@@ -45,7 +45,16 @@ public sealed class ReviewOrganizerHandler
             return Result.Failure(Error.Conflict(ex.Message));
         }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // 讀取後已被別的請求更新；審核是人的判斷，不自動重試。請求日誌已有 409 與 TraceId，不另外記錄（ADR 0052）。
+            return Result.Failure(OrganizerErrors.ConcurrentUpdate());
+        }
+
         return Result.Success();
     }
 }

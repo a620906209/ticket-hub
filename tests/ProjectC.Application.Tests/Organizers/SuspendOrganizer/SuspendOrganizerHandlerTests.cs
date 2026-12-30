@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using ProjectC.Application.Common;
 using ProjectC.Application.Organizers.SuspendOrganizer;
 using ProjectC.Application.Tests.TestSupport;
@@ -71,5 +72,31 @@ public class SuspendOrganizerHandlerTests
 
         result.IsSuccess.Should().BeFalse();
         result.Error!.Type.Should().Be(ErrorType.NotFound);
+    }
+
+    // ORG-SUSPEND-004
+    [Fact]
+    public async Task HandleAsync_WhenSaveHitsConcurrencyConflict_ReturnsConflict()
+    {
+        var organizer = SeedOrganizer(OrganizerStatus.Approved);
+        _dbContext.ExceptionToThrowOnNextSaveChanges = new DbUpdateConcurrencyException("並發衝突");
+
+        var result = await _handler.HandleAsync(organizer.Id, CancellationToken.None);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error!.Type.Should().Be(ErrorType.Conflict);
+        result.Error.Message.Should().Be("這筆主辦方資料剛被其他操作更新，請重新整理後確認最新狀態。");
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenSaveFailsForOtherReason_PropagatesException()
+    {
+        var organizer = SeedOrganizer(OrganizerStatus.Approved);
+        var failure = new DbUpdateException("寫入失敗");
+        _dbContext.ExceptionToThrowOnNextSaveChanges = failure;
+
+        Func<Task> act = () => _handler.HandleAsync(organizer.Id, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DbUpdateException>()).Which.Should().BeSameAs(failure);
     }
 }
