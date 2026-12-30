@@ -70,7 +70,9 @@ describe('MyOrganizersPage 我的主辦方清單', () => {
     await switchButton.trigger('click')
     await flushPromises()
 
-    expect(organizersApi.switchOrganizerContext).toHaveBeenCalledWith('org-1', 'current-refresh-token')
+    expect(organizersApi.switchOrganizerContext).toHaveBeenCalledWith('org-1', expect.any(Function))
+    const [, getRefreshToken] = vi.mocked(organizersApi.switchOrganizerContext).mock.calls[0]
+    expect(getRefreshToken()).toBe('current-refresh-token')
     expect(applySwitchedAccessTokenMock).toHaveBeenCalledWith('new-access-token')
     expect(pushMock).toHaveBeenCalledWith('/admin')
   })

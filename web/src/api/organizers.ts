@@ -1,4 +1,4 @@
-import { authorizedRequest } from './httpClient'
+import { authorizedRequest, createSessionRenewalUnavailableError } from './httpClient'
 import type { OrganizerSummary, PendingOrganizer, SwitchOrganizerContextResult } from '../types/apiResponses'
 
 export function applyForOrganizer(name: string): Promise<{ id: string }> {
@@ -9,10 +9,18 @@ export function getMyOrganizers(): Promise<OrganizerSummary[]> {
   return authorizedRequest('/organizers/mine')
 }
 
-export function switchOrganizerContext(organizerId: string, refreshToken: string): Promise<SwitchOrganizerContextResult> {
+export function switchOrganizerContext(
+  organizerId: string,
+  getRefreshToken: () => string | null,
+): Promise<SwitchOrganizerContextResult> {
   return authorizedRequest(`/organizers/${organizerId}/switch-context`, {
     method: 'POST',
-    body: { refreshToken },
+    // 換發會輪替 Refresh Token，重試必須帶新的值
+    getBody: () => {
+      const refreshToken = getRefreshToken()
+      if (!refreshToken) throw createSessionRenewalUnavailableError()
+      return { refreshToken }
+    },
   })
 }
 

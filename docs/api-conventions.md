@@ -17,7 +17,7 @@
 | Claim | `MapInboundClaims = false`；角色用 `ClaimTypes.Role`；主辦方用自訂 `CustomClaimTypes.OrganizerId` | `JwtTokenService`、`CustomClaimTypes` |
 | Policy | `AdminOnly`（角色 Admin）、`RequireOrganizerContext`（token 須帶合法 OrganizerId） | `AuthorizationPolicies` |
 | Controller 預設 | 會員資源類 Controller 以 `[Authorize]` 保護；`/api/admin/*` 用 Policy；匿名端點僅 `auth`、`captcha`、公開活動查詢、海報圖片 `GET /api/posters/{imageId}`（只回傳未下架活動的圖片；已下架海報由 `AdminOnly` 的 `GET /api/admin/posters/{eventId}/image` 讀取） | 各 Controller |
-| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。同一瀏覽器的分頁以 Web Locks 依序換發（等候上限 30 秒，逾時視為暫時無法換發）。換發後的帳號（`sub`）與原請求送出時不同時不重放，丟出前端自建的 `ApiError(503, title: SessionAccountChanged)`。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這些 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
+| 前端 | 統一由 `httpClient.ts` 加 `Authorization: Bearer`；收到 401 時 single-flight 換發一次並重放原請求，重試後仍 401 則丟出錯誤。請求內容含會隨換發改變的值（切換主辦方的 Refresh Token）時，以 `getBody` 在每次送出時取得，不在呼叫當下固定。換發只有在後端回 401／404 時視為拒絕（清除登入狀態）；其他失敗保留 Refresh Token，丟出前端自建的 `ApiError(503, title: SessionRenewalUnavailable)`，原請求未執行。切換主辦方送出時沒有保存的 Refresh Token（首次送出，不經換發；或換發成功後、重試前消失）也丟出同一錯誤，該次請求不送出。同一瀏覽器的分頁以 Web Locks 依序換發（等候上限 30 秒，逾時視為暫時無法換發）。換發後的帳號（`sub`）與原請求送出時不同時不重放，丟出前端自建的 `ApiError(503, title: SessionAccountChanged)`。換發期間登出或改登入其他帳號時，結果作廢並撤銷新核發的 Token；登入期間在本分頁登出時，登入以前端自建的 `title: LoginCancelled` 失敗。這些 `title` 只存在於前端，不列入下方 `ErrorType` 對照 | `web/src/api/httpClient.ts`、`web/src/stores/auth.ts` |
 
 ## 2. 錯誤格式
 

@@ -70,7 +70,9 @@ describe('OrganizerApplyPage 申請建立主辦方', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(organizersApi.switchOrganizerContext).toHaveBeenCalledWith('org-1', 'current-refresh-token')
+    expect(organizersApi.switchOrganizerContext).toHaveBeenCalledWith('org-1', expect.any(Function))
+    const [, getRefreshToken] = vi.mocked(organizersApi.switchOrganizerContext).mock.calls[0]
+    expect(getRefreshToken()).toBe('current-refresh-token')
     expect(applySwitchedAccessTokenMock).not.toHaveBeenCalled()
     expect(pushMock).toHaveBeenCalledWith({ name: 'my-organizers' })
     expect(wrapper.find('.el-alert').exists()).toBe(false)

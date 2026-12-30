@@ -24,11 +24,8 @@ const error = ref('')
 // 不論這次自動切換成功、被預期拒絕、或因網路逾時等非預期原因失敗，介面一律顯示「申請已送出，
 // 待平台審核」並導向「我的主辦方」清單頁，不顯示任何錯誤訊息（見 AWU-APPLY-002／AWU-APPLY-004）。
 async function tryAutoSwitch(organizerId: string): Promise<void> {
-  const refreshToken = authStore.getCurrentRefreshToken()
-  if (!refreshToken) return
-
   try {
-    const result = await switchOrganizerContext(organizerId, refreshToken)
+    const result = await switchOrganizerContext(organizerId, authStore.getCurrentRefreshToken)
     authStore.applySwitchedAccessToken(result.accessToken)
   } catch {
     // 預期或非預期失敗皆忽略，見上方說明。

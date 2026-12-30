@@ -252,7 +252,7 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 - **THEN** 系統顯示與掃描路徑相同的結果不明訊息，不自動重送；操作者按下繼續後顯示手動輸入表單，並保留這次送出的 Ticket ID，可直接再次送出
 
 ### Requirement: 使用者可透過介面申請建立主辦方
-系統 SHALL 提供申請建立主辦方的表單頁面，供已登入使用者填寫主辦方名稱並呼叫 `organizer-management` 能力的申請端點。申請成功後，系統 SHALL 立即呼叫切換操作情境端點——呼叫時 MUST 一併帶入使用者目前持有的 Refresh Token（比照既有 `/api/auth/refresh` 流程既有的儲存機制，不新增儲存），與一般「我的主辦方」清單頁的切換操作使用同一個前端呼叫邏輯（見「使用者可透過介面查看與切換自己所屬的主辦方」需求）。但因新申請預設狀態為 `Pending`，這次自動切換 MUST 被後端依 `organizer-management` 能力的 `ORG-APPLY-005` 規則拒絕；介面 SHALL 依此預期的拒絕結果顯示「申請已送出，待平台審核」，並導向「我的主辦方」清單頁，不導向一般後台頁面，也 MUST NOT 因為自動切換呼叫失敗而顯示錯誤訊息（因為對這個流程而言，切換被拒絕是預期行為，不是異常）。若自動切換呼叫因非預期原因失敗（例如網路逾時、伺服器錯誤，而非 `ORG-APPLY-005` 的預期拒絕），介面 SHALL 仍正常顯示「申請已送出，待平台審核」並導向清單頁（申請本身已成功，自動切換只是附帶的使用者體驗優化，不影響申請結果的呈現，見 `AWU-APPLY-004`）。
+系統 SHALL 提供申請建立主辦方的表單頁面，供已登入使用者填寫主辦方名稱並呼叫 `organizer-management` 能力的申請端點。申請成功後，系統 SHALL 立即呼叫切換操作情境端點——呼叫時 MUST 一併帶入每次送出當下瀏覽器保存的 Refresh Token（比照既有 `/api/auth/refresh` 流程既有的儲存機制，不新增儲存），與一般「我的主辦方」清單頁的切換操作使用同一個前端呼叫邏輯（見「使用者可透過介面查看與切換自己所屬的主辦方」需求）；送出當下沒有保存 Refresh Token 時，系統 MUST NOT 呼叫切換操作情境端點，介面仍依下述方式顯示申請結果（見 `AWU-LIST-012`）。但因新申請預設狀態為 `Pending`，這次自動切換 MUST 被後端依 `organizer-management` 能力的 `ORG-APPLY-005` 規則拒絕；介面 SHALL 依此預期的拒絕結果顯示「申請已送出，待平台審核」，並導向「我的主辦方」清單頁，不導向一般後台頁面，也 MUST NOT 因為自動切換呼叫失敗而顯示錯誤訊息（因為對這個流程而言，切換被拒絕是預期行為，不是異常）。若自動切換呼叫因非預期原因失敗（例如網路逾時、伺服器錯誤，而非 `ORG-APPLY-005` 的預期拒絕），介面 SHALL 仍正常顯示「申請已送出，待平台審核」並導向清單頁（申請本身已成功，自動切換只是附帶的使用者體驗優化，不影響申請結果的呈現，見 `AWU-APPLY-004`）。
 
 #### Scenario: AWU-APPLY-001 申請建立主辦方成功
 - **WHEN** 已登入使用者在申請表單填寫有效名稱並送出
@@ -271,7 +271,7 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 - **THEN** 介面 SHALL 仍顯示「申請已送出，待平台審核」，導向「我的主辦方」清單頁，MUST NOT 顯示錯誤訊息
 
 ### Requirement: 使用者可透過介面查看與切換自己所屬的主辦方
-系統 SHALL 提供「我的主辦方」清單頁，顯示使用者目前所屬的所有 Organizer 及其狀態（`Pending`／`Approved`／`Rejected`／`Suspended`），以及每筆 Organizer 的「代碼」（Organizer Id 的前 8 個字元），讓同名的 Organizer 可以區分。狀態為 `Approved` 的項目 SHALL 提供「切換」操作，呼叫切換操作情境端點時 MUST 一併帶入使用者目前持有的 Refresh Token，成功後系統 SHALL 導向一般後台首頁；非 `Approved` 狀態的項目 SHALL 顯示對應狀態說明文字，不提供切換操作。導覽列 SHALL 顯示使用者目前切換所在的 Organizer 名稱（尚未切換時顯示提示文字），並提供快速前往「我的主辦方」清單頁的入口。切換成功的回應到達時，若本分頁已登出或已改為其他帳號，系統 MUST NOT 套用這次切換取得的 Access Token，MUST NOT 導向後台首頁，並 SHALL 提示「登入狀態已變更，這次切換沒有套用。」；申請主辦方後的自動切換 SHALL 同樣不套用，但不顯示此提示。
+系統 SHALL 提供「我的主辦方」清單頁，顯示使用者目前所屬的所有 Organizer 及其狀態（`Pending`／`Approved`／`Rejected`／`Suspended`），以及每筆 Organizer 的「代碼」（Organizer Id 的前 8 個字元），讓同名的 Organizer 可以區分。狀態為 `Approved` 的項目 SHALL 提供「切換」操作，呼叫切換操作情境端點時 MUST 一併帶入每次送出當下瀏覽器保存的 Refresh Token（包含換發登入狀態後的重試），成功後系統 SHALL 導向一般後台首頁；非 `Approved` 狀態的項目 SHALL 顯示對應狀態說明文字，不提供切換操作。導覽列 SHALL 顯示使用者目前切換所在的 Organizer 名稱（尚未切換時顯示提示文字），並提供快速前往「我的主辦方」清單頁的入口。切換成功的回應到達時，若本分頁已登出或已改為其他帳號，系統 MUST NOT 套用這次切換取得的 Access Token，MUST NOT 導向後台首頁，並 SHALL 提示「登入狀態已變更，這次切換沒有套用。」；申請主辦方後的自動切換 SHALL 同樣不套用，但不顯示此提示。送出當下瀏覽器沒有保存 Refresh Token 時，系統 MUST NOT 送出切換請求，並 SHALL 提示「暫時無法確認登入狀態，請稍後再試一次。」，不導向其他頁面；申請主辦方後的自動切換 SHALL 同樣不送出，但不顯示此提示。
 
 #### Scenario: AWU-LIST-001 查看所屬主辦方清單
 - **WHEN** 已登入使用者開啟「我的主辦方」清單頁
@@ -304,6 +304,22 @@ TBD - created by archiving change ticketing-web-ui. Update Purpose after archive
 #### Scenario: AWU-LIST-008 申請後的自動切換回應到達前已換帳號
 - **WHEN** 使用者申請主辦方成功後，自動切換的回應到達前本分頁已改為其他帳號，之後切換成功
 - **THEN** 請求使用的 Access Token 仍屬於目前的帳號，不顯示切換沒有套用的提示
+
+#### Scenario: AWU-LIST-009 Access Token 過期後第一次切換
+- **WHEN** 使用者的 Access Token 已過期、Refresh Token 仍有效，在清單頁對一筆狀態為 `Approved` 的 Organizer 點選一次「切換」
+- **THEN** 系統換發登入狀態後，以換發取得的新 Refresh Token 重試切換並成功，導向一般後台首頁，不顯示錯誤訊息
+
+#### Scenario: AWU-LIST-010 點選切換時沒有保存的 Refresh Token
+- **WHEN** 清單頁已載入後，瀏覽器保存的 Refresh Token 因另一個分頁而消失，使用者點選「切換」
+- **THEN** 系統不呼叫切換操作情境端點，停留在清單頁，並顯示「暫時無法確認登入狀態，請稍後再試一次。」
+
+#### Scenario: AWU-LIST-011 換發後重試前 Refresh Token 消失
+- **WHEN** 切換請求回應 `401` 且換發成功，重試送出前瀏覽器保存的 Refresh Token 已消失
+- **THEN** 系統不送出重試，停留在清單頁，並顯示「暫時無法確認登入狀態，請稍後再試一次。」
+
+#### Scenario: AWU-LIST-012 申請後的自動切換沒有保存的 Refresh Token
+- **WHEN** 使用者申請主辦方成功後，自動切換送出時瀏覽器沒有保存 Refresh Token
+- **THEN** 系統不呼叫切換操作情境端點，仍顯示「申請已送出，待平台審核」並導向「我的主辦方」清單頁，不顯示錯誤訊息
 
 ### Requirement: 平台管理員可透過介面審核主辦方申請
 系統 SHALL 在平台管理區域的 `/platform/organizers` 提供待審核主辦方清單頁，依「後台路由僅限已切換 Organizer 或審核頁面的 Admin 進入」Requirement 的審核頁面規則保護（僅限角色為 `Admin`，不要求已切換 Organizer）。清單 SHALL 顯示每筆待審核申請的主辦方名稱與申請人；每筆 SHALL 提供「核准」與「駁回」操作，呼叫對應端點成功後，系統 SHALL 重新查詢清單，該筆申請自清單移除。

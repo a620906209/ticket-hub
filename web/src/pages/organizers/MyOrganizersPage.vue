@@ -41,12 +41,9 @@ async function loadOrganizers(): Promise<void> {
 onMounted(loadOrganizers)
 
 async function handleSwitch(organizer: OrganizerSummary): Promise<void> {
-  const refreshToken = authStore.getCurrentRefreshToken()
-  if (!refreshToken) return
-
   switchingId.value = organizer.id
   try {
-    const result = await switchOrganizerContext(organizer.id, refreshToken)
+    const result = await switchOrganizerContext(organizer.id, authStore.getCurrentRefreshToken)
     if (!authStore.applySwitchedAccessToken(result.accessToken)) {
       ElMessage.warning('登入狀態已變更，這次切換沒有套用。')
       return
