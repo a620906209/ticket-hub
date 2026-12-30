@@ -74,3 +74,5 @@
 | [0042](0042-hold-or-drop-real-responses.md) | 以扣住或丟棄真實回應重現重新查詢期間的時序 | `real-backend-timeout-tests` | 已確認 |
 | [0043](0043-in-site-poster-for-real-backend-test.md) | 海報實測使用站內圖片 | `real-backend-timeout-tests` | 已確認 |
 | [0044](0044-operate-under-loading-overlay.md) | 載入遮罩下以鍵盤與直接觸發操作，產品問題另立待辦 | `real-backend-timeout-tests` | 已確認 |
+| [0045](0045-captcha-noise-line-end-point.md) | 干擾線終點從起點以外的座標中選 | `captcha-noise-line-distinct-endpoints` | 待確認 |
+| [0046](0046-captcha-noise-random-injection.md) | 以建構子傳入干擾線的亂數來源 | `captcha-noise-line-distinct-endpoints` | 待確認 |
