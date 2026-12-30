@@ -1502,7 +1502,7 @@ onUnmounted(() => {
             :stale-notice="queueStaleNotice"
           />
 
-          <template v-else-if="showJoinPrompt">
+          <div v-else-if="showJoinPrompt" class="join-prompt">
             <el-alert
               type="warning"
               :closable="false"
@@ -1525,7 +1525,7 @@ onUnmounted(() => {
             <div>
               <el-button type="primary" :loading="joiningQueue" :disabled="!captchaToken" @click="handleJoinQueue">加入排隊</el-button>
             </div>
-          </template>
+          </div>
 
           <section v-else-if="showConfirmStep" class="confirm-step" aria-labelledby="confirm-step-heading">
             <h2 id="confirm-step-heading" ref="confirmHeadingRef" tabindex="-1">確認訂單內容</h2>
@@ -1767,6 +1767,14 @@ onUnmounted(() => {
   max-width: 1080px;
   margin: 32px auto;
   padding: 0 16px;
+  /* 讓 .page-error 與 .join-prompt 的 z-index 只在本頁內比較，不會蓋住頁面外的浮層 */
+  isolation: isolate;
+}
+/* 重新查詢最長約 30 秒，期間仍要能關閉訊息與加入排隊，因此疊在 v-loading 遮罩（z-index 2000）之上 */
+.page-error,
+.join-prompt {
+  position: relative;
+  z-index: 2001;
 }
 .layout {
   display: grid;

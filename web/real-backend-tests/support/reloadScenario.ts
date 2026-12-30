@@ -145,33 +145,29 @@ export async function moveMessageToTopDuringRetry({ page, event }: ReloadScenari
   return seats
 }
 
-/** 遮罩蓋住整頁時滑鼠點不到，用鍵盤操作（design.md 決策 7）。 */
-export async function submitJoinByKeyboard(page: Page): Promise<void> {
-  await page.getByLabel('驗證碼輸入').focus()
-  await page.keyboard.type('any')
-  const button = page.getByRole('button', { name: '加入排隊' })
-  await expect(button).toBeEnabled()
-  await button.focus()
-  await page.keyboard.press('Enter')
+export async function submitJoin(page: Page): Promise<void> {
+  const answer = page.getByLabel('驗證碼輸入')
+  await answer.click()
+  await answer.fill('any')
+  await page.getByRole('button', { name: '加入排隊' }).click()
 }
 
-export async function joinByKeyboard(page: Page, event: SeededEvent): Promise<void> {
+export async function joinOnPage(page: Page, event: SeededEvent): Promise<void> {
   const { method, pathname } = joinRequest(event)
   const response = page.waitForResponse((candidate) => candidate.request().method() === method && pathname.test(new URL(candidate.url()).pathname))
-  await submitJoinByKeyboard(page)
+  await submitJoin(page)
   expect((await response).status(), '加入排隊的回應').toBe(201)
 }
 
 /** 加入成功且入場：回到有結帳列的畫面。 */
 export async function joinAndReturnToSeatSelection(page: Page, event: SeededEvent): Promise<void> {
-  await joinByKeyboard(page, event)
+  await joinOnPage(page, event)
   // 剛加入時可能仍在排隊中，入場由後端排程放行
   await expect(page.getByRole('button', { name: '下一步' })).toBeVisible({ timeout: 20_000 })
 }
 
-/** 遮罩下的關閉鈕既點不到也無法聚焦，只能直接觸發 click。 */
 export async function closeTopMessage(page: Page): Promise<void> {
-  await page.locator('.page-error .el-alert__close-btn').dispatchEvent('click')
+  await page.locator('.page-error .el-alert__close-btn').click()
   await expect(page.locator('.page-error')).toHaveCount(0)
 }
 
