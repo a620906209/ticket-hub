@@ -268,7 +268,7 @@
       - 例外邊界：分區鍵用 `GetMemberId()`，`sub` 缺漏時會丟例外；限流在授權之後執行，未登入與非 Admin 的請求到不了這裡（SRL-010），與 `place-order` 等既有政策一致。
       - 日誌：不適用，沒有新增日誌。
 
-- [ ] 3.3 全套驗證
+- [x] 3.3 全套驗證
   - 執行 `ProjectC.Application.Tests`、`ProjectC.WebApi.Tests`、`ProjectC.Architecture.Tests`、前端全套測試、lint、build、`npm --prefix web run test:browser`（在本機執行，容器內沒有瀏覽器）、`openspec validate seat-map-edit-rate-limiting`。
   - 紀錄：
     - worktree 內：
@@ -301,5 +301,27 @@
      Test Files  75 passed (75)
           Tests  1991 passed (1991)
     ```
-    - WebApi 的 3 個失敗：以 `Development` 環境啟動時會連開發資料庫的 `db` 主機，worktree 的測試容器不在該網路內，所以解析不到主機名稱，與本次修改無關。待 commit 後在主目錄補跑這 3 個測試。
-    - `npm --prefix web run test:browser`：尚未執行。worktree 沒有 `node_modules`，待 commit 後在主目錄執行。
+    - WebApi 的 3 個失敗：以 `Development` 環境啟動時會連開發資料庫的 `db` 主機，worktree 的測試容器不在該網路內，所以解析不到主機名稱，與本次修改無關。commit 後已在主目錄補跑通過，見下方。
+    - `npm --prefix web run test:browser`：worktree 沒有 `node_modules`，commit 後已在主目錄執行，見下方。
+    - 主目錄（切到 `e563109`；`test:browser` 在 `web/` 執行）：
+    ```text
+    $ npm run test:browser
+      46 passed (15.0s)
+    $ docker compose exec -T api dotnet test tests/ProjectC.WebApi.Tests --logger "console;verbosity=normal" --filter "FullyQualifiedName~AdminBootstrapOptionsFailFastTests.CreatingHost_WithNeitherSettingConfigured_StartsNormally|FullyQualifiedName~MockServicesProductionGuardTests.StartingHost_InNonProductionWithMocks_StartsWithoutWarning|FullyQualifiedName~CaptchaAcceptAnyWarningTests.StartingHost_InNonProductionWithAcceptAny_LogsExactlyOneDisabledWarning"
+      Passed ProjectC.WebApi.Tests.Startup.MockServicesProductionGuardTests.StartingHost_InNonProductionWithMocks_StartsWithoutWarning(environmentName: "Testing") [504 ms]
+      Passed ProjectC.WebApi.Tests.Startup.AdminBootstrapOptionsFailFastTests.CreatingHost_WithNeitherSettingConfigured_StartsNormally(environmentName: "Production") [1 s]
+      Passed ProjectC.WebApi.Tests.Startup.MockServicesProductionGuardTests.StartingHost_InNonProductionWithMocks_StartsWithoutWarning(environmentName: "Development") [740 ms]
+      Passed ProjectC.WebApi.Tests.Startup.CaptchaAcceptAnyWarningTests.StartingHost_InNonProductionWithAcceptAny_LogsExactlyOneDisabledWarning(environmentName: "Development") [1 s]
+      Passed ProjectC.WebApi.Tests.Startup.AdminBootstrapOptionsFailFastTests.CreatingHost_WithNeitherSettingConfigured_StartsNormally(environmentName: "Development") [155 ms]
+      Passed ProjectC.WebApi.Tests.Startup.CaptchaAcceptAnyWarningTests.StartingHost_InNonProductionWithAcceptAny_LogsExactlyOneDisabledWarning(environmentName: "Testing") [49 ms]
+      Passed ProjectC.WebApi.Tests.Startup.AdminBootstrapOptionsFailFastTests.CreatingHost_WithNeitherSettingConfigured_StartsNormally(environmentName: "Testing") [33 ms]
+    Test Run Successful.
+    Total tests: 7
+         Passed: 7
+     Total time: 2.0137 Seconds
+    ```
+    - Chrome 實際操作（`https://127.0.0.1:15173`，以假的 `fetch` 回應代替 API 與登入，沒有連到真正的後端限流）：把座位 A-1 的排改成 B 後儲存，第 1 次回 429、第 2 次回 204。從頁面讀出的結果：
+    ```text
+    第 1 次：{"error":"請求過於頻繁，請稍後再試","count":"未儲存的變更：1","reload":false,"saveDisabled":false,"row":"B"}
+    第 2 次：{"toast":["已儲存座位圖"],"error":null,"statuses":[429,204],"sameBody":true,"count":"未儲存的變更：0"}
+    ```
