@@ -81,3 +81,5 @@
 | [0048](0048-test-evidence-and-worktree-isolation.md) | 測試證據與 worktree 隔離的理由 | 無（流程規則） | 既有規則 |
 | [0049](0049-small-change-flow.md) | 小改動流程的門檻與瀏覽器驗證退回規則 | 無（流程規則） | 已確認 |
 | [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 已確認 |
+| [0051](0051-organizer-review-conflict-message.md) | 主辦方審核衝突的回應內容 | `organizer-review-concurrency` | 待確認 |
+| [0052](0052-organizer-review-conflict-logging.md) | 主辦方審核衝突不另外記錄日誌 | `organizer-review-concurrency` | 待確認 |
