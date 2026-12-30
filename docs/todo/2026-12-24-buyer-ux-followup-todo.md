@@ -136,6 +136,9 @@
 ## 結果不明訊息（unknown-result-message-polish 審查提出）
 
 - [x] 後台主辦方審核清單 `AdminOrganizersPage.vue` 的 `loadPending` 沒有請求序號，較早的回應晚到時會蓋掉較新的清單（讀碼推論、既有行為）。（2026-12-31 完成，`fix/admin-organizers-stale-list`）
+  - 接受現狀：較早的查詢成功、較新的失敗時，較早的結果會丟棄，畫面留著舊清單，可能含已審核的申請。不處理的理由：畫面會顯示載入錯誤、重複審核會被後端以 409 擋下、海報管理頁也是同樣做法。
+- [x] 後台主辦方審核清單連續審核多筆時，審核中的那一列會提早恢復可按，可能重複送出。（2026-12-31 完成，`fix/admin-organizers-acting-state`）
+- [ ] 後端審核主辦方沒有併發控制：`ReviewOrganizerHandler` 先讀取狀態再存檔，`Organizer` 沒有併發權杖。前一次審核已完成時會回 409；兩個請求同時處理時可能都成功，後寫入者覆蓋前者（讀碼推論，兩位管理員或兩個分頁同時審核同一筆仍會發生）。需改 EF 設定，走完整流程；`AdminOrganizersPage.vue` 中「再審核一次不會重複生效」的註解屆時一併核對。
 - [ ] 補測試：`EventDetailPage.vue` 中 `resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`，刪掉後測試仍全部通過（對抗式審查以 mutation 證實）。前者另須在規格寫明：緊接的查詢失敗、較晚的載入才查得已加入時是否解除。
 
 ## 登入狀態延續（auth-session-continuity 提出）

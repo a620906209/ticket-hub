@@ -8,7 +8,8 @@ import { isUnknownResult, toErrorMessage } from '../../utils/errors'
 const organizers = ref<PendingOrganizer[]>([])
 const loading = ref(false)
 const error = ref('')
-const actingId = ref('')
+// 可同時審核多筆，每一列要等自己的審核結束才恢復可按
+const actingIds = ref(new Set<string>())
 let latestRequestSequence = 0
 let latestLoad: Promise<boolean> = Promise.resolve(true)
 
@@ -54,7 +55,7 @@ async function handleActionFailure(actError: unknown, fallback: string): Promise
 }
 
 async function handleApprove(organizer: PendingOrganizer): Promise<void> {
-  actingId.value = organizer.id
+  actingIds.value.add(organizer.id)
   try {
     await approveOrganizer(organizer.id)
     ElMessage.success('已核准')
@@ -62,12 +63,12 @@ async function handleApprove(organizer: PendingOrganizer): Promise<void> {
   } catch (actError) {
     await handleActionFailure(actError, '核准失敗')
   } finally {
-    actingId.value = ''
+    actingIds.value.delete(organizer.id)
   }
 }
 
 async function handleReject(organizer: PendingOrganizer): Promise<void> {
-  actingId.value = organizer.id
+  actingIds.value.add(organizer.id)
   try {
     await rejectOrganizer(organizer.id)
     ElMessage.success('已駁回')
@@ -75,7 +76,7 @@ async function handleReject(organizer: PendingOrganizer): Promise<void> {
   } catch (actError) {
     await handleActionFailure(actError, '駁回失敗')
   } finally {
-    actingId.value = ''
+    actingIds.value.delete(organizer.id)
   }
 }
 </script>
@@ -95,8 +96,8 @@ async function handleReject(organizer: PendingOrganizer): Promise<void> {
         <el-table-column prop="createdByDisplayName" label="申請人" />
         <el-table-column label="操作">
           <template #default="{ row }">
-            <el-button type="primary" size="small" :loading="actingId === row.id" @click="handleApprove(row)">核准</el-button>
-            <el-button type="danger" size="small" :loading="actingId === row.id" @click="handleReject(row)">駁回</el-button>
+            <el-button type="primary" size="small" :loading="actingIds.has(row.id)" @click="handleApprove(row)">核准</el-button>
+            <el-button type="danger" size="small" :loading="actingIds.has(row.id)" @click="handleReject(row)">駁回</el-button>
           </template>
         </el-table-column>
       </el-table>

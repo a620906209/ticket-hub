@@ -18,6 +18,7 @@ function findButtonsByText(wrapper: ReturnType<typeof mount>, text: string) {
 
 const pendingOrg = { id: 'org-1', name: 'Pending Org', createdByMemberId: 'member-1', createdByDisplayName: 'Alice', createdAtUtc: '2026-01-01T00:00:00Z' }
 const otherPendingOrg = { id: 'org-2', name: 'Other Org', createdByMemberId: 'member-2', createdByDisplayName: 'Bob', createdAtUtc: '2026-01-02T00:00:00Z' }
+const thirdPendingOrg = { id: 'org-3', name: 'Third Org', createdByMemberId: 'member-3', createdByDisplayName: 'Carol', createdAtUtc: '2026-01-03T00:00:00Z' }
 
 describe('AdminOrganizersPage 主辦方審核清單', () => {
   beforeEach(() => {
@@ -268,11 +269,137 @@ describe('AdminOrganizersPage 清單查詢重疊', () => {
 
     earlierReload.reject(new ApiError(500, { status: 500, detail: '清單查詢失敗。' }))
     await flushPromises()
+    // 較新的查詢還沒有結果，此時不知道畫面會不會是最新清單。
+    expect(warningSpy).not.toHaveBeenCalled()
+
     laterReload.resolve([pendingOrg])
     await flushPromises()
 
     expect(warningSpy).toHaveBeenCalledExactlyOnceWith(
       '未收到審核結果，請依最新清單確認；申請仍在清單中時可再審核一次。',
     )
+  })
+
+  // 連續核准三筆，讓三次重新查詢同時進行中；有傳入錯誤時，第一筆核准以該錯誤失敗。
+  async function approveThreeWithOverlappingReloads(firstApprovalError?: Error) {
+    const reloads = [1, 2, 3].map(() => createDeferred<PendingOrganizer[]>())
+    const laterApprovals = [2, 3].map(() => createDeferred<void>())
+    vi.mocked(organizersApi.getPendingOrganizers).mockResolvedValueOnce([pendingOrg, otherPendingOrg, thirdPendingOrg])
+    for (const reload of reloads) vi.mocked(organizersApi.getPendingOrganizers).mockReturnValueOnce(reload.promise)
+    vi.mocked(organizersApi.approveOrganizer).mockImplementationOnce(async () => {
+      if (firstApprovalError) throw firstApprovalError
+    })
+    for (const approval of laterApprovals) vi.mocked(organizersApi.approveOrganizer).mockReturnValueOnce(approval.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    for (const approveButton of findButtonsByText(wrapper, '核准')) void approveButton.trigger('click')
+    await flushPromises()
+    for (const approval of laterApprovals) {
+      approval.resolve()
+      await flushPromises()
+    }
+    expect(organizersApi.getPendingOrganizers).toHaveBeenCalledTimes(4)
+    return { wrapper, reloads }
+  }
+
+  it('[AWU-REVIEW-002] loadPending_WhenThreeRequestsOverlap_KeepsOnlyLatestList', async () => {
+    const { wrapper, reloads } = await approveThreeWithOverlappingReloads()
+
+    // 中間那次不是最早也不是最新，同樣不得結束載入或寫入清單。
+    reloads[1].resolve([thirdPendingOrg])
+    await flushPromises()
+    expect(wrapper.find('.el-skeleton').exists()).toBe(true)
+
+    reloads[2].resolve([])
+    await flushPromises()
+    reloads[0].resolve([otherPendingOrg, thirdPendingOrg])
+    await flushPromises()
+
+    expect(wrapper.find('.el-skeleton').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Other Org')
+    expect(wrapper.text()).not.toContain('Third Org')
+    expect(wrapper.text()).toContain('目前沒有待審核的主辦方申請。')
+  })
+
+  it('[AWU-WRITE-UNKNOWN-005] review_WhenThreeReloadsOverlapAndLatestFails_AsksToReloadPageOnce', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning')
+    const { reloads } = await approveThreeWithOverlappingReloads(new RequestTimeoutError())
+
+    reloads[0].resolve([otherPendingOrg, thirdPendingOrg])
+    await flushPromises()
+    reloads[1].resolve([thirdPendingOrg])
+    await flushPromises()
+    expect(warningSpy).not.toHaveBeenCalled()
+
+    reloads[2].reject(new ApiError(500, { status: 500, detail: '清單查詢失敗。' }))
+    await flushPromises()
+    expect(warningSpy).toHaveBeenCalledExactlyOnceWith(
+      '未收到審核結果，待審核清單也更新失敗。請重新整理頁面，確認申請是否仍在清單中再決定是否重新審核。',
+    )
+  })
+})
+
+describe('AdminOrganizersPage 同時審核多筆時的按鈕狀態', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+    vi.mocked(organizersApi.getPendingOrganizers).mockReset()
+    vi.mocked(organizersApi.approveOrganizer).mockReset()
+    vi.mocked(organizersApi.rejectOrganizer).mockReset()
+  })
+
+  function areRowButtonsDisabled(wrapper: ReturnType<typeof mount>, organizerName: string) {
+    const row = wrapper.findAll('.el-table__body tr').find((tableRow) => tableRow.text().includes(organizerName))!
+    return row.findAll('button').map((button) => button.attributes('disabled') !== undefined)
+  }
+
+  describe.each([
+    { ...REVIEW_ACTIONS[0], scenario: 'AWU-REVIEW-002' },
+    { ...REVIEW_ACTIONS[1], scenario: 'AWU-REVIEW-003' },
+  ])('$button', ({ button, api, scenario }) => {
+    async function reviewBoth() {
+      const firstReview = createDeferred<void>()
+      const secondReview = createDeferred<void>()
+      vi.mocked(organizersApi[api])
+        .mockReturnValueOnce(firstReview.promise)
+        .mockReturnValueOnce(secondReview.promise)
+      const wrapper = mountPage()
+      await flushPromises()
+      const reviewButtons = findButtonsByText(wrapper, button)
+      await reviewButtons[0].trigger('click')
+      await reviewButtons[1].trigger('click')
+      return { wrapper, firstReview, secondReview }
+    }
+
+    it(`[${scenario}] review_WhenAnotherRowIsReviewed_KeepsBothRowsDisabledUntilEachFinishes`, async () => {
+      vi.spyOn(ElMessage, 'error')
+      vi.mocked(organizersApi.getPendingOrganizers).mockResolvedValue([pendingOrg, otherPendingOrg])
+      const { wrapper, firstReview } = await reviewBoth()
+
+      expect(areRowButtonsDisabled(wrapper, 'Pending Org')).toEqual([true, true])
+      expect(areRowButtonsDisabled(wrapper, 'Other Org')).toEqual([true, true])
+
+      // 409 不會重新查詢清單，兩列都留在畫面上，才看得出只有結束的那一列恢復。
+      firstReview.reject(new ApiError(409, { status: 409, detail: '申請已處理。' }))
+      await flushPromises()
+      expect(areRowButtonsDisabled(wrapper, 'Pending Org')).toEqual([false, false])
+      expect(areRowButtonsDisabled(wrapper, 'Other Org')).toEqual([true, true])
+    })
+
+    it(`[${scenario}] review_WhenOtherRowFinishesAndListReloads_KeepsPendingRowDisabled`, async () => {
+      vi.mocked(organizersApi.getPendingOrganizers)
+        .mockResolvedValueOnce([pendingOrg, otherPendingOrg])
+        .mockResolvedValueOnce([otherPendingOrg])
+      const { wrapper, firstReview } = await reviewBoth()
+
+      firstReview.resolve()
+      await flushPromises()
+
+      // 第二筆的審核還沒有結果，清單重新顯示後仍不得重複送出。
+      expect(wrapper.text()).not.toContain('Pending Org')
+      expect(areRowButtonsDisabled(wrapper, 'Other Org')).toEqual([true, true])
+      await findButtonsByText(wrapper, button)[0].trigger('click')
+      expect(organizersApi[api]).toHaveBeenCalledTimes(2)
+    })
   })
 })
