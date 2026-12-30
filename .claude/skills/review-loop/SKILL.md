@@ -75,8 +75,9 @@ description: 規格與實作的送審流程：規格審查順序、hardener 最�
 
 1. 在主目錄執行 `git checkout --detach <分支>`（`feature/<change>` 或 `fix/<名稱>`）。
 2. 執行 `npm --prefix web run test:browser`。
-3. 以 claude-in-chrome 實際操作受影響流程。數字與狀態以頁面文字或 DB 核對，不只依截圖判讀。
-4. 完成後主目錄切回 master。
+3. 主環境的 `web` 容器停著時先啟動（`docker compose start web`），驗證完再停回。
+4. 以 claude-in-chrome 實際操作受影響流程。數字與狀態以頁面文字或 DB 核對，不只依截圖判讀。
+5. 完成後主目錄切回 master。
 
 **發現 bug 時的退回**：
 
