@@ -269,6 +269,7 @@
 - **TDD 預設**：凡 task 涉及可觀察行為且適合自動化測試，先新增或修改最小相關測試並執行，確認測試因目標行為不符而失敗（不是編譯或環境錯誤）；再做最小實作使測試通過。若進行重構，重構後重跑相關測試；若無需重構，只將重構步驟記錄為 N/A。將 RED（命令、失敗測試／斷言、實際失敗訊息原文摘錄（例如 Expected／Actual，只寫「失敗」不算證據）、目標行為失敗原因及其發生在正式程式碼修改前）、GREEN 與重構後重跑（或 N/A）的命令和結果摘要，記錄在 `tasks.md` 對應 task 下；沒有 `tasks.md` 時記錄於實作交接摘要，且呼叫 `strict-reviewer` 時須將該摘要完整附在 prompt 中（subagent 讀不到對話內容，未附上會因無法核對證據而判定 blocking）。相關測試通過且證據已記錄後才標記 task 完成。測試與實作可在同一 task 內完成，不要求 `tasks.md` 一定拆成獨立 task。
 - **TDD 例外**：純文件或沒有合理自動化行為測試的 task，可將 TDD 標示為 N/A 並說明原因；這只豁免 RED／GREEN 流程。若 task 對應 Acceptance Criteria，仍須依一般測試規範驗證，或使用 `design.md` 已正式核准的替代驗證。不得把編譯、環境或測試設定失敗當成預期的 RED。
 - **RED 還原驗證**：「RED 發生在修改前」只能自行申報、無法查證，因此 bug fix，以及下單、排隊、座位／庫存等核心業務邏輯的 task，GREEN 後另須證明「測試在沒有這次修改時會失敗」：由主 agent（非 `strict-reviewer`，其維持唯讀）執行 `git stash push -u -- <正式程式碼路徑>` → 在容器內跑相關測試，確認因目標行為不符而失敗 → `git stash pop`，並將命令與失敗輸出記錄於 RED 證據旁。pop 前先以 `git stash list` 確認該 stash 存在；pop 失敗或有衝突時立即停止並回報，不得自行修復工作樹。尚未 commit 的修改一律用 `bash scripts/verify-test-evidence.sh restore` 執行；暫時改動正式程式碼的驗證用同一支腳本的 `mutate`，一次一個改動。理由：手動操作曾連續遺漏命令與 pop 輸出，合併改動也曾遮蔽彼此的結果。
+  - **例外：整檔還原會編譯失敗時改用 `mutate`**。只適用於這次修改新增了測試用的注入點（例如建構子可傳入 `Random`），還原整個檔案會連注入點一起移除、測試無法編譯的情況。做法是保留注入點，用 `bash scripts/verify-test-evidence.sh mutate` 只把修正的邏輯改回舊行為，測試必須以預期的錯誤失敗。改回的必須正好是造成 bug 的那幾行，並在 `tasks.md` 寫明使用例外的理由。其他情況一律用 `restore`。
 - **證據貼原文**：RED、還原驗證、全套測試的紀錄一律貼實際輸出——每個失敗測試的名稱與訊息、每個測試專案的摘要行、`git stash` 指令輸出；不得以數字、「全數通過」或「與 X 相同」代替。輸出沒擷取完整就不算驗證過。
 - **測試框架**：xUnit（預設）；斷言可搭配 FluentAssertions；mock 用 Moq / NSubstitute
 - 整合測試使用 Testcontainers 啟動獨立 DB 容器，禁止連線至開發用的 db 服務
