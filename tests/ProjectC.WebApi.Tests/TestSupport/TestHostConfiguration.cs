@@ -37,6 +37,8 @@ internal static class TestHostConfiguration
                 ["CreateEventRateLimiting:PermitLimit"] = "1000",
                 // 共用 host 的測試都來自同一個分區，申請重設密碼的次數會超過預設的 5 次／300 秒。
                 ["PasswordResetRateLimiting:PermitLimit"] = "1000",
+                // 共用 host 的測試以同一管理員多次編輯座位圖時，會超過預設的 10 次／60 秒。
+                ["SeatMapEditRateLimiting:PermitLimit"] = "1000",
             });
         });
 

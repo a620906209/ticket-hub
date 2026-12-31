@@ -56,6 +56,7 @@
 - 海報圖片限流：`GET /api/posters/{imageId}` 用獨立政策 `poster-image`（不共用 `public-read`，一頁活動列表就會讀 20 張），依用戶端 IP 分區，預設 600 次／60 秒，設定節 `PosterImageRateLimiting`（`PermitLimit`、`WindowSeconds`，啟動時驗證）。
 - 海報圖片並行限制：兩個圖片端點在每個 API 實例合計最多同時處理 8 個請求，另可排隊 200 個，超過回 429（格式同上；沒有 `Retry-After`）。只套用在標記 `[PosterImageConcurrency]` 的端點。
 - 建立活動限流：政策 `create-event`，依主辦方（`OrganizerId`）分區，預設 10 次／60 秒，設定節 `CreateEventRateLimiting`（啟動時驗證）。
+- 座位圖編輯限流：整張修改與設定排兩個端點共用政策 `edit-seat-map`，依管理員會員 Id 分區，預設 10 次／60 秒，設定節 `SeatMapEditRateLimiting`（`PermitLimit`、`WindowSeconds`，啟動時驗證）。通過授權的請求不論結果都計入額度，401／403 不計；超額回 429（格式同上）。
 - 限流與並行限制都由各 API 實例各自計數，多副本時實際額度最多約為設定值乘以副本數。
 
 ### 建立活動的海報錯誤

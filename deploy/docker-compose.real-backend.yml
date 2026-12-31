@@ -68,6 +68,7 @@ services:
       CaptchaRateLimiting__PermitLimit: "100000"
       PublicReadRateLimiting__PermitLimit: "100000"
       SeatMapRateLimiting__PermitLimit: "100000"
+      SeatMapEditRateLimiting__PermitLimit: "100000"
       CreateEventRateLimiting__PermitLimit: "100000"
       PosterImageRateLimiting__PermitLimit: "100000"
     ports:

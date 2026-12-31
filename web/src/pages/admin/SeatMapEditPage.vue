@@ -113,6 +113,9 @@ function showSaveFailure(error: unknown): void {
   if (error instanceof ApiError && error.status === 409) {
     saveError.value = error.message
     canReload.value = true
+  } else if (error instanceof ApiError && error.status === 429) {
+    // 限流回應沒有進到 handler，資料一定沒變，保留草稿讓使用者稍後原樣再存
+    saveError.value = '請求過於頻繁，請稍後再試'
   } else if (isUnknownResult(error)) {
     saveError.value = UNKNOWN_RESULT
     canReload.value = true
