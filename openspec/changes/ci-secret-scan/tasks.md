@@ -5,17 +5,17 @@
 - A：`bash scripts/tests/scan-secrets.test.sh`（假的 `docker`，不需要 Docker）
 - B：`bash scripts/tests/scan-secrets-real.test.sh`（真實掃描器）
 
-兩份測試的假金鑰都在執行時隨機產生，不寫入 repo。測試失敗時印出獨立一行的「兩個空格＋`N failed`」，`verify-test-evidence.sh` 才能判讀。
+兩份測試的假金鑰都在執行時隨機產生，不寫入 repo。測試失敗的訊息不得印出假金鑰，因為證據會貼進本檔並進入歷史。測試失敗時印出獨立一行的「兩個空格＋`N failed`」，`verify-test-evidence.sh` 才能判讀。
 
 ## 1. 掃描腳本（測試 A）
 
 - [ ] 1.1 前置檢查與準備內容（SCS-SCOPE-004、SCS-FAIL-004，SCS-FAIL-001 的工具無法使用）
-  - 測試：淺層 clone；`git`、`jq`、`docker`、`sha256sum`、`base64` 各自不存在；`docker pull` 失敗；受測 repo 沒有任何 commit；`cat-file` 回報 `missing`；另以假的 `git` 分別讓 `fetch`、`rev-list`、`cat-file`、`mktree`、`read-tree`、`checkout-index`、`log` 先輸出部分內容再以非 0 結束。各自結束碼 2，輸出含缺少的工具名稱或失敗的步驟名稱，且沒有通過訊息與 `docker run` 紀錄。結束後暫存目錄已刪除。
+  - 測試：淺層 clone；`git`、`jq`、`docker`、`sha256sum`、`base64` 各自不存在；`docker pull` 失敗；受測 repo 沒有任何 commit；`cat-file` 回報 `missing`；另以假的 `git` 分別讓 `fetch`、`rev-list`、`cat-file`、`mktree`、`read-tree`、`checkout-index`、`log` 先輸出部分內容再以非 0 結束。各自結束碼 2，輸出含缺少的工具名稱或失敗的步驟名稱，且沒有通過訊息與 `docker run` 紀錄；淺層 clone 的輸出另須說明需要完整歷史。另以假的 `sed` 與 `cp` 中途失敗，確認 `text/` 產生不完整時回 2。結束後暫存目錄已刪除。
   - 先建立只回 0 的腳本骨架。預期 RED：上述情況都回 0。
   - 實作：design 決策 2 步驟 1～7，步驟 5 的檔案數檢查除外。
   - 紀錄（RED／GREEN／重構）：
 - [ ] 1.2 執行掃描與完整性判定（SCS-FAIL-001～003、005、SCS-OUTPUT-003、SCS-IMAGE-001）
-  - 測試：掃描器結束碼 1、結束碼 125、stdout 有非 JSON 行、命中缺少必要欄位、命中的檔案不是匯出的檔案、183 但沒有命中、0 但有命中、缺少完成訊息、`chunks` 為 0；另以假的 `git` 讓匯出少一個檔案；已回報完成，但 stderr 另有 `level` 為 `error` 的紀錄或非 JSON 行，結束碼分別為 0 與 183（183 時依紀錄的 `path` 指出檔案，`path` 不是匯出的檔名時不輸出它）。每項都是結束碼 2，且沒有通過訊息；輸出要能區分「沒有完成（含掃描器結束碼）」「輸出無法判讀」「內容不完整」「有檔案沒有掃完」。`text/` 與 `blobs/` 的相同命中只算一筆，`text/` 的行號減 1。另斷言 `docker run` 的參數含 `--network none`、`--no-verification`、`--no-update`、`--no-ignore-tag`、`--fail`、`--fail-on-scan-errors`，映像符合 digest 格式。
+  - 測試：掃描器結束碼 1、結束碼 125、stdout 有非 JSON 行、命中缺少必要欄位、命中的檔案不是匯出的檔案、183 但沒有命中、0 但有命中、缺少完成訊息、`chunks` 為 0；另以假的 `git` 讓匯出少一個檔案；已回報完成，但 stderr 另有 `level` 為 `error` 的紀錄或非 JSON 行，結束碼分別為 0 與 183（兩者都依紀錄的 `path` 指出檔案與加入它的 commit，`path` 不是匯出的檔名時不輸出它）。每項都是結束碼 2，且沒有通過訊息；輸出要能區分「沒有完成（含掃描器結束碼）」「輸出無法判讀」「內容不完整」「有檔案沒有掃完」。`text/` 與 `blobs/` 的相同命中只算一筆，`text/` 的行號減 1。另斷言 `docker run` 的參數含 `--network none`、`--no-verification`、`--no-update`、`--no-ignore-tag`、`--fail`、`--fail-on-scan-errors`，映像符合 digest 格式。
   - 預期 RED：腳本尚未呼叫掃描器，這些情況都回 0，且沒有 `docker run` 紀錄。
   - 實作：design 決策 1、2 步驟 5 與 8、決策 3。
   - 紀錄（RED／GREEN／重構）：
@@ -25,7 +25,7 @@
   - 實作：design 決策 4，含 `.security/secret-scan-allowlist.txt` 的初始 4 筆。
   - 紀錄（RED／GREEN／重構）：
 - [ ] 1.4 輸出內容（SCS-OUTPUT-001、SCS-OUTPUT-002）
-  - 測試：命中輸出含偵測器名稱、檔案、行號、commit、SHA-256；完整輸出不含 `Raw`、`RawV2`、`Redacted`。掃描器失敗，且 stdout 的非 JSON 行、stderr 的 `msg` 或 `error` 含有該值時，完整輸出不含該值，但含掃描器的結束碼；其中一例的 stdout 是空的。命中沒有行號時輸出「行號不明」並回 1。查不到對應 commit 時列出 blob SHA 並回 1。檔名含換行與 `::error::` 時，沒有任何輸出行以 `::` 開頭。掃描器結束碼 1 但已回報命中時回 2，仍列出命中。
+  - 測試：命中輸出含偵測器名稱、檔案、行號、commit、SHA-256；完整輸出不含 `Raw`、`RawV2`、`Redacted`、`SecretParts`。偵測器名稱含空白或 `::` 時回 2，且不輸出該名稱。掃描器失敗，且 stdout 的非 JSON 行、stderr 的 `msg` 或 `error` 含有該值時，完整輸出不含該值，但含掃描器的結束碼；其中一例的 stdout 是空的。命中沒有行號時輸出「行號不明」並回 1。查不到對應 commit 時列出 blob SHA 並回 1。檔名含換行與 `::error::` 時，沒有任何輸出行以 `::` 開頭。掃描器結束碼 1 但已回報命中時回 2，仍列出命中。
   - 預期 RED：1.3 完成後的輸出只有筆數與判定，缺少位置資訊。不含值的斷言一開始就會通過，另以 `bash scripts/verify-test-evidence.sh mutate` 改成輸出 `Raw` 證明會失敗；再改成轉印 stderr，證明 stdout 為空的案例會失敗。
   - 實作：design 決策 5，以及決策 2 的「對應回原始位置」。
   - 紀錄（RED／mutate／GREEN／重構）：
@@ -33,11 +33,11 @@
 ## 2. 真實掃描器
 
 - [ ] 2.1 拋棄式 repo（測試 B；SCS-SCOPE-001～003、005～006、SCS-FAIL-005、SCS-ALLOW-005、SCS-OUTPUT-001）
-  - 測試：加入後刪除、只在合併 commit 加入、只在合併 commit 加入後刪除、改名同時加入後刪除、commit 訊息、加上 `trufflehog:ignore`，各自回 1 並指出正確的 commit、檔案與行號（commit 訊息只需正確 commit 與標示），輸出不含假金鑰；金鑰位於檔案約 300 KB 之後、位於前面已累積約 200 KB 訊息的 commit 訊息，commit 與行號仍正確；金鑰以明文位於 SVG、PDF、PNG、GIF、JPEG、WOFF2 檔案時，指出正確的檔案與行號；位於 gzip、zip 內的純文字檔時，指出正確的檔案；含損毀 zip 的 repo 回 2 並指出該檔案；沒有金鑰的 repo 回 0；從 worktree 與 detached HEAD 執行結果相同；不可到達的分支上的金鑰不命中。
+  - 測試：加入後刪除、只在合併 commit 加入、只在合併 commit 加入後刪除、改名同時加入後刪除、commit 訊息、加上 `trufflehog:ignore`，各自回 1 並指出正確的 commit、檔案與行號（commit 訊息只需正確 commit 與標示），輸出不含假金鑰；金鑰位於檔案約 300 KB 之後、位於前面已累積約 200 KB 訊息的 commit 訊息，commit 與行號仍正確；金鑰以明文位於 SVG、PDF、PNG、GIF、JPEG、WOFF2 檔案時，指出正確的 commit、檔案與行號；位於完整的 gzip 內時，指出正確的 commit 與檔案；repo 含內容開頭損毀的 gzip（保留 10 位元組檔頭，其後改為 `0xff`）時回 2，並指出該檔案與加入它的 commit；沒有金鑰的 repo 回 0；從 worktree 與 detached HEAD 執行結果相同；不可到達的分支上的金鑰不命中。
   - 掃描器行為由 1.x 的實作串起，可能一寫好就通過。RED 以 `mutate` 取得，一次一個：把 `rev-list --objects scan` 限制為只列最新 commit，加入後刪除的案例失敗；拿掉定位時的 `--diff-merges=separate`，合併 commit 的案例失敗；拿掉 commit 訊息匯出，該案例失敗；拿掉 `--no-ignore-tag`，忽略註解的案例失敗；不掃 `text/`，SVG 與 PDF 等案例失敗；不掃 `blobs/`，gzip 案例失敗。
   - 紀錄（mutate／GREEN／重構）：
 - [ ] 2.2 掃描本專案（SCS-CI-001）
-  - `bash scripts/scan-secrets.sh` 結束碼 0，輸出的豁免筆數大於 0。再以空的清單執行，結束碼 1，且列出的命中只有這 4 個值；有其他命中時停下回報，不得直接加入清單。
+  - `bash scripts/scan-secrets.sh` 結束碼 0，輸出的豁免筆數大於 0。再以空的清單執行，結束碼 1，且列出的命中只有這 4 個值；有其他命中時停下回報，不得直接加入清單。掃描只看已 commit 的內容，因此本 change 的檔案 commit 後、push 前要再執行一次。
   - TDD N/A：這是對實際內容的一次驗證，之後由 CI 每次執行。
   - 紀錄：
 
