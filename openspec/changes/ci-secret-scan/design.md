@@ -59,20 +59,20 @@ TruffleHog 內建的 git 掃描看不到合併 commit 自己的變更，因此�
 
 1. 前置檢查：`git`、`jq`、`docker`、`sha256sum`、`base64` 可用；`git rev-parse --is-shallow-repository` 為 `false`；豁免清單可解析。
 2. 以 `mktemp -d` 建立暫存目錄，結束時以 `trap` 刪除。
-3. 在暫存目錄建立 bare repo，從受測 repo fetch `HEAD` 到 `refs/heads/scan`。範圍因此固定為 `HEAD` 可到達的歷史，detached HEAD（`actions/checkout`）與 worktree 都適用。
+3. 在暫存目錄建立 bare repo，從受測 repo fetch `HEAD` 到 `refs/heads/scan`。暫存 repo 的指令以 `GIT_CONFIG_NOSYSTEM=1` 與空的 `GIT_CONFIG_GLOBAL` 執行，避免使用者的 git 設定改變輸出；空設定檔只加上受測 repo 的 `safe.directory`。範圍因此固定為 `HEAD` 可到達的歷史，detached HEAD（`actions/checkout`）與 worktree 都適用。
 4. 以 `rev-list --objects --no-object-names scan` 與 `cat-file --batch-check` 列出全部 blob；結果含 `missing` 或 blob 數為 0 即失敗。再用 `git mktree` 組成以 blob SHA 為檔名的 tree，並以獨立的 `GIT_INDEX_FILE` 執行 `read-tree` 與 `checkout-index -a` 匯出到 `blobs/`。不逐一呼叫 `git cat-file`，在 Windows 上會太慢。匯出檔名是 SHA，所以 `.gitattributes` 與副檔名都不影響掃描；另設定 `core.autocrlf=false`。
-5. 把 `blobs/` 複製到 `text/`，並在每個檔案最前面插入一行 4,095 個 `x`（加換行共 4 KB），其餘位元組不變。空檔案不需要插入。`blobs/` 與 `text/` 的檔案數都必須等於 blob 數，否則失敗。
-6. 以 `git log --format='commit %H%n%w(0,1,1)%B'` 把 commit 訊息匯出成一個檔案。訊息內文都縮排一格，因此行首的 `commit <SHA>` 只會是分隔行。
+5. 把 `blobs/` 複製到 `text/`，並在每個檔案最前面插入一行 4,095 個 `x`（加換行共 4 KB），其餘位元組不變（`LC_ALL=C sed -b`）。空檔案不需要插入。`blobs/` 與 `text/` 的檔案數都必須等於 blob 數；`blobs/` 的總位元組數必須等於 `cat-file` 回報的大小合計，`text/` 則再加上非空檔案數乘以 4,096。任一不符即失敗。
+6. 以 `git log --format='====%n%w(0,1,1)%B' scan` 把 commit 訊息匯出成一個檔案，另以 `git log --format=%H scan` 匯出同順序的 SHA 清單。訊息內文都縮排一格，因此行首的 `====` 只會是分隔行，第 N 個分隔行對應清單第 N 個 SHA；兩者數量不同即失敗。分隔行不放 SHA：實測前一則訊息含 `sonarqube` 時，SonarCloud 偵測器會把下一行的 40 位 SHA 當成金鑰。
 7. 本機沒有該映像時先執行 `docker pull`，失敗即結束。下載訊息因此不會混進掃描器的 stderr。
-8. `blobs/`、`text/` 與 commit 訊息檔以唯讀掛載，執行一次掃描器。
+8. `blobs/`、`text/` 與 commit 訊息檔放在暫存目錄下的專用子目錄，SHA 清單等其他暫存檔不放在裡面。整個子目錄以單一的 `--mount type=bind,source=<子目錄>,target=/scan,readonly` 掛載，執行一次掃描器。實測 Docker Desktop 在來源不存在時不會報錯，因此掛載是否有效靠執行前確認子目錄存在，以及決策 3 的 `chunks` 檢查。
 
 兩份副本都要掃：`text/` 讓掃描器不會依檔頭略過 SVG、PDF 與圖片，`blobs/` 讓壓縮檔仍能解開。`text/` 的命中行號減 1，再以偵測器、SHA-256、blob、行號去除重複，之後的判定、筆數與輸出都用去除重複後的結果。
 
 在 Git Bash 執行時，掛載路徑以 `cygpath -m` 轉換，`MSYS_NO_PATHCONV=1` 只加在 `docker` 指令。
 
-步驟 3～7 任一指令失敗時以失敗結束，不執行掃描器。每個指令的輸出先寫入檔案並檢查結束碼，不用管線串接，否則上游失敗會被下游的成功蓋掉；清單在上游就被截斷時，步驟 5 的數量比對也看不出來。
+步驟 3～7 任一指令失敗時以失敗結束，不執行掃描器。整支腳本（含決策 3～5 的 `jq`、`sha256sum`、`base64`）每個指令的輸出都先寫入檔案並檢查結束碼，不用管線或 process substitution，否則上游失敗會被下游的成功蓋掉；清單在上游就被截斷時，步驟 5 的數量比對也看不出來。
 
-**對應回原始位置**：未豁免的命中才需要查。檔案的命中以 `git log --topo-order --reverse --diff-merges=separate --no-renames --raw --no-abbrev -z --format='commit %H' --find-object=<blob> scan` 取第一筆「變更後為該 blob」的 commit 與路徑。`--diff-merges=separate` 讓合併 commit 也列入，`-z` 讓特殊檔名不影響解析。commit 訊息的命中取該行之前最近的分隔行。查不到位置時，仍列出 blob SHA 並視為未豁免的命中。
+**對應回原始位置**：未豁免的命中才需要查。檔案的命中以 `git log --topo-order --reverse --diff-merges=separate --no-renames --raw --no-abbrev -z --format='commit %H' --find-object=<blob> scan` 取第一筆「變更後為該 blob」的 commit 與路徑。`--diff-merges=separate` 讓合併 commit 也列入，`-z` 讓特殊檔名不影響解析。同一個 blob 只查一次，查到就輸出。commit 訊息的命中取該行之前最近的分隔行，再對應到 SHA 清單。查不到位置時，仍列出 blob SHA 並視為未豁免的命中。
 
 不做「PR 只掃差異」：全部掃完約 26 秒，省下的時間不值得多一套範圍計算。
 
@@ -93,6 +93,7 @@ TruffleHog 內建的 git 掃描看不到合併 commit 自己的變更，因此�
 | 結束碼 183 但沒有命中，或結束碼 0 卻有命中 | 失敗：輸出無法判讀 |
 | stderr 沒有 `finished scanning` 訊息，或其 `chunks` 不大於 0 | 失敗：掃描內容不完整 |
 | stderr 有任何一行不是 JSON，或 `level` 不是 `info` 開頭 | 失敗：有檔案沒有掃完，列出 `path` 對應的檔案 |
+| 已豁免與未豁免的筆數相加，不等於去除重複後的總數 | 失敗：輸出無法判讀 |
 | 有任一筆命中未豁免 | 失敗：列出未豁免的命中 |
 | 其他 | 通過 |
 
@@ -119,8 +120,8 @@ TruffleHog 內建的 git 掃描看不到合併 commit 自己的變更，因此�
 public repo 的 Actions log 任何人都能看。
 
 - 每筆命中只輸出偵測器名稱、檔案、行號、commit、SHA-256。不輸出 `Raw`、`RawV2`、`Redacted`、`SecretParts`。偵測器名稱只接受英數字與 `-`、`_`、`.`，行號只接受整數，不符合時視為輸出無法判讀。
-- **不轉印掃描器的訊息文字**，包含 stdout、stderr 與其中的 `msg` 欄位，因為無法保證其中沒有命中值。錯誤紀錄只取用 `path`：去掉掛載前綴後，必須正好是匯出的檔名（blob SHA）或 commit 訊息檔，才用來列出該檔案的 blob SHA、commit 與路徑；不符合時只說明有檔案沒有掃完。失敗時只輸出本腳本自己的原因說明與結束碼；要看細節時在本機以說明文件的指令重跑。
-- 檔案路徑以 JSON 字串輸出，避免特殊檔名被 Actions 當成 workflow command。
+- **不轉印掃描器的訊息文字**，包含 stdout、stderr 與其中的 `msg` 欄位，因為無法保證其中沒有命中值。錯誤紀錄只取用 `path`：在 `jq` 內去掉 `/scan/` 前綴（避免 Git Bash 轉換路徑，並處理 `jq.exe` 輸出的 CRLF）後，必須正好是匯出的檔名（blob SHA）或 commit 訊息檔，才用來列出該檔案的 blob SHA、commit 與路徑；不符合時只說明有檔案沒有掃完。失敗時只輸出本腳本自己的原因說明與結束碼；要看細節時在本機以說明文件的指令重跑。
+- 檔案路徑以 JSON 字串輸出，並把 `##[` 改寫成 `##\u005b`，避免特殊檔名被 Actions 當成 workflow command。JSON 編碼能處理換行與行首的 `::`，但不會改變 `##[`。
 
 SHA-256 可用來猜測低強度的密碼。命中值在公開 repo 中本來就能直接看到，沒有增加外洩；失敗後的處理以撤銷金鑰為準。
 
@@ -135,16 +136,16 @@ pull request 掃的是 GitHub 產生的合併結果，歷史包含 PR 的每個 
 受測對象是 shell 腳本與 CI 設定，不是 .NET 或前端程式。
 
 - `scripts/tests/scan-secrets.test.sh`：以放在 `PATH` 前面的假 `docker` 回傳指定的 stdout、stderr 與結束碼，並記錄參數。不需要 Docker。也檢查 `ci.yml` 的設定。
-- `scripts/tests/scan-secrets-real.test.sh`：以真實掃描器掃描拋棄式 repo。假金鑰在執行時隨機產生，不寫入 repo，否則會被掃描自己命中。隨機部分只用十六進位字元，避免碰巧含有英文單字而被掃描器當成誤判略過。
+- `scripts/tests/scan-secrets-real.test.sh`：以真實掃描器掃描拋棄式 repo。假金鑰在執行時隨機產生，不寫入 repo，否則會被掃描自己命中。隨機部分只用數字，避免碰巧含有英文單字而被掃描器當成誤判略過；已確認純數字的密碼會命中。
 
 兩份測試失敗時都要印出獨立一行的「兩個空格＋`N failed`」，`scripts/verify-test-evidence.sh` 才會認定為測試失敗。
 
-**測試種類例外（待 Hank 核准）**：`.claude/rules/openspec.md` 要求 AC 對應 xUnit 或 Vitest 測試。本 change 的全部 AC 改用上述兩份 shell 測試與一次實際掃描。
+**測試種類例外（Hank 已於 2026-12-31 核准）**：`.claude/rules/openspec.md` 要求 AC 對應 xUnit 或 Vitest 測試。本 change 的全部 AC 改用上述兩份 shell 測試與一次實際掃描。
 
 | 範圍 | 替代驗證任務 |
 |---|---|
 | SCS-SCOPE-001～003、005～006、SCS-ALLOW-005 | 2.1（真實掃描器） |
-| SCS-SCOPE-004、SCS-FAIL-001～005 | 1.1、1.2；SCS-FAIL-005 另有 1.3、2.1 |
+| SCS-SCOPE-004、SCS-FAIL-001～005 | 1.1、1.2；SCS-FAIL-002、005 另有 1.3，SCS-FAIL-005 另有 2.1 |
 | SCS-ALLOW-001～004 | 1.3 |
 | SCS-OUTPUT-001～003、SCS-IMAGE-001 | 1.2、1.4；SCS-OUTPUT-001 另有 2.1 |
 | SCS-CI-001 | 2.2 |
@@ -177,10 +178,10 @@ Hank 同時核准了三項屬於後續 change 的決策，先記成 ADR，不在
 - [部分偵測器的 `Raw` 可能只是識別碼，豁免後同一識別碼搭配的其他密鑰也會被略過] → 說明文件要求加入豁免前確認命中值本身就是密碼或金鑰；只是識別碼時改用不會命中的假值，不加入清單。
 - [掃描器的規則不含某種格式，或把密碼當成誤判略過] → 接受。試跑時，內含英文單字的假密碼確實沒有被命中。GitHub secret scanning 與審查作為補充。
 - [壓縮檔內的 SVG、PDF、圖片等被依類型略過的檔案，以及圖片或 PDF 內以壓縮形式存放的文字，不會被掃到] → 接受，寫入說明文件。目前歷史中沒有 PDF。
-- [截斷或損毀的壓縮檔可能整個或部分沒有掃到，掃描器也不回報錯誤，因此 CI 會通過] → 接受（由 Claude 代選，見 ADR 0063）。這類檔案少見，要偵測就得自己逐一檢查各種壓縮格式；目前歷史中沒有壓縮檔。
+- [截斷或損毀的壓縮檔可能整個或部分沒有掃到，掃描器也不回報錯誤，因此 CI 會通過] → 接受（見 ADR 0063）。這類檔案少見，要偵測就得自己逐一檢查各種壓縮格式；目前歷史中沒有壓縮檔。
 - [豁免清單的某一行本身被偵測器命中] → 接受；結果是 CI 失敗，不會漏報，處理方式與其他命中相同。
-- [PR 有合併衝突，或 commit 訊息含 `[skip ci]` 時，GitHub 不執行 workflow] → 接受；下一次執行會掃到完整歷史。
-- [損毀的壓縮檔進入歷史後，每次 CI 都會失敗] → 接受，目前歷史中沒有。PR 階段就會失敗，並指出檔案，由作者從分支移除該 commit；已進入 master 時由 Hank 決定。
+- [PR 有合併衝突，或 commit 訊息含 `[skip ci]` 時，GitHub 不執行 workflow；連續 push 時，前一次執行可能被取消] → 接受；下一次執行會掃到完整歷史。
+- [掃描器會回報錯誤的損毀壓縮檔進入歷史後，每次 CI 都會失敗] → 接受，目前歷史中沒有。PR 階段就會失敗，並指出檔案，由作者從分支移除該 commit；已進入 master 時由 Hank 決定。
 - [同一檔案相鄰位置重複出現同一個值時，掃描器可能只回報其中一處] → 接受；仍會失敗，修正後重跑即可。
 - [掃描器升版後出現新的命中，擋住所有 PR] → 版本固定，升版走一般 PR，在該 PR 內處理新命中。
 - [Docker Hub 無法下載時 CI 失敗] → 接受，重跑即可；不改成略過。

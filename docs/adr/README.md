@@ -93,6 +93,6 @@
 | [0060](0060-trivy-fixed-only.md) | Trivy 只擋已有修正版的高風險漏洞 | 未開（OWASP 待辦第 1 組） | 已確認，尚未實作 |
 | [0061](0061-npm-audit-in-ci.md) | npm audit 納入 CI，先合併既有修正再定等級 | 未開（OWASP 待辦第 1 組） | 已確認，尚未實作 |
 | [0062](0062-zap-report-upload-check.md) | ZAP 報告確認不含漏洞細節與 Token 後才上傳 | 未開（OWASP 待辦第 2 組） | 已確認，尚未實作 |
-| [0063](0063-secret-scan-every-file-version.md) | 每次 CI 都掃歷史中每個檔案的每個版本 | `ci-secret-scan` | 待確認 |
-| [0064](0064-secret-scan-allowlist-by-value.md) | Secret 掃描以命中值豁免，不以路徑豁免 | `ci-secret-scan` | 待確認 |
-| [0065](0065-secret-scan-no-verification.md) | Secret 掃描不向外部服務驗證金鑰 | `ci-secret-scan` | 待確認 |
+| [0063](0063-secret-scan-every-file-version.md) | 每次 CI 都掃歷史中每個檔案的每個版本 | `ci-secret-scan` | 已確認 |
+| [0064](0064-secret-scan-allowlist-by-value.md) | Secret 掃描以命中值豁免，不以路徑豁免 | `ci-secret-scan` | 已確認 |
+| [0065](0065-secret-scan-no-verification.md) | Secret 掃描不向外部服務驗證金鑰 | `ci-secret-scan` | 已確認 |
