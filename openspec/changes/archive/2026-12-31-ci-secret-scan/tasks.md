@@ -460,6 +460,21 @@
     exit=0
     ```
 
+    實作 commit 後、push 前重跑，HEAD 為 `333bf1b`：
+
+    ```text
+    $ bash scripts/scan-secrets.sh
+    已豁免 23 筆
+    掃描通過：沒有未豁免的命中
+
+    real	0m35.270s
+    user	0m3.073s
+    sys	0m14.230s
+    exit=0
+    ```
+
+    未完成：push 後記錄 CI `security` job 的結果與耗時。
+
     空清單，耗時 37 秒；23 筆命中只有清單中的 4 個 SHA-256：
 
     ```text
