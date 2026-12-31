@@ -14,9 +14,8 @@
 
 目標：在不顯著拖慢 PR CI 的前提下，攔截外洩金鑰、容器映像高風險 CVE 與 K8s 錯誤設定（對應 OWASP A05、A06、A08）。
 
-- [ ] **Git Secret 掃描（Gitleaks）**
-  - 於 `.github/workflows/ci.yml` 新增 `security` job，對 PR diff 與 repo 執行 `gitleaks` 掃描。
-  - 如有測試用假金鑰（例如整合測試 fixture），於 `.gitleaksignore` 明確標註理由與範圍，避免誤報。
+- [x] **Git Secret 掃描**（已用 TruffleHog 完成，2026-12-31，change `ci-secret-scan`）
+  - `.github/workflows/ci.yml` 的 `security` job 掃描完整 git 歷史；用法與豁免方式見 `docs/2026-12-31-secret-scanning.md`。
 - [ ] **容器映像與 K8s 設定掃描（Trivy）**
   - 建置 `deploy/api.Dockerfile`（`runtime` 與 `migrator` target）及 `deploy/web.Dockerfile`，執行 `trivy image --severity HIGH,CRITICAL --exit-code 1`。
   - 對 `k8s/` 與 `deploy/` 執行 `trivy config` 檢查安全設定（非 root、capabilities、resource limits 等）。
