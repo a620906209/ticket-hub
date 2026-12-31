@@ -41,10 +41,11 @@ export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$work/gitconfig"
 : > "$GIT_CONFIG_GLOBAL"
 
-# 隨機部分只用數字：含英文單字時掃描器會當成誤判略過。
+# 隨機部分只用數字且不含 2048：含英文單字或 2048 時掃描器會當成誤判略過。
 secrets=()
 new_secret() {
   local password="$RANDOM$RANDOM$RANDOM"
+  password="${password//2048/2049}"
   secrets+=("$password")
   connection="Server=db.example.internal;Database=appdb;User Id=sa;Password=$password;"
 }
