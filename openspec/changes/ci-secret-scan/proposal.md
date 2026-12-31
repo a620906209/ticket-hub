@@ -36,5 +36,5 @@ repo 是公開的，但 CI 不檢查金鑰外洩。現有兩道防線都有缺�
 - 新增：`scripts/scan-secrets.sh`、`scripts/tests/scan-secrets.test.sh`、`scripts/tests/scan-secrets-real.test.sh`、`.security/secret-scan-allowlist.txt`、`docs/2026-12-31-secret-scanning.md`。
 - 修改：`.github/workflows/ci.yml`、`docs/review/TODO.md`（M-4 與階段 4 ⑪ 的註記）。
 - 產品程式碼、API、資料庫、部署設定不變。
-- CI 多一個並行的 job；本機試跑約 14 秒，另需下載約 64 MB 的掃描器映像。
+- CI 多一個並行的 job；本機試跑約 26 秒，另需下載約 64 MB 的掃描器映像。
 - 規模：1 個 capability、9 項 task，未達拆分門檻，不拆分。
