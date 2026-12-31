@@ -1,6 +1,6 @@
 # 0056 座位圖修改端點加上頻率限制
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2026-12-31）
 - 日期：2026-12-31
 - 來源：change `seat-map-edit-rate-limiting`
 
