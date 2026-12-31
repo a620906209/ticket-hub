@@ -83,9 +83,9 @@
 | [0050](0050-split-claude-md.md) | CLAUDE.md 的拆分方式 | 無（流程規則） | 已確認 |
 | [0051](0051-organizer-review-conflict-message.md) | 主辦方審核衝突的回應內容 | `organizer-review-concurrency` | 已確認 |
 | [0052](0052-organizer-review-conflict-logging.md) | 主辦方審核衝突不另外記錄日誌 | `organizer-review-concurrency` | 已確認 |
-| [0053](0053-join-queue-above-loading-mask.md) | 重新查詢期間讓加入排隊區塊與頂端訊息疊在載入遮罩之上 | 無（輕量流程） | 待確認 |
-| [0054](0054-request-body-at-send-time.md) | 切換主辦方的請求內容在每次送出時產生 | `switch-organizer-expired-token` | 待確認 |
-| [0055](0055-switch-without-stored-token.md) | 切換主辦方時沒有保存 Refresh Token 就提示稍後再試 | `switch-organizer-expired-token` | 待確認 |
+| [0053](0053-join-queue-above-loading-mask.md) | 重新查詢期間讓加入排隊區塊與頂端訊息疊在載入遮罩之上 | 無（輕量流程） | 已確認 |
+| [0054](0054-request-body-at-send-time.md) | 切換主辦方的請求內容在每次送出時產生 | `switch-organizer-expired-token` | 已確認 |
+| [0055](0055-switch-without-stored-token.md) | 切換主辦方時沒有保存 Refresh Token 就提示稍後再試 | `switch-organizer-expired-token` | 已確認 |
 | [0056](0056-seat-map-edit-rate-limit.md) | 座位圖修改端點加上頻率限制 | `seat-map-edit-rate-limiting` | 已確認 |
 | [0057](0057-seat-map-edit-rate-limit-partition.md) | 座位圖修改的頻率限制以管理員帳號計數 | `seat-map-edit-rate-limiting` | 已確認 |
 | [0058](0058-seat-map-edit-rate-limit-quota.md) | 座位圖的兩個修改端點共用 10 次／60 秒 | `seat-map-edit-rate-limiting` | 已確認 |

@@ -1,6 +1,6 @@
 # 0054 切換主辦方的請求內容在每次送出時產生
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2027-01-01）
 - 日期：2026-12-31
 - 來源：change `switch-organizer-expired-token`
 

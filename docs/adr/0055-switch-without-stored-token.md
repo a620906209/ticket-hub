@@ -1,6 +1,6 @@
 # 0055 切換主辦方時沒有保存 Refresh Token 就提示稍後再試
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2027-01-01）
 - 日期：2026-12-31
 - 來源：change `switch-organizer-expired-token`
 
