@@ -42,7 +42,7 @@
 | | | ⑧ ✅ `db-timeout-pool-tuning`（已歸檔 2026-11-13）：`CommandTimeout`、連線逾時、`MaxPoolSize`＋逾時回 503；重試（`EnableRetryOnFailure`＋execution strategy 包交易）與 k6 複測拆至 `db-retry-execution-strategy` | M-1 | ⑦（兩者都碰 OrderService 交易邊界） | M |
 | | | ⑨ `postgres-backup-restore`：pg_dump CronJob＋外部儲存、RPO/RTO 文件、一次還原演練 | H-5 | 無 | M |
 | **4. 可觀測性與交付管線** | 上線後看得見、改得動 | ⑩ `metrics-and-alerts`：OpenTelemetry Metrics＋`/metrics`、4 條告警、Grafana dashboard JSON 進版控 | H-7 | 無 | M |
-| | | ⑪ `ci-quality-gates`：ReportGenerator 合併覆蓋率＋門檻、trivy image scan、gitleaks、映像建置與 push | M-4 | 無 | M |
+| | | ⑪ `ci-quality-gates`：ReportGenerator 合併覆蓋率＋門檻、trivy image scan、gitleaks、映像建置與 push（secret 掃描由 change `ci-secret-scan` 處理，改用 TruffleHog，不加 gitleaks） | M-4 | 無 | M |
 | | | ⑫ `e2e-golden-path`：Playwright 覆蓋註冊→登入→排隊→下單→確認→QR→核銷，進 CI | M-8 | ⑪ | M |
 | | | ⑬ `[文件]` runbook＋回滾手冊 | H-10 | ⑨⑩ 完成後內容才完整 | S |
 | **5. 合規** | 個資法最低要求 | ⑭ `member-data-rights`：刪除（匿名化）＋匯出端點、token 清理 job、隱私告知頁 | H-9 | ⑤（刪除確認信） | L |
@@ -194,6 +194,7 @@
 - **位置**：`.github/workflows/ci.yml`
 - **修法**：ReportGenerator 合併 cobertura＋門檻（line ≥ 85%、branch ≥ 70%）；加 trivy image scan、gitleaks。
 - **驗收**：PR 覆蓋率低於門檻失敗；trivy High 以上失敗（allowlist 沿用 `.security/`）。
+- **進度**：secret 掃描由 change `ci-secret-scan` 處理（改用 TruffleHog，見 `docs/2026-12-31-secret-scanning.md`）；覆蓋率門檻與映像掃描仍未處理。
 - **工時**：M
 
 ### M-5 npm 漏洞（✅ 部分修正，剩 13 moderate）
