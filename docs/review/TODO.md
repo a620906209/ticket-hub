@@ -199,7 +199,7 @@
 
 ### M-5 npm 漏洞（✅ 部分修正，剩 4 moderate）
 - **位置**：`web/package-lock.json`
-- **現況**（2026-12-31）：執行前共 15 個（1 critical `cross-spawn`、1 high `parse5`、13 moderate）。執行 `npm audit fix`（非 `--force`）後剩 4 個 moderate：`glob`、`minimatch`、`editorconfig`、`js-beautify`，都來自 `@vue/test-utils` → `js-beautify`。全部是開發用套件，`npm audit --omit=dev` 為 0。
+- **現況**（2026-12-31）：執行前共 15 個（1 critical `cross-spawn`、1 high `parse5`、13 moderate）。執行 `npm audit fix`（非 `--force`）後剩 4 個 moderate：`glob`、`minimatch`、`editorconfig`、`js-beautify`，都來自 `@vue/test-utils` → `js-beautify`。全部是開發用套件，`npm audit --omit=dev` 為 0。同日因 `js-yaml` 4.3.2 的新公告（GHSA-2xrw-5p2q-h55j）又多出 2 個 high（`js-yaml`、`@redocly/openapi-core`，來自 `openapi-typescript`），再次執行 `npm audit fix` 升到 4.3.3 與 1.34.25 後，仍剩上述 4 個。
 - **修法**：等上游修正。在允許範圍內把 `@vue/test-utils` 升到 2.6.0 已試算過，會變成 5 個；npm 對這 4 個顯示的「fix available via `npm audit fix`」重跑也不會有變化。
 - **驗收**：`npm audit --audit-level=moderate` 0。
 - **工時**：S
