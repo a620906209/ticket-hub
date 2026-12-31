@@ -9,7 +9,7 @@
 
 | 項目 | 修正內容 | 驗證 |
 |---|---|---|
-| M-5 npm 漏洞（部分） | `npm audit fix`（非 `--force`）：vite 8.2.0 → 8.3.8，undici 升級；24 → 13 個，剩餘 13 個 moderate 皆需 major 升級（eslint 10／minimatch 鏈），未套用 | lint 0 error、Vitest 49 files／725 passed、`vite build` 成功；undici 僅在 `jsdom` 之下（devDependency），不進 runtime bundle |
+| M-5 npm 漏洞（部分） | `npm audit fix`（非 `--force`）：vite 8.2.0 → 8.3.8，undici 升級；24 → 13 個，剩餘 13 個 moderate 皆需 major 升級（eslint 10／minimatch 鏈），未套用（2026-12-31 再次執行，現況見下方 M-5） | lint 0 error、Vitest 49 files／725 passed、`vite build` 成功；undici 僅在 `jsdom` 之下（devDependency），不進 runtime bundle |
 | M-10 `.env.example` | 補 `WEB_HOST_PORT`；補註「compose 不轉入」的部署用變數指引（compose 的 api 區塊實際只轉入 Jwt／Auth／TicketSigning／DevelopmentSeed／Seq／Redis，故不列為可用變數） | `docker compose config` 未新增變數警告 |
 | M-11 `settings.local.json` | 移除 `dotnet build/test/ef/run/sln`、`git commit -m`、`git merge master -m` 允許項（檔案為 git-ignored 本機設定） | 之後這些指令會回到權限詢問 |
 | M-13 `web/README.md` | 刪除「我的訂單只有空狀態」過時限制，改為現況（已串接 `GET /api/orders`）＋「無 E2E」 | — |
@@ -197,10 +197,10 @@
 - **進度**：secret 掃描由 change `ci-secret-scan` 處理（改用 TruffleHog，見 `docs/2026-12-31-secret-scanning.md`）；覆蓋率門檻與映像掃描仍未處理。
 - **工時**：M
 
-### M-5 npm 漏洞（✅ 部分修正，剩 13 moderate）
+### M-5 npm 漏洞（✅ 部分修正，剩 4 moderate）
 - **位置**：`web/package-lock.json`
-- **現況**：已 `npm audit fix`，剩餘 13 個 moderate 全在 `eslint`／`editorconfig` → `minimatch`、`@eslint/config-array` 鏈，需 `--force` 升 eslint major。
-- **修法**：另行評估升級 eslint 10 與相關 plugin，跑 lint 確認規則無破壞。
+- **現況**（2026-12-31）：執行前共 15 個（1 critical `cross-spawn`、1 high `parse5`、13 moderate）。執行 `npm audit fix`（非 `--force`）後剩 4 個 moderate：`glob`、`minimatch`、`editorconfig`、`js-beautify`，都來自 `@vue/test-utils` → `js-beautify`。全部是開發用套件，`npm audit --omit=dev` 為 0。
+- **修法**：等上游修正。在允許範圍內把 `@vue/test-utils` 升到 2.6.0 已試算過，會變成 5 個；npm 對這 4 個顯示的「fix available via `npm audit fix`」重跑也不會有變化。
 - **驗收**：`npm audit --audit-level=moderate` 0。
 - **工時**：S
 
