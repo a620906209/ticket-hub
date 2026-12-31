@@ -1,6 +1,6 @@
 # 0014 不要求恢復原因，也不提供歷史查詢與清理
 
-- 狀態：由 Claude 代選，已實作，待 Hank 確認
+- 狀態：已確認（2027-01-01），已實作
 - 日期：2026-12-29
 - 來源：change `poster-takedown-history`（合併 `2c766d1`），完整設計見 `openspec/changes/archive/2026-12-29-poster-takedown-history/design.md`
 

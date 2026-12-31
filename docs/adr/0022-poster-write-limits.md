@@ -1,6 +1,6 @@
 # 0022 建立活動限流，並限制每個主辦方的海報張數
 
-- 狀態：由 Claude 代選，已實作，待 Hank 確認
+- 狀態：已確認（2027-01-01），已實作
 - 日期：2026-12-29
 - 來源：change `poster-rehosting`（合併 `3df433d`），完整設計見 `openspec/changes/archive/2026-12-29-poster-rehosting/design.md`
 

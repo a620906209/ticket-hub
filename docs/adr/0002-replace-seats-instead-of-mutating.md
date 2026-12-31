@@ -1,6 +1,6 @@
 # 0002 改分區或座號等於移除舊座位、建立新座位
 
-- 狀態：由 Claude 代選，已實作，待 Hank 確認
+- 狀態：已確認（2027-01-01），已實作
 - 日期：2026-12-28
 - 來源：change `seat-map-editing`（合併 `f28df80`），完整設計見 `openspec/changes/archive/2026-12-28-seat-map-editing/design.md`
 

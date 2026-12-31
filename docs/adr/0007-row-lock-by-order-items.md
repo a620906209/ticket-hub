@@ -1,6 +1,6 @@
 # 0007 「有訂單」以訂單明細判斷，含已取消的訂單
 
-- 狀態：由 Claude 代選，已實作，待 Hank 確認
+- 狀態：已確認（2027-01-01），已實作
 - 日期：2026-12-28
 - 來源：change `seat-map-row-correction`（合併 `238d78a`），完整設計見 `openspec/changes/archive/2026-12-28-seat-map-row-correction/design.md`
 
