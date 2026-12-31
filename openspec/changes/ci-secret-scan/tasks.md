@@ -15,8 +15,8 @@
   - 實作：design 決策 2 步驟 1～7，步驟 1 的豁免清單解析（1.3）與步驟 5 的 `blobs/` 檔案數及大小檢查（1.2）除外。
   - 紀錄（RED／GREEN／重構）：
 - [ ] 1.2 執行掃描與完整性判定（SCS-FAIL-001～003、005、SCS-OUTPUT-003、SCS-IMAGE-001）
-  - 測試：掃描器結束碼 1、結束碼 125、stdout 有非 JSON 行、命中缺少必要欄位、命中的檔案不是匯出的檔案、183 但沒有命中、0 但有命中、缺少完成訊息、`chunks` 為 0（後兩項的掃描器結束碼為 0、沒有命中）；另以假的 `git` 讓匯出少一個檔案；已回報完成，但 stderr 另有 `level` 為 `error` 的紀錄或非 JSON 行，結束碼分別為 0 與 183（兩者都依紀錄的 `path` 指出檔案與加入它的 commit，`path` 不是匯出的檔名時不輸出它）。每項都是結束碼 2，且沒有通過訊息；輸出要能區分「沒有完成（含掃描器結束碼）」「輸出無法判讀」「內容不完整」「有檔案沒有掃完」。`text/` 與 `blobs/` 的相同命中只算一筆，`text/` 的行號減 1。另斷言 `docker run` 的參數含 `--network none`、`--no-verification`、`--no-update`、`--no-ignore-tag`、`--fail`、`--fail-on-scan-errors`，映像符合 digest 格式，掛載只有一個，且為 `--mount type=bind`、`target=/scan`、`readonly`；假 `docker` 另記錄掛載來源的內容，只有 `blobs/`、`text/` 與 commit 訊息檔。假的 `jq`、`sha256sum`、`base64` 分別在掃描後中途失敗時回 2。
-  - 預期 RED：腳本尚未呼叫掃描器，這些情況都回 0，且沒有 `docker run` 紀錄。
+  - 測試：掃描器結束碼 1、結束碼 125、stdout 有非 JSON 行、命中缺少必要欄位、命中的檔案不是匯出的檔案、183 但沒有命中、0 但有命中、缺少完成訊息、`chunks` 為 0（後兩項的掃描器結束碼為 0、沒有命中）；另以假的 `git` 讓匯出少一個檔案；已回報完成，但 stderr 另有 `level` 為 `error` 的紀錄或非 JSON 行，結束碼分別為 0 與 183（兩者都依紀錄的 `path` 指出檔案與加入它的 commit；假 `docker` 回傳的路徑與真實掃描器相同，為 `/scan/blobs/<SHA>` 與 `/scan/text/<SHA>`；檔名含換行、`::error::` 或 `##[` 時同樣依 design 決策 5 輸出，`path` 不是匯出的檔名時不輸出它）。每項都是結束碼 2，且沒有通過訊息；輸出要能區分「沒有完成（含掃描器結束碼）」「輸出無法判讀」「內容不完整」「有檔案沒有掃完」。`text/` 與 `blobs/` 的相同命中只算一筆；行號在 1.4 才輸出，這裡以去除重複後的筆數為 1 證明 `text/` 的行號已減 1。另斷言 `docker run` 的參數含 `--network none`、`--no-verification`、`--no-update`、`--no-ignore-tag`、`--fail`、`--fail-on-scan-errors`，映像符合 digest 格式，掛載只有一個，且為 `--mount type=bind`、`target=/scan`、`readonly`；假 `docker` 另記錄掛載來源的內容，只有 `blobs/`、`text/` 與 commit 訊息檔。假的 `jq`、`sha256sum`、`base64` 分別在掃描後中途失敗時回 2。
+  - 預期 RED：腳本尚未呼叫掃描器，這些情況都回 0，且沒有 `docker run` 紀錄。匯出少一個檔案的案例例外：1.1 的 `text/` 檢查已使它回 2，RED 以輸出沒有說明「內容不完整」取得。
   - 實作：design 決策 1、2 步驟 5 與 8、決策 2 的「對應回原始位置」、決策 3（筆數相加的檢查在 1.3）。
   - 紀錄（RED／GREEN／重構）：
 - [ ] 1.3 豁免清單（SCS-ALLOW-001～004）
@@ -33,7 +33,7 @@
 ## 2. 真實掃描器
 
 - [ ] 2.1 拋棄式 repo（測試 B；SCS-SCOPE-001～003、005～006、SCS-FAIL-005、SCS-ALLOW-005、SCS-OUTPUT-001）
-  - 測試：加入後刪除、只在合併 commit 加入、只在合併 commit 加入後刪除、改名同時加入後刪除、commit 訊息、加上 `trufflehog:ignore`，各自回 1 並指出正確的 commit、檔案與行號（commit 訊息只需正確 commit 與標示），輸出不含假金鑰；金鑰位於檔案約 300 KB 之後、位於前面已累積約 200 KB 訊息的 commit 訊息，commit 與行號仍正確；金鑰以明文位於 SVG、PDF、PNG、GIF、JPEG、WOFF2 檔案時，指出正確的 commit、檔案與行號；位於完整的 gzip 內時，指出正確的 commit 與檔案；repo 含內容開頭損毀的 gzip（保留 10 位元組檔頭，其後改為 `0xff`）時回 2，並指出該檔案與加入它的 commit；沒有金鑰的 repo 回 0，其中一則 commit 訊息含 `sonarqube`，確認分隔行不會造成命中；從 worktree 與 detached HEAD 執行結果相同；不可到達的分支上的金鑰不命中。
+  - 測試：加入後刪除、只在合併 commit 加入、只在合併 commit 加入後刪除、改名同時加入後刪除、commit 訊息、加上 `trufflehog:ignore`，各自回 1 並指出正確的 commit、檔案與行號（commit 訊息只需正確 commit 與標示），輸出不含假金鑰；金鑰位於檔案約 300 KB 之後、位於前面已累積約 200 KB 訊息的 commit 訊息時，前者的 commit 與行號、後者的 commit 仍正確；金鑰以明文位於 SVG、PDF、PNG、GIF、JPEG、WOFF2 檔案時，指出正確的 commit、檔案與行號；位於完整的 gzip 內時，指出正確的 commit 與檔案；repo 含內容開頭損毀的 gzip（保留 10 位元組檔頭，其後改為 `0xff`）時回 2，並指出該檔案與加入它的 commit；沒有金鑰的 repo 回 0，其中一則 commit 訊息含 `sonarqube`，且不是最舊的 commit（後面才會有分隔行），確認分隔行不會造成命中；從 worktree 與 detached HEAD 執行結果相同；不可到達的分支上的金鑰不命中。
   - 掃描器行為由 1.x 的實作串起，可能一寫好就通過。RED 以 `mutate` 取得，一次一個：把 `rev-list --objects scan` 限制為只列最新 commit，加入後刪除的案例失敗；拿掉定位時的 `--diff-merges=separate`，合併 commit 的案例失敗；拿掉 commit 訊息匯出，該案例失敗；拿掉 `--no-ignore-tag`，忽略註解的案例失敗；不掃 `text/`，SVG 與 PDF 等案例失敗；不掃 `blobs/`，gzip 案例失敗。
   - 紀錄（mutate／GREEN／重構）：
 - [ ] 2.2 掃描本專案（SCS-CI-001）
@@ -49,7 +49,7 @@
   - 實作：design 決策 6。
   - 紀錄（RED／GREEN／重構）：
 - [ ] 3.2 說明文件
-  - `docs/2026-12-31-secret-scanning.md`：失敗時的處理（先撤銷金鑰，再判斷是否清除歷史；force push 移除 commit 不能取代撤銷，GitHub 上仍可能以 SHA 讀到）、如何確認值無害並加入豁免（含命中值只是識別碼的情況、理由的寫法，以及審查時要確認已撤銷的金鑰有寫撤銷日期）、結束碼的意義、在本機查看掃描器原始訊息的指令、掃描器版本與 digest 的更新步驟（以 `docker buildx imagetools inspect` 取得多架構索引的 digest）、與本機 hook 及 GitHub push protection 的分工、掃不到的內容（design 的 Risks，以及掃描器對壓縮檔的大小與時間上限）、有檔案沒有掃完時的處理。同一個 SHA-256 會在每個檔案版本各出現一次，最早的 commit 是加入它的位置，也要寫明。`docs/review/TODO.md` M-4 與階段 4 ⑪ 註記 secret 掃描由本 change 處理。
+  - `docs/2026-12-31-secret-scanning.md`：失敗時的處理（先撤銷金鑰，再判斷是否清除歷史；force push 移除 commit 不能取代撤銷，GitHub 上仍可能以 SHA 讀到）、如何確認值無害並加入豁免（含命中值只是識別碼的情況、理由的寫法，以及審查時要確認已撤銷的金鑰有寫撤銷日期）、結束碼的意義、在本機查看掃描器原始訊息的指令、掃描器版本與 digest 的更新步驟（以 `docker buildx imagetools inspect` 取得多架構索引的 digest）、與本機 hook 及 GitHub push protection 的分工、掃不到的內容（design 的 Risks，以及掃描器對壓縮檔的層數、大小與時間上限）、有檔案沒有掃完時的處理。同一個 SHA-256 會在每個檔案版本各出現一次，最早的 commit 是加入它的位置，也要寫明。`docs/review/TODO.md` M-4 與階段 4 ⑪ 註記 secret 掃描由本 change 處理。
   - TDD N/A：純文件。驗證：`bash scripts/check-doc-paths.sh` 通過。
   - 紀錄：
 - [ ] 3.3 hardener 最終檢查與送審前靜態檢查
