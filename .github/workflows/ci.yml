@@ -106,3 +106,19 @@ jobs:
 
       # 真實後端測試腳本：沒有清乾淨或沒有完整執行不得回報成成功。以替代指令模擬，不需要 Docker 與瀏覽器。
       - run: bash scripts/tests/run-real-backend-tests.test.sh
+
+  security:
+    name: Secret scanning (TruffleHog)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 掃描整個歷史，淺層 clone 會被腳本拒絕。
+          fetch-depth: 0
+          # 這個 job 會把 PR 的內容餵給掃描器，不在工作目錄留下 token。
+          persist-credentials: false
+
+      - run: bash scripts/tests/scan-secrets.test.sh
+      - run: bash scripts/tests/scan-secrets-real.test.sh
+      - run: bash scripts/scan-secrets.sh
