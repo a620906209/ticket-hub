@@ -345,7 +345,7 @@ flowchart LR
 | **A05 / API8 安全設定錯誤** | 🟡 尚可（已大幅改善） | Edge Headers、AllowedHosts、ForwardedHeaders 已補齊；但 **Seq 無認證/API Key**、**Redis 無密碼（`requirepass`）**、K8s Secret 尚無外部密鑰管理 |
 | **A06 易受攻擊元件** | 🟡 可控 | NuGet 僅 5 個已評估接受的 ImageSharp advisory；前端 `web/.npmrc` 啟用 `legacy-peer-deps=true` 且曾有 devDependency 鏈 moderate 漏洞需持續追蹤 |
 | **A07 / API2 身份驗證失效** | 🟡 良好（有進階優化空間） | 限流分區已修復、具 Token 旋轉與時間差防護；但前端 Refresh Token 仍存於 `localStorage`（受 CSP 緩解，尚未遷移至 `HttpOnly Cookie`） |
-| **A08 軟體與資料完整性** | 🟡 尚可 | 票券 HMAC、基底映像 `@sha256` 釘版皆已落實；但 CI 尚缺容器弱點掃描（Trivy）、Secret 掃描（Gitleaks）與 SBOM |
+| **A08 軟體與資料完整性** | 🟡 尚可 | 票券 HMAC、基底映像 `@sha256` 釘版皆已落實；CI 已有 Secret 掃描（TruffleHog，ADR 0059）；但尚缺容器弱點掃描（Trivy）與 SBOM |
 | **A09 日誌與監控不足** | 🟠 需補強 | 有結構化日誌、TraceId 與異常遮罩；但缺 OpenTelemetry Metrics、安全事件告警（登入失敗暴增、Token 重用）與 Seq 持久化/認證 |
 | **A10 / API7 SSRF** | ✅ 良好 | 海報下載器在 Socket 層驗證公網 IP、禁代理與自動轉址、防 Gzip Bomb，防護嚴密 |
 
@@ -359,7 +359,7 @@ flowchart LR
    - `k8s/30-migrator-job.yaml` 將資料庫連線字串傳入命令列參數，可能透過行程列表或 `kubectl describe` 暴露密碼；`AdminBootstrap__Email` 寫死在 ConfigMap 而非 Secret。
 3. **🟠 個資法合規與資料生命週期缺口**：缺乏當事人刪除（匿名化）與資料匯出端點、缺乏過期 `RefreshToken` / `PasswordResetToken` 定期清理排程、缺乏隱私權蒐集告知文件。
 4. **🟡 前端 Refresh Token 存放於 `localStorage`**：14 天效期之 Refresh Token 存於 `localStorage`，雖有嚴格 CSP 降低 XSS 風險，高安全等級場景仍建議改用 `HttpOnly + Secure + SameSite` Cookie 搭配 CSRF 防護。
-5. **🟡 CI 缺乏安全掃描閘道與全方案靜態分析**：`SonarAnalyzer` 僅掛載於 `WebApi.csproj`（尚未以 `Directory.Build.props` 推廣至 Domain/Application/Infrastructure），且 CI 尚未納入覆蓋率門檻、Trivy 映像掃描與 Git Secret 掃描。
+5. **🟡 CI 安全掃描閘道不完整且缺乏全方案靜態分析**：`SonarAnalyzer` 僅掛載於 `WebApi.csproj`（尚未以 `Directory.Build.props` 推廣至 Domain/Application/Infrastructure），且 CI 尚未納入覆蓋率門檻與 Trivy 映像掃描（Git Secret 掃描已於 2026-12-31 以 TruffleHog 加入）。
 
 ---
 
@@ -374,4 +374,4 @@ flowchart LR
 2. **【功能上線門檻】串接真實 Email 與金流閘道，並補齊個資生命週期**：
    - 優先實作真實 `IEmailNotificationService` 打通密碼重設與出票通知，再整合具備 Webhook 驗簽、冪等性與對帳機制的真實 `IPaymentGateway`；同步補上過期 Token 清理排程與個資刪除/匯出機制。
 3. **【品質與效能最後一哩】完善 CI 安全閘道與冷啟動效能**：
-   - 於 CI 整合 `Directory.Build.props` 全方案分析器、合併測試覆蓋率報告、Trivy 映像掃描與 Gitleaks；若需對外承接瞬間冷啟動流量，再評估導入連線池預熱或 Redis 預扣閘門以消除冷啟動 P95 尖峰。
+   - 於 CI 整合 `Directory.Build.props` 全方案分析器、合併測試覆蓋率報告與 Trivy 映像掃描（Secret 掃描已完成）；若需對外承接瞬間冷啟動流量，再評估導入連線池預熱或 Redis 預扣閘門以消除冷啟動 P95 尖峰。

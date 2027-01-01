@@ -2,7 +2,7 @@
 
 - 狀態：已確認（2027-01-01）
 - 日期：2026-12-31
-- 來源：`docs/todo/2026-12-30-reload-mask-blocks-actions-todo.md`（輕量流程）
+- 來源：`docs/archive/2026-12-30-reload-mask-blocks-actions-todo.md`（輕量流程）
 
 ## 背景
 
