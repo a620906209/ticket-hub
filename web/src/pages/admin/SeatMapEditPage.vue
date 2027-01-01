@@ -39,14 +39,18 @@ const isSaving = ref(false)
 const isConfirming = ref(false)
 const isSaved = ref(false)
 const saveError = ref('')
+// 與 saveError 分開：檢查不過的訊息修正後就消失，伺服器回報的原因與「重新載入」須留著
+const validationError = ref('')
 const canReload = ref(false)
 let latestLoadSequence = 0
 
 const summary = computed(() => (draft.value ? summarizeChanges(draft.value) : { added: 0, modified: 0, removed: 0, total: 0 }))
 const isDirty = computed(() => !isSaved.value && summary.value.total > 0)
 const isBusy = computed(() => isSaving.value || isLoading.value)
+const displayedSaveError = computed(() => validationError.value || saveError.value)
 
 function clearSaveError(): void {
+  validationError.value = ''
   saveError.value = ''
   canReload.value = false
 }
@@ -68,6 +72,7 @@ async function load(shouldKeepDraftOnError = false): Promise<void> {
     if (sequence !== latestLoadSequence) return
     const isMissing = error instanceof ApiError && error.status === 404
     if (shouldKeepDraftOnError && !isMissing) {
+      validationError.value = ''
       saveError.value = toErrorMessage(error, '重新載入失敗')
       return
     }
@@ -82,6 +87,7 @@ async function load(shouldKeepDraftOnError = false): Promise<void> {
 
 function applyChange(next: SeatMapDraft): void {
   draft.value = next
+  validationError.value = ''
   // 伺服器回報的衝突或結果不明仍須留著「重新載入」
   if (!canReload.value) saveError.value = ''
 }
@@ -129,9 +135,8 @@ async function save(): Promise<void> {
   const loaded = detail.value
   if (!current || !loaded || !isDirty.value || isBusy.value || isConfirming.value) return
 
-  clearSaveError()
-  saveError.value = getSaveError(current, loaded.isUsedByEvents)
-  if (saveError.value) return
+  validationError.value = getSaveError(current, loaded.isUsedByEvents)
+  if (validationError.value) return
 
   const sequence = latestLoadSequence
   isConfirming.value = true
@@ -139,6 +144,7 @@ async function save(): Promise<void> {
   isConfirming.value = false
   if (!isConfirmed || sequence !== latestLoadSequence || !authStore.isAuthenticated) return
 
+  clearSaveError()
   isSaving.value = true
   try {
     if (loaded.isUsedByEvents) {
@@ -256,8 +262,8 @@ function retryLoad(event: MouseEvent): Promise<void> {
         />
 
         <div class="save-bar">
-          <div v-if="saveError" class="save-error" role="alert">
-            <el-alert :title="saveError" type="error" :closable="false" show-icon />
+          <div v-if="displayedSaveError" class="save-error" role="alert">
+            <el-alert :title="displayedSaveError" type="error" :closable="false" show-icon />
             <el-button v-if="canReload" class="seatmap-reload" :disabled="isBusy" @click="reload">重新載入</el-button>
           </div>
           <div class="save-actions">

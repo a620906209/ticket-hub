@@ -118,6 +118,7 @@ const canEditRow = (seat: DraftSeat): boolean => !seat.original?.isRowLocked
             :aria-label="`刪除 ${row.zoneCode} 區 ${row.seatNumber} 號`"
             :disabled="disabled"
             @click="remove(row.key)"
+            @focusout="handleFocusOut($event, row.key)"
           >
             刪除
           </el-button>

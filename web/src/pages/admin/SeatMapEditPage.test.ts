@@ -400,6 +400,60 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
   })
 
   it.each([
+    ['409', new ApiError(409, { status: 409, detail: '座位圖已被修改，請重新載入。' }), '座位圖已被修改，請重新載入。'],
+    ['結果不明', new RequestTimeoutError(), UNKNOWN_TEXT],
+  ])('[AWU-SEATMAP-EDIT-009] %s之後改出檢查不過的內容再儲存，仍可重新載入，修正後恢復原本的原因', async (_, error, reason) => {
+    loadWith([seat('A', '1'), seat('A', '2')])
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '1')
+    vi.mocked(seatMapsApi.replaceSeatMapSeats).mockRejectedValue(error)
+    await save(wrapper)
+
+    await editSeat(wrapper, 'A-1', '座位編號', '2')
+    await save(wrapper)
+
+    expect(wrapper.find('.save-error').text()).toContain('座位重複：A 區 2 號')
+    expect(wrapper.find('button.seatmap-reload').exists()).toBe(true)
+
+    await editSeat(wrapper, 'A-1', '座位編號', '3')
+
+    expect(wrapper.find('.save-error').text()).toContain(reason)
+    expect(wrapper.find('.save-error').text()).not.toContain('座位重複')
+    expect(wrapper.find('button.seatmap-reload').exists()).toBe(true)
+    expect(seatMapsApi.replaceSeatMapSeats).toHaveBeenCalledTimes(1)
+  })
+
+  it('[AWU-SEATMAP-EDIT-009] 檢查不過時重新載入失敗，顯示重新載入失敗的原因', async () => {
+    loadWith([seat('A', '1'), seat('A', '2')])
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '1')
+    vi.mocked(seatMapsApi.replaceSeatMapSeats).mockRejectedValue(new ApiError(409, { status: 409, detail: '座位圖已被修改，請重新載入。' }))
+    await save(wrapper)
+    await editSeat(wrapper, 'A-1', '座位編號', '2')
+    await save(wrapper)
+    vi.mocked(seatMapsApi.getAdminSeatMap).mockRejectedValueOnce(new ApiError(500, { status: 500, detail: '伺服器錯誤' }))
+
+    await click(wrapper, 'button.seatmap-reload')
+
+    expect(wrapper.find('.save-error').text()).toContain('伺服器錯誤')
+    expect(wrapper.find('button.seatmap-reload').exists()).toBe(true)
+  })
+
+  it('[AWU-SEATMAP-EDIT-009] 409 之後再次儲存但取消確認，仍可重新載入', async () => {
+    loadWith([seat('A', '1')])
+    const wrapper = await openPage()
+    await editSeat(wrapper, 'A-1', '排', '1')
+    vi.mocked(seatMapsApi.replaceSeatMapSeats).mockRejectedValue(new ApiError(409, { status: 409, detail: '座位圖已被修改，請重新載入。' }))
+    await save(wrapper)
+
+    dismiss()
+    await save(wrapper)
+
+    expect(wrapper.find('.save-error').text()).toContain('座位圖已被修改，請重新載入。')
+    expect(wrapper.find('button.seatmap-reload').exists()).toBe(true)
+  })
+
+  it.each([
     ['逾時', new RequestTimeoutError()],
     ['網路中斷', new TypeError('Failed to fetch')],
     ['502', new ApiError(502, { status: 502 })],
@@ -672,6 +726,26 @@ describe('SeatMapEditPage 編輯座位圖', { timeout: 60_000 }, () => {
     await editSeat(wrapper, 'A-1', '分區代碼', 'AB')
 
     expect(rowInput(wrapper, 'A-1', '分區代碼').exists()).toBe(true)
+  })
+
+  it('[AWU-SEATMAP-EDIT-017] 改掉分區後經過同列的刪除再離開座位表，該列不留在篩選結果', async () => {
+    loadWith([seat('A', '1'), seat('A', '2'), seat('B', '1')])
+    const wrapper = await openPage()
+    await setField(wrapper, '.zone-filter', 'A')
+    const focus = async (target: { element: Element }) => {
+      ;(target.element as HTMLElement).focus()
+      await flushPromises()
+    }
+
+    await focus(rowInput(wrapper, 'A-1', '分區代碼'))
+    await editSeat(wrapper, 'A-1', '分區代碼', 'B')
+    await focus(deleteButton(wrapper, 'A-1'))
+    expect(rowInput(wrapper, 'A-1', '分區代碼').exists()).toBe(true)
+
+    await focus(saveButton(wrapper))
+
+    expect(rowInput(wrapper, 'A-1', '分區代碼').exists()).toBe(false)
+    expect(findRows(wrapper)).toHaveLength(1)
   })
 
   it('[AWU-SEATMAP-EDIT-019] 批次新增接續既有排號，預覽與加入後一致', async () => {
