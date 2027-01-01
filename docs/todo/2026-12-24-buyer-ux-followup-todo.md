@@ -140,6 +140,12 @@
 - [x] 後台主辦方審核清單連續審核多筆時，審核中的那一列會提早恢復可按，可能重複送出。（2026-12-31 完成，`fix/admin-organizers-acting-state`）
 - [x] 後端審核主辦方沒有併發控制：`ReviewOrganizerHandler` 先讀取狀態再存檔，`Organizer` 沒有併發權杖。前一次審核已完成時會回 409；兩個請求同時處理時可能都成功，後寫入者覆蓋前者（讀碼推論，兩位管理員或兩個分頁同時審核同一筆仍會發生）。需改 EF 設定，走完整流程；`AdminOrganizersPage.vue` 中「再審核一次不會重複生效」的註解屆時一併核對。（2026-12-31 完成，`organizer-review-concurrency`）
 - [ ] 補測試：`EventDetailPage.vue` 中 `resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`，刪掉後測試仍全部通過（對抗式審查以 mutation 證實）。前者另須在規格寫明：緊接的查詢失敗、較晚的載入才查得已加入時是否解除。
+- [ ] 加入排隊結果不明、緊接的查詢也失敗時，較早開始的載入若較晚才查得 `Waiting`，等待畫面頂端仍留著「未收到加入排隊的結果，請再加入一次」（`purchase-queue-state-consistency` 撰寫規格時讀碼發現、既有行為）。
+
+## 座位圖編輯（fix/seat-map-edit-reload-and-filter 審查提出）
+
+- [ ] 補測試：`SeatMapEditPage.vue` 儲存先遇 `409`、再次儲存遇 `429` 時，「重新載入」應消失；刪掉儲存前的 `clearSaveError()`，現有測試仍全部通過。
+- [ ] 補測試：`SeatMapEditPage.vue` 的 `validationError` 在重新載入成功或切換座位圖後應清除。
 
 ## 登入狀態延續（auth-session-continuity 提出）
 
