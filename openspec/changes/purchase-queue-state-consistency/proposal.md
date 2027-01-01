@@ -29,5 +29,5 @@
 
 - 前端：`web/src/pages/buyer/EventDetailPage.vue` 與 `EventDetailPage.test.ts`。
 - 後端、API、資料庫、設定：無。
-- 1 個 capability、9 項 task，不需拆分。
+- 1 個 capability、10 項 task，不需拆分。
 - 不含：票種抽屜等頁面的重試焦點與後台票種清單的 Requirement，另案處理。

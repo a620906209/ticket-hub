@@ -61,6 +61,8 @@ let queuePollTimer: ReturnType<typeof setTimeout> | null = null
 let pendingQueueStatusQuery: Promise<boolean> | null = null
 // 加入排隊成功或結果不明的次數：在那之前送出的查詢失敗時，不代表現在的狀態查不到。
 let joinAttemptSettledCount = 0
+// 開始加入排隊的次數：加入一開始就移除先前的訊息，較晚失敗的重新查詢不可再帶回。
+let joinAttemptStartedCount = 0
 // 不放進 errorMessage：頁面頂端可能正顯示「結果不明」等買家還需要看到的訊息。
 const isQueueStatusStale = ref(false)
 
@@ -178,7 +180,7 @@ const admissionExpiresAtUtc = computed(() =>
 const isAdmissionShown = computed(() => admissionExpiresAtUtc.value !== null)
 const { remainingText: admissionRemainingText, isElapsed: isAdmissionElapsed } = useQueueAdmission({
   getExpiresAtUtc: () => admissionExpiresAtUtc.value,
-  // 重新載入本身會查排隊狀態，同時送出的查詢會被 refreshQueueStatus 略過，白白用掉僅有的一次。
+  // 重新載入本身會查排隊狀態，同時發出的查詢會併入同一次，白白用掉僅有的一次。
   isBusy: () => submitting.value || loading.value,
   refetchStatus: async () => {
     await refreshQueueStatus()
@@ -785,6 +787,8 @@ async function scrollToFirstSeat(selections: SelectedSeat[]): Promise<void> {
 
 // 頂端訊息是否來自排隊狀態查詢失敗。不比對文字：沒有 detail 的閘道錯誤，查詢失敗與載入失敗的文字相同。
 let isShowingQueueQueryError = false
+// 頂端可能同時有其他訊息，移除時只能拿掉查詢失敗的那一段。
+let queueQueryErrorText = ''
 
 // 「未收到下單結果」是買家重新下單前唯一的提醒；頂端仍顯示它時回傳原句（含移除說明），買家關閉後不再帶回。
 function findRetainedUnknownMessage(): string {
@@ -802,10 +806,10 @@ function showPageError(message: string): void {
   isShowingQueueQueryError = false
 }
 
-// 加入排隊成功後，先前查詢失敗的訊息已不適用；與它並列的「結果不明」另有解除條件，須留下。
+// 查詢或加入排隊成功後，先前查詢失敗的訊息已不適用；與它並列的訊息另有解除條件，須留下。
 function clearQueueQueryError(): void {
   if (!isShowingQueueQueryError) return
-  errorMessage.value = findRetainedUnknownMessage()
+  errorMessage.value = errorMessage.value.replace(queueQueryErrorText, '').trim()
   isShowingQueueQueryError = false
 }
 
@@ -855,9 +859,9 @@ watch(
 // 查詢排隊狀態並依回應決定是否輪詢：queueModeEnabled 為 false（Admin 於等待期間關閉）或狀態轉為
 // Admitted 時 SHALL 停止輪詢、關閉排隊等待畫面（BW-TOGGLE-001／BW-QUEUE-003）；仍為 Waiting 才輪詢。
 // pendingQueueStatusQuery 防止呼叫端（例如 handleJoinQueue）與排程中的輪詢同時觸發重疊請求。
-// 回傳 false 代表這次送出的查詢失敗且畫面未處理；略過（已有查詢進行中）回傳 true。
+// 回傳 false 代表查詢失敗且畫面未處理。已有查詢進行中時回傳同一個結果：呼叫端要等它結束，才能解除載入中與送出鎖。
 async function refreshQueueStatus(isAfterJoining = false): Promise<boolean> {
-  if (pendingQueueStatusQuery !== null) return true
+  if (pendingQueueStatusQuery !== null) return pendingQueueStatusQuery
   pendingQueueStatusQuery = queryQueueStatus(isAfterJoining)
   try {
     return await pendingQueueStatusQuery
@@ -898,6 +902,7 @@ async function queryQueueStatus(isAfterJoining: boolean, sentJoinCount = joinAtt
     if (isConfirmingUnknownJoin) resolveUnknownOrderIfJoined(latestStatus)
     queueStatus.value = latestStatus
     isQueueStatusStale.value = false
+    clearQueueQueryError()
   } catch (error) {
     if (isOutdatedByOrder()) return queryQueueStatus(isAfterJoining, sentJoinCount)
     // 登入失效後頁面已提示登入，查詢失敗的訊息只會蓋掉頂端仍需要看到的「結果不明」。
@@ -913,7 +918,8 @@ async function queryQueueStatus(isAfterJoining: boolean, sentJoinCount = joinAtt
     // 載入失敗的錯誤附帶「重試」，被這則訊息取代後買家就無法重新載入；重試時會一併查排隊狀態。
     const isShowingLoadError = isLoadFailed.value && errorMessage.value !== ''
     if (!isShowingLoadError) {
-      showPageError(toErrorMessage(error, '查詢排隊狀態失敗'))
+      queueQueryErrorText = toErrorMessage(error, '查詢排隊狀態失敗')
+      showPageError(queueQueryErrorText)
       isShowingQueueQueryError = true
     }
     return false
@@ -935,6 +941,7 @@ async function handleJoinQueue(): Promise<void> {
   }
 
   joiningQueue.value = true
+  joinAttemptStartedCount++
   submittedOrderCountAtJoin = submittedOrderCount
   // 清掉上一次的訊息，但保留「未收到下單結果」。
   showPageError(findRetainedUnknownMessage())
@@ -1124,7 +1131,7 @@ async function reloadAndRemoveInvalidSelections(): Promise<string> {
   // 名稱須在重新載入前記下：載入後該票種可能已不存在。
   const ticketTypeNames = new Map(ticketTypes.value.map((ticketType) => [ticketType.id, ticketType.zoneCode]))
   const isRefreshed = await loadData()
-  // 重新載入會略過進行中的到期查詢；不等它結束，說明剛放進結帳列就會因畫面改變而被清除。
+  // 重新載入不一定會等進行中的到期查詢（例如活動已不是熱門搶購）；不等它結束，說明剛放進結帳列就會因畫面改變而被清除。
   await pendingQueueStatusQuery
   return isRefreshed ? removeInvalidSelections(ticketTypeNames) : ''
 }
@@ -1308,6 +1315,7 @@ async function handleConfirmOrder(): Promise<void> {
   errorMessage.value = ''
   actionErrorMessage.value = ''
   isOrderResultUnknown = false
+  const joinCountAtSubmit = joinAttemptSettledCount
   try {
     const { id } = await placeOrder([
       ...selectedSeats.value.map((s) => ({ eventSeatId: s.eventSeatId, ticketTypeId: s.ticketTypeId })),
@@ -1344,10 +1352,25 @@ async function handleConfirmOrder(): Promise<void> {
     // status 與 title 兩者，title 不符時落入下方一般失敗處理，見 BW-QUEUE-006）。
     if (error instanceof ApiError && error.status === 403 && error.problem?.title === 'QueueAdmissionRequired') {
       showPageError(QUEUE_ADMISSION_REJECTED_MESSAGE)
+      const joinCountAtRejection = joinAttemptStartedCount
       settledOrderCount++
       hasAdmissionExpiredDuringStay.value = false
       await returnToSelectionStep()
-      await refreshQueueStatus()
+      if (!(await refreshQueueStatus())) {
+        // 先前得知的 Admitted 或非熱門搶購模式已被這次拒絕推翻，留在原狀態會讓買家繼續下單。
+        // 送出後又有加入排隊成功或結果不明時，畫面以那次加入的結果為準。
+        if (joinCountAtSubmit === joinAttemptSettledCount) {
+          queueStatus.value = { queueModeEnabled: true, status: 'Expired', waitingCount: null, admissionExpiresAtUtc: null }
+        }
+        // 查詢失敗的訊息蓋掉了拒絕原因；頂端若是載入失敗則維持原樣，保住「重試」。
+        if (
+          joinCountAtRejection === joinAttemptStartedCount &&
+          isShowingQueueQueryError &&
+          errorMessage.value !== QUEUE_ADMISSION_REJECTED_MESSAGE
+        ) {
+          errorMessage.value = `${QUEUE_ADMISSION_REJECTED_MESSAGE} ${errorMessage.value}`
+        }
+      }
       return
     }
     // 未登記實名：顯示登記引導，不顯示泛用錯誤、不清空已選內容——登記後回到本頁即可再送出（BW-RN-EVENT-005）。

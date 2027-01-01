@@ -1,6 +1,6 @@
 # 0066 下單因排隊資格不足被拒、重新查詢也失敗時，顯示加入排隊畫面
 
-- 狀態：由 Claude 代選，待 Hank 確認
+- 狀態：已確認（2027-01-02）
 - 日期：2027-01-02
 - 來源：change `purchase-queue-state-consistency`
 
