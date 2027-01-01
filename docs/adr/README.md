@@ -96,3 +96,4 @@
 | [0063](0063-secret-scan-every-file-version.md) | 每次 CI 都掃歷史中每個檔案的每個版本 | `ci-secret-scan` | 已確認 |
 | [0064](0064-secret-scan-allowlist-by-value.md) | Secret 掃描以命中值豁免，不以路徑豁免 | `ci-secret-scan` | 已確認 |
 | [0065](0065-secret-scan-no-verification.md) | Secret 掃描不向外部服務驗證金鑰 | `ci-secret-scan` | 已確認 |
+| [0066](0066-rejoin-after-admission-rejected-requery-failure.md) | 下單因排隊資格不足被拒、重新查詢也失敗時，顯示加入排隊畫面 | `purchase-queue-state-consistency` | 已確認 |
