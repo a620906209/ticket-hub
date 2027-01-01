@@ -128,10 +128,10 @@
 - [ ] 票種抽屜（`TicketTypeDrawer.vue`）、核銷頁與 `App.vue` 的「重試」按下後焦點仍會掉到 `body`；可沿用 `useRetryFocus`。
 - [ ] 後台主規格沒有票種清單載入失敗與「重試」的 Requirement，現況只有實作與測試。
 - [ ] 後台兩頁的重試焦點只有元件測試，未在瀏覽器驗證（需登入）。
-- [ ] 載入開始時若已有排隊查詢進行中，`refreshQueueStatus` 會略過，載入中狀態可能提前結束（讀碼推論、既有行為）。
-- [ ] 較早的排隊查詢失敗訊息，在較新的載入成功後仍留在頁面頂端（審查以臨時測試重現、既有行為）。
-- [ ] 結果不明之後，重新載入發現停售或登入失效時仍會清除「結果不明」狀態（讀碼推論）。（`unknown-result-message-polish` 後，狀態只在按「下一步」、再次送出訂單或確認加入排隊時解除；重新載入發現停售或登入失效的情境尚未補測試確認）
-- [ ] 收到 403（入場資格失效）後，較早送出的到期查詢還沒回應時「下一步」未停用；重新查詢也失敗時，「排隊資格已逾時」的說明會被查詢失敗取代（讀碼推論）。
+- [x] 載入開始時若已有排隊查詢進行中，`refreshQueueStatus` 會略過，載入中狀態可能提前結束（讀碼推論、既有行為）。（2027-01-02 完成，`purchase-queue-state-consistency`）
+- [x] 較早的排隊查詢失敗訊息，在較新的載入成功後仍留在頁面頂端（審查以臨時測試重現、既有行為）。（2027-01-02 完成，`purchase-queue-state-consistency`）
+- [x] 結果不明之後，重新載入發現停售或登入失效時仍會清除「結果不明」狀態（讀碼推論）。（`unknown-result-message-polish` 後，狀態只在按「下一步」、再次送出訂單或確認加入排隊時解除；重新載入發現停售或登入失效的情境尚未補測試確認）（2027-01-02 完成，`purchase-queue-state-consistency`）
+- [x] 收到 403（入場資格失效）後，較早送出的到期查詢還沒回應時「下一步」未停用；重新查詢也失敗時，「排隊資格已逾時」的說明會被查詢失敗取代（讀碼推論）。（2027-01-02 完成，`purchase-queue-state-consistency`）
 
 ## 結果不明訊息（unknown-result-message-polish 審查提出）
 
@@ -139,7 +139,7 @@
   - 接受現狀：較早的查詢成功、較新的失敗時，較早的結果會丟棄，畫面留著舊清單，可能含已審核的申請。不處理的理由：畫面會顯示載入錯誤、重複審核會被後端以 409 擋下、海報管理頁也是同樣做法。
 - [x] 後台主辦方審核清單連續審核多筆時，審核中的那一列會提早恢復可按，可能重複送出。（2026-12-31 完成，`fix/admin-organizers-acting-state`）
 - [x] 後端審核主辦方沒有併發控制：`ReviewOrganizerHandler` 先讀取狀態再存檔，`Organizer` 沒有併發權杖。前一次審核已完成時會回 409；兩個請求同時處理時可能都成功，後寫入者覆蓋前者（讀碼推論，兩位管理員或兩個分頁同時審核同一筆仍會發生）。需改 EF 設定，走完整流程；`AdminOrganizersPage.vue` 中「再審核一次不會重複生效」的註解屆時一併核對。（2026-12-31 完成，`organizer-review-concurrency`）
-- [ ] 補測試：`EventDetailPage.vue` 中 `resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`，刪掉後測試仍全部通過（對抗式審查以 mutation 證實）。前者另須在規格寫明：緊接的查詢失敗、較晚的載入才查得已加入時是否解除。
+- [x] 補測試：`EventDetailPage.vue` 中 `resolveUnknownJoinResult` 結束時的 `isConfirmingUnknownJoin = false`，以及 `showUnknownOrderResult` 的 `isUnknownReminderDismissed = false`，刪掉後測試仍全部通過（對抗式審查以 mutation 證實）。前者另須在規格寫明：緊接的查詢失敗、較晚的載入才查得已加入時是否解除。（2027-01-02 完成，`purchase-queue-state-consistency`）
 - [ ] 加入排隊結果不明、緊接的查詢也失敗時，較早開始的載入若較晚才查得 `Waiting`，等待畫面頂端仍留著「未收到加入排隊的結果，請再加入一次」（`purchase-queue-state-consistency` 撰寫規格時讀碼發現、既有行為）。
 - [ ] 下單回應前，離頁失敗的重新同步已先載入失敗（頂端為載入失敗與「重試」）時，下單回 `403`、重新查詢也失敗，載入失敗與「重試」會被排隊資格不足的訊息蓋掉（`purchase-queue-state-consistency` 對抗式審查以臨時測試重現、既有行為）。原因是 `403` 分支一開始的 `showPageError` 會清掉載入失敗的標記。
 

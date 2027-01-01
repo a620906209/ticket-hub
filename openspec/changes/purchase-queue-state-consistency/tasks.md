@@ -471,7 +471,12 @@
           Tests  2024 passed (2024)
     ```
     `openspec validate` 另有一個 ADDED Requirement 條文超過 500 字的 warning，未處理。
-- [ ] 3.3 真實瀏覽器驗證（審查通過並 commit 後）：執行 `npm --prefix web run test:browser`；另以攔截 API 的方式操作「下單被拒且重新查詢失敗 → 加入排隊 → 等待畫面」，核對頁面文字、「下一步」與加入排隊畫面
-  - 紀錄：
-- [ ] 3.4 更新 `docs/todo/2026-12-24-buyer-ux-followup-todo.md`，勾選本次完成的項目
+- [x] 3.3 真實瀏覽器驗證（審查通過並 commit 後）：執行 `npm --prefix web run test:browser`；另以攔截 API 的方式操作「下單被拒且重新查詢失敗 → 加入排隊 → 等待畫面」，核對頁面文字、「下一步」與加入排隊畫面
+  - 紀錄：（2027-01-02，commit `4965d81`，主目錄 `git checkout --detach`）
+    - `npm --prefix web run test:browser`：`51 passed (17.8s)`
+    - Chrome 實際操作 `https://localhost:15173`，在頁面內以假的 `fetch` 回應攔截所有 `/api/`，不連後端。以下為頁面文字與按鈕：
+      - 選 1 個座位、送出訂單，下單回 `403 QueueAdmissionRequired`、重新查詢回 `500`：頂端為「排隊資格已逾時或尚未入場，請重新等待排隊 API 請求失敗（狀態碼 500）」，只有「看不清楚？換一張」與「加入排隊」，沒有「下一步」與「重試」；再等 7 秒，狀態查詢次數維持 2 次。
+      - 加入排隊成功並查得 `Waiting`：顯示「排隊中，目前前方還有 3 人等待」，頂端沒有訊息。
+      - 轉為 `Admitted`：先前選的 A-1 仍為已選，「下一步」可按，頂端沒有訊息。
+- [x] 3.4 更新 `docs/todo/2026-12-24-buyer-ux-followup-todo.md`，勾選本次完成的項目
   - 紀錄：
